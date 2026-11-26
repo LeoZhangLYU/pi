@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { WechatStore } from "../../plugins/wechat/store.ts";
+
+test("account and cursor round-trip with 0600 permissions", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "p2-wx-"));
+	try {
+		const store = await WechatStore.open(dir);
+		assert.equal(await store.read(), undefined);
+		assert.equal(await store.readBuf(), "");
+		const account = { botToken: "t", botId: "b", userId: "u", baseUrl: "https://api", savedAt: 1 };
+		await store.save(account);
+		assert.deepEqual(await store.read(), account);
+		assert.equal(
+			await stat(join(dir, "wechat-account.json")).then((s) => s.mode & 0o777),
+			0o600,
+		);
+		await store.saveBuf("cur");
+		assert.equal(await store.readBuf(), "cur");
+		await store.clear();
+		assert.equal(await store.read(), undefined);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("a corrupt account file reads as undefined instead of throwing", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "p2-wx-"));
+	try {
+		const store = await WechatStore.open(dir);
+		await writeFile(join(dir, "wechat-account.json"), "{not json");
+		assert.equal(await store.read(), undefined);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
