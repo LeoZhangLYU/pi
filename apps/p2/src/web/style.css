@@ -2545,6 +2545,11 @@ button.diff-number:hover {
 	height: auto;
 	border-radius: var(--radius);
 }
+.wechat-qr-link {
+	overflow-wrap: anywhere;
+	font-family: var(--mono);
+	font-size: var(--fs-xs);
+}
 .wechat-qr small,
 .row-note {
 	color: var(--muted);

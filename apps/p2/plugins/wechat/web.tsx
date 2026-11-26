@@ -69,8 +69,12 @@ function WechatSetting() {
 			)}
 			{bot?.qr && (
 				<div className="wechat-qr">
-					<img src={bot.qr.image} alt={t("scanHint")} width={220} height={220} />
+					{/* `qrcode_img_content` is Weixin's own scan page, not an image: open it and scan there. */}
+					<a className="button primary" href={bot.qr.image} target="_blank" rel="noreferrer">
+						{t("openScanPage")}
+					</a>
 					<small>{t("scanHint")}</small>
+					<small className="wechat-qr-link">{bot.qr.image}</small>
 				</div>
 			)}
 			{bot?.status === "need-pin" && (
