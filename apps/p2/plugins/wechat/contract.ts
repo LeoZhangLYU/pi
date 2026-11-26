@@ -1,8 +1,20 @@
 // The Weixin bot as the owner and its own server facet see it: the login state a settings page renders, and the three
 // actions it takes. The message loop talks to Durable directly; the bot's token never enters this state.
 
-import { arr, bool, nul, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-schema";
-import { defineRegistry, literal, local, method, param, remote, serverHost, sessionHost } from "@p2/app/v1";
+import { arr, bool, int, nul, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import {
+	defineRegistry,
+	evolve,
+	literal,
+	local,
+	ModelRefSchema,
+	method,
+	param,
+	remote,
+	serverHost,
+	sessionHost,
+	ThinkingLevelSchema,
+} from "@p2/app/v1";
 
 /** Where the login stands; `need-pin` waits for the number Weixin shows on the phone. */
 export const WeixinStatusSchema = oneOf(["signed-out", "waiting-scan", "scaned", "need-pin", "connected", "error"]);
@@ -77,34 +89,90 @@ export const PeerConversation = remote("p2.peer-conversation", {
 });
 
 /**
- * The session catalog (`p2.catalog`, owned by the sessions plugin), declared here with only what the bot needs:
- * the rows it scans to find its own conversation, and `create` to make it on first use. A `local` contract binds by
- * name, so this is the same object the sessions plugin serves.
+ * The session catalog (`p2.catalog`, served at version 4), declared here because plugins may not import other
+ * plugins' files. The evolve chain must reproduce the sessions plugin's own exactly: a contract whose versions differ
+ * never binds, and every hold on this object waits forever. Only the members the bot uses are spelled out.
  */
-export const SessionRow = obj({
+const SESSION_FIELDS = {
 	id: str(),
+	env: opt(union([str(), nul()])),
 	cwd: str(),
 	title: str(),
+	createdAt: num(),
+	updatedAt: num(),
 	archivedAt: union([num(), nul()]),
-});
-export const Catalog = local("p2.catalog", {
+	pinned: bool(),
+	model: ModelRefSchema,
+	thinkingLevel: str(),
+};
+const BranchV3 = obj({ conversation: int({ minimum: 1 }), label: str() });
+const SessionRowV3 = obj({ ...SESSION_FIELDS });
+const UPDATE_FIELDS = {
+	id: str(),
+	cwd: opt(str()),
+	env: opt(union([str(), nul()])),
+	title: opt(str()),
+	pinned: opt(bool()),
+	archived: opt(bool()),
+	model: opt(ModelRefSchema),
+	thinkingLevel: opt(ThinkingLevelSchema),
+};
+const CatalogV2 = local("p2.catalog", {
 	version: 2,
 	params: {},
 	members: {
-		sessions: arr(SessionRow),
+		sessions: arr(SessionRowV3),
+		get: method(obj({ id: str() }), SessionRowV3),
 		create: method(
 			obj({
-				id: str(),
+				id: opt(str({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" })),
+				env: opt(union([str(), nul()])),
 				cwd: str(),
 				title: str(),
-				model: obj({ provider: str(), modelId: str() }),
-				thinkingLevel: str(),
+				titleEdited: opt(bool()),
+				model: ModelRefSchema,
+				thinkingLevel: ThinkingLevelSchema,
 			}),
-			SessionRow,
+			SessionRowV3,
 		),
+		update: method(obj(UPDATE_FIELDS), SessionRowV3),
 	},
 });
-
+/** 3: a `/tree` session's `main` and `branches`. */
+const SessionRowV4 = obj({
+	...SESSION_FIELDS,
+	main: int({ minimum: 1 }),
+	branches: arr(BranchV3),
+});
+const CatalogV3 = evolve(CatalogV2, (e) =>
+	e
+		.state("sessions", arr(SessionRowV4))
+		.result("get", SessionRowV4)
+		.result("create", SessionRowV4)
+		.method(
+			"update",
+			obj({ ...UPDATE_FIELDS, main: opt(int({ minimum: 1 })), branches: opt(arr(BranchV3)) }),
+			SessionRowV4,
+		),
+);
+/** 4: a branch's label may be null (the session title replaces it). */
+const BranchV4 = obj({ conversation: int({ minimum: 1 }), label: union([str(), nul()]) });
+const SessionRowV5 = obj({
+	...SESSION_FIELDS,
+	main: int({ minimum: 1 }),
+	branches: arr(BranchV4),
+});
+export const Catalog = evolve(CatalogV3, (e) =>
+	e
+		.state("sessions", arr(SessionRowV5))
+		.result("get", SessionRowV5)
+		.result("create", SessionRowV5)
+		.method(
+			"update",
+			obj({ ...UPDATE_FIELDS, main: opt(int({ minimum: 1 })), branches: opt(arr(BranchV4)) }),
+			SessionRowV5,
+		),
+);
 /**
  * The server's model resources (`p2.model-resources`, owned by the models plugin): the registry whose live value
  * carries the signed-in models. `Resources` is read structurally, so only the members the bot touches are named.
