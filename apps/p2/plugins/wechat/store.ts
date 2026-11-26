@@ -4,7 +4,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { privateWrite } from "../../src/runtime/private-file.ts";
+import { privateWrite } from "@p2/app/v1/server";
 import type { Credentials } from "./protocol.ts";
 
 /** A saved login: the credentials plus when this device stored them. */

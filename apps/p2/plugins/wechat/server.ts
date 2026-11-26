@@ -12,10 +12,14 @@ import {
 	signalOf,
 } from "@p2/app/v1";
 import { Server } from "@p2/app/v1/server";
-import { PeerConversation } from "../conversations/contract.ts";
-import { ModelResources } from "../models/contract.ts";
-import { Catalog, type Session } from "../sessions/contract.ts";
-import { WeixinService, type WeixinState, WeixinStateSchema } from "./contract.ts";
+import {
+	Catalog,
+	ModelResources,
+	PeerConversation,
+	WeixinService,
+	type WeixinState,
+	WeixinStateSchema,
+} from "./contract.ts";
 import { group, makeCurator, nextPollDelay, type PricedModel, resolveCurateModel } from "./curate.ts";
 import { fetchQrTicket, getUpdates, parseQrStatus, qrStatusUrl, sendText } from "./protocol.ts";
 import { type Account, WechatStore } from "./store.ts";
@@ -53,7 +57,7 @@ export default defineFacet((host) => {
 		const WECHAT_SESSION_ID = "wechatbot0000000-0000-4000-8000-000000000001";
 
 		/** The session the bot talks in, created on first use (the server knows every session's row). */
-		const wechatSession = async (ctx: Ctx): Promise<Session> => {
+		const wechatSession = async (ctx: Ctx): Promise<{ id: string }> => {
 			const catalog = self.get(Catalog, {});
 			const existing = catalog.sessions.value.find((session) => session.id === WECHAT_SESSION_ID);
 			if (existing) return existing;
@@ -64,7 +68,6 @@ export default defineFacet((host) => {
 					title: "微信",
 					model: { provider: "anthropic", modelId: "claude-sonnet-5-5" },
 					thinkingLevel: "medium",
-					titleEdited: true,
 				},
 				ctx,
 			);
