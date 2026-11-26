@@ -1,5 +1,5 @@
 // Team Members Sidebar: displays team members with archived members collapsible
-import { setMultiSidebarOpen, toggleShowArchived, useMessages, useShowArchived } from "@p2/app/v1/web";
+import { Slot, setMultiSidebarOpen, toggleShowArchived, useMessages, useShowArchived } from "@p2/app/v1/web";
 import { CloseIcon } from "../../src/web/icons.tsx";
 import { type Child, isTeamExecutor, roleOfChild, teamRows } from "./contract.ts";
 import { teamMessages } from "./messages.ts";
@@ -71,6 +71,9 @@ export function TeamMembersPanel({ members, busy }: { members: readonly Child[];
 				) : (
 					<p className="empty-note">{t("noMembers")}</p>
 				)}
+
+				{/* Members that are channels rather than agents (the wechat plugin's bot). */}
+				<Slot name="team-members-extra" />
 
 				{/* Show archived button */}
 				{archivedMembers.length > 0 && (
