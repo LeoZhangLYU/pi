@@ -135,6 +135,7 @@ const CatalogV2 = local("p2.catalog", {
 			}),
 			SessionRowV3,
 		),
+		activity: method(obj({ id: str(), timestamp: num(), firstUserText: opt(str()) })),
 		update: method(obj(UPDATE_FIELDS), SessionRowV3),
 	},
 });
