@@ -1,10 +1,23 @@
-// The Weixin bot's server facet: the QR login state machine, and the stored account it resumes from. The message loop
-// itself is task 8; this file only gets the owner signed in.
+// The Weixin bot's server facet: the QR login state machine, the stored account it resumes from, and the loop that
+// forwards Weixin messages to the main conversation as the team member "WeixinBot".
 
-import { defineFacet, defineTypedState, deriveTyped, forbidden, isOwner } from "@p2/app/v1";
+import {
+	awaitWithContext,
+	type Ctx,
+	defineFacet,
+	defineTypedState,
+	deriveTyped,
+	forbidden,
+	isOwner,
+	signalOf,
+} from "@p2/app/v1";
 import { Server } from "@p2/app/v1/server";
+import { PeerConversation } from "../conversations/contract.ts";
+import { ModelResources } from "../models/contract.ts";
+import { Catalog, type Session } from "../sessions/contract.ts";
 import { WeixinService, type WeixinState, WeixinStateSchema } from "./contract.ts";
-import { fetchQrTicket, parseQrStatus, qrStatusUrl } from "./protocol.ts";
+import { group, makeCurator, type PricedModel, resolveCurateModel } from "./curate.ts";
+import { fetchQrTicket, getUpdates, isTokenExpired, parseQrStatus, qrStatusUrl, sendText } from "./protocol.ts";
 import { type Account, WechatStore } from "./store.ts";
 
 /** QR tickets expire; the backend's own long poll is 35 s. */
@@ -32,6 +45,61 @@ export default defineFacet((host) => {
 		);
 		let attempt: AbortController | undefined;
 		let pendingPin: string | undefined;
+		let loop: AbortController | undefined;
+		/** Message IDs already forwarded: a long-poll retry or a cursor rewind repeats them. */
+		const handled = new Set<number>();
+
+		/** The bot's own conversation, made once and reused: a fixed ID keeps it stable across restarts. */
+		const WECHAT_SESSION_ID = "wechatbot0000000-0000-4000-8000-000000000001";
+
+		/** The session the bot talks in, created on first use (the server knows every session's row). */
+		const wechatSession = async (ctx: Ctx): Promise<Session> => {
+			const catalog = self.get(Catalog, {});
+			const existing = catalog.sessions.value.find((session) => session.id === WECHAT_SESSION_ID);
+			if (existing) return existing;
+			return catalog.create(
+				{
+					id: WECHAT_SESSION_ID,
+					cwd: server.info.value.dataDir,
+					title: "微信",
+					model: { provider: "anthropic", modelId: "claude-sonnet-5-5" },
+					thinkingLevel: "medium",
+					titleEdited: true,
+				},
+				ctx,
+			);
+		};
+
+		/** Runs `action` on the Weixin session's worker, holding it (starting it if needed) as the broker does. */
+		const withPeer = async <T>(
+			ctx: Ctx,
+			action: (peer: Awaited<ReturnType<typeof holdPeer>>) => Promise<T>,
+		): Promise<T> => {
+			const session = await wechatSession(ctx);
+			for (let tries = 0; ; tries++) {
+				const peer = await awaitWithContext(ctx.get(PeerConversation, { session: session.id }), ctx);
+				try {
+					return await action(peer);
+				} catch (error) {
+					// The worker went away under the reference: one retry with a fresh one (sends dedupe by request ID).
+					if (tries >= 1 || signalOf(ctx).aborted) throw error;
+				}
+			}
+		};
+
+		/** The model the tidying uses: the cheapest now (the HR manager's own choice comes later). */
+		const curateModel = (): PricedModel | undefined => {
+			const resources = self.registry(ModelResources).value;
+			return resolveCurateModel(
+				(resources?.resources.models.getModels() ?? []).map((model) => ({
+					provider: model.provider,
+					modelId: model.id,
+					inputPrice: model.cost?.input,
+					outputPrice: model.cost?.output,
+				})),
+				"cheapest",
+			);
+		};
 
 		const set = (patch: Partial<WeixinState>, ctx: Parameters<typeof state.change>[1]) =>
 			state.change((draft) => {
@@ -51,7 +119,7 @@ export default defineFacet((host) => {
 
 		// A stored account resumes as soon as the object is live: reopening p2 never asks for a scan again.
 		self.onLive(async (ctx) => {
-			await resume(ctx).catch(() => {});
+			if (await resume(ctx).catch(() => false)) ensureLoop(ctx);
 		});
 
 		const runLogin = async (ctx: Parameters<typeof state.change>[1]): Promise<void> => {
@@ -128,6 +196,104 @@ export default defineFacet((host) => {
 			}
 		};
 
+		/** One batch as the bot forwards it: tidied, sent to its own conversation, and its final answer back to Weixin. */
+		const forward = async (
+			ctx: Ctx,
+			account: Account,
+			batch: { text: string; messageIds: number[]; contextToken?: string },
+		): Promise<void> => {
+			if (batch.messageIds.every((id) => handled.has(id))) return;
+			for (const id of batch.messageIds) handled.add(id);
+			// A long conversation would grow this forever; a thousand recent IDs is more than a rewind reaches.
+			if (handled.size > 1000) {
+				const keep = [...handled].slice(-500);
+				handled.clear();
+				for (const id of keep) handled.add(id);
+			}
+			const model = curateModel();
+			const text = model
+				? await makeCurator({
+						async complete(prompt, _signal) {
+							const resources = self.registry(ModelResources).value;
+							if (!resources) throw new Error("no models");
+							const target = resources.resources.models.getModel(model.provider, model.modelId);
+							if (!target) throw new Error("model not found");
+							const stream = resources.resources.models.streamSimple(target, {
+								system: "",
+								messages: [{ role: "user", content: prompt }],
+							} as never);
+							let reply = "";
+							for await (const event of stream) {
+								if (event.type === "text_delta") reply += event.delta;
+							}
+							return reply;
+						},
+					}).tidy(batch.text, new AbortController().signal)
+				: batch.text;
+			await withPeer(ctx, async (peer) => {
+				await peer.send(
+					{
+						source: WECHAT_SESSION_ID,
+						title: "微信Bot",
+						requestId: `wx-${batch.messageIds[0]}`,
+						message: text,
+						followUp: true,
+					},
+					ctx,
+				);
+			});
+			// The answer: the peer's latest completed one, once the run it started has ended.
+			const deadline = Date.now() + 10 * 60_000;
+			while (Date.now() < deadline && !ctx.abortSignal?.aborted) {
+				const answer = await withPeer(ctx, (peer) => peer.answer(ctx));
+				if (!answer.busy && answer.text !== undefined) {
+					const sent = await sendText(fetch, account, account.userId, answer.text, batch.contextToken);
+					if (sent.ok) await set({ lastMessageAt: Date.now() }, ctx);
+					else await set({ error: sent.message }, ctx);
+					return;
+				}
+				await new Promise((resolve) => setTimeout(resolve, 1500));
+			}
+		};
+
+		/** The receive loop: long-poll, group, forward. Runs while connected; a token we lose ends it. */
+		const runLoop = async (ctx: Ctx): Promise<void> => {
+			loop?.abort();
+			const controller = new AbortController();
+			loop = controller;
+			let buf = await storeRef.value.readBuf();
+			let backoff = 1000;
+			while (!controller.signal.aborted) {
+				const account = await storeRef.value.read();
+				if (!account) return;
+				const result = await getUpdates(fetch, account, buf, controller.signal);
+				if (controller.signal.aborted) return;
+				if (!result.ok) {
+					if (isTokenExpired(result.code)) {
+						await set({ status: "error", error: "token-expired", account: undefined }, ctx);
+						return;
+					}
+					// A flaky network: back off, but keep polling; a long-poll timeout is not a failure at all.
+					await new Promise((resolve) => setTimeout(resolve, backoff));
+					backoff = Math.min(backoff * 2, 60_000);
+					continue;
+				}
+				backoff = 1000;
+				buf = result.value.buf;
+				await storeRef.value.saveBuf(buf).catch(() => {});
+				for (const batch of group(result.value.updates, Date.now()))
+					await forward(ctx, account, batch).catch(() => {});
+			}
+		};
+
+		/** Starts the loop when there is a stored account; called on resume and after a confirmed login. */
+		const ensureLoop = (ctx: Ctx): void => {
+			if (loop) return;
+			void storeRef.value.read().then((account) => {
+				if (account) void runLoop(ctx).catch(() => {});
+			});
+		};
+
 		return {
 			variant: "owner",
 			members: {
@@ -144,6 +310,8 @@ export default defineFacet((host) => {
 				logout: async (ctx) => {
 					attempt?.abort();
 					attempt = undefined;
+					loop?.abort();
+					loop = undefined;
 					await storeRef.value.clear();
 					await set({ status: "signed-out", qr: undefined, account: undefined, error: undefined }, ctx);
 					return null;
@@ -152,3 +320,6 @@ export default defineFacet((host) => {
 		};
 	});
 });
+
+/** The session's worker as the bot holds it: the server's own peer reference (the broker's, from this side). */
+const holdPeer = (session: string, ctx: Ctx) => awaitWithContext(ctx.get(PeerConversation, { session }), ctx);
