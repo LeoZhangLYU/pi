@@ -1,7 +1,7 @@
 // The Weixin backend's HTTP protocol (docs/protocol_zh_CN.md of Tencent/openclaw-weixin): request headers, the
 // business return codes, and the requests the bot makes. Pure over an injected `fetch` so tests need no network.
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 /** iLink's fixed entry; a confirmed login may hand back another base URL (`baseurl`). */
 export const ILINK_BASE = "https://ilinkai.weixin.qq.com";
@@ -73,7 +73,130 @@ export async function fetchQrTicket(fetchImpl: typeof fetch): Promise<ApiResult<
 	}
 }
 
-/** A binding's state; `confirmed` carries the credentials, `scaned-redirect` the host to poll next. */
+/** One message the backend pushed, as this bot reads it: user text only, with when it arrived. */
+export type Update = {
+	seq: number;
+	messageId: number;
+	fromUserId: string;
+	contextToken?: string;
+	text?: string;
+	messageType: number;
+	/** `create_time_ms`: the arrival time the curation's merge window groups by. */
+	at: number;
+};
+
+/** What one `getUpdates` long poll brought: the messages and the cursor the next poll sends back. */
+export type UpdatesResult = { updates: Update[]; buf: string };
+
+/** The business code the backend returns for a token it no longer accepts. */
+const TOKEN_EXPIRED = -14;
+
+/** Whether `code` means the bot's token is no longer valid (the login must be redone). */
+export function isTokenExpired(code: number): boolean {
+	return code === TOKEN_EXPIRED;
+}
+
+/** A `base_info` every application request carries. */
+function baseInfo(): Record<string, string> {
+	return { channel_version: VERSION, bot_agent: "p2" };
+}
+
+/**
+ * Long-polls for new messages. User text only: the bot's own messages (`message_type` 2) and items without text are
+ * dropped here, before anything downstream sees them.
+ */
+export async function getUpdates(
+	fetchImpl: typeof fetch,
+	credentials: Credentials,
+	buf: string,
+	signal: AbortSignal,
+): Promise<ApiResult<UpdatesResult>> {
+	try {
+		const response = await fetchImpl(`${credentials.baseUrl}/ilink/bot/getupdates`, {
+			method: "POST",
+			headers: {
+				...headers(VERSION),
+				AuthorizationType: "ilink_bot_token",
+				Authorization: `Bearer ${credentials.botToken}`,
+			},
+			body: JSON.stringify({ get_updates_buf: buf, base_info: baseInfo() }),
+			signal,
+		});
+		if (!response.ok) return { ok: false, code: response.status, message: `HTTP ${response.status}` };
+		const body: unknown = await response.json();
+		const ret = parseRet(body);
+		if (ret.ret !== 0) return { ok: false, code: ret.ret, message: ret.errmsg };
+		const record = (body ?? {}) as Record<string, unknown>;
+		const messages = Array.isArray(record.msgs) ? record.msgs : [];
+		const updates: Update[] = [];
+		for (const message of messages) {
+			const entry = (message ?? {}) as Record<string, unknown>;
+			if (entry.message_type !== 1) continue;
+			const items = Array.isArray(entry.item_list) ? entry.item_list : [];
+			const first = (items[0] ?? {}) as Record<string, unknown>;
+			if (first.type !== 1) continue;
+			const textItem = (first.text_item ?? {}) as Record<string, unknown>;
+			const text = typeof textItem.text === "string" ? textItem.text : "";
+			if (!text.trim()) continue;
+			updates.push({
+				seq: typeof entry.seq === "number" ? entry.seq : 0,
+				messageId: typeof entry.message_id === "number" ? entry.message_id : 0,
+				fromUserId: typeof entry.from_user_id === "string" ? entry.from_user_id : "",
+				messageType: 1,
+				at: typeof entry.create_time_ms === "number" ? entry.create_time_ms : Date.now(),
+				text,
+				...(typeof entry.context_token === "string" ? { contextToken: entry.context_token } : {}),
+			});
+		}
+		return {
+			ok: true,
+			value: { updates, buf: typeof record.get_updates_buf === "string" ? record.get_updates_buf : buf },
+		};
+	} catch (error) {
+		// A long-poll that timed out or was aborted is no failure: the loop polls again.
+		if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError"))
+			return { ok: true, value: { updates: [], buf } };
+		return { ok: false, code: -1, message: error instanceof Error ? error.message : "Request failed" };
+	}
+}
+
+/** Sends `text` to `to`, answering the conversation `contextToken` names when one is known. */
+export async function sendText(
+	fetchImpl: typeof fetch,
+	credentials: Credentials,
+	to: string,
+	text: string,
+	contextToken?: string,
+): Promise<ApiResult<void>> {
+	try {
+		const response = await fetchImpl(`${credentials.baseUrl}/ilink/bot/sendmessage`, {
+			method: "POST",
+			headers: {
+				...headers(VERSION),
+				AuthorizationType: "ilink_bot_token",
+				Authorization: `Bearer ${credentials.botToken}`,
+			},
+			body: JSON.stringify({
+				msg: {
+					from_user_id: "",
+					to_user_id: to,
+					client_id: randomUUID(),
+					message_type: 2,
+					message_state: 2,
+					...(contextToken === undefined ? {} : { context_token: contextToken }),
+					item_list: [{ type: 1, text_item: { text } }],
+				},
+				base_info: baseInfo(),
+			}),
+		});
+		if (!response.ok) return { ok: false, code: response.status, message: `HTTP ${response.status}` };
+		const body: unknown = await response.json();
+		const ret = parseRet(body);
+		return ret.ret === 0 ? { ok: true, value: undefined } : { ok: false, code: ret.ret, message: ret.errmsg };
+	} catch (error) {
+		return { ok: false, code: -1, message: error instanceof Error ? error.message : "Request failed" };
+	}
+}
 export type QrStatus = {
 	status:
 		| "wait"

@@ -9,6 +9,9 @@ import {
 	parseRet,
 	qrStatusUrl,
 	type Credentials,
+	getUpdates,
+	isTokenExpired,
+	sendText,
 } from "../../plugins/wechat/protocol.ts";
 
 test("client version encodes MMNNPP", () => {
@@ -72,4 +75,66 @@ test("parseQrStatus maps every documented status", () => {
 		userId: "u",
 		baseUrl: "https://api",
 	} satisfies Credentials);
+});
+
+const creds: Credentials = { botToken: "t", botId: "b", userId: "me", baseUrl: "https://api" };
+
+test("getUpdates sends the cursor and returns messages with texts", async () => {
+	const fake = (async (_url: string, init?: RequestInit) => {
+		assert.equal(JSON.parse(String(init?.body)).get_updates_buf, "cur");
+		return new Response(
+			JSON.stringify({
+				ret: 0,
+				get_updates_buf: "next",
+				msgs: [
+					{
+						seq: 1,
+						message_id: 11,
+						from_user_id: "u1",
+						message_type: 1,
+						context_token: "ctx",
+						item_list: [{ type: 1, text_item: { text: "你好" } }],
+					},
+					{ seq: 2, message_id: 12, from_user_id: "u1", message_type: 1, item_list: [{ type: 1, text_item: { text: "" } }] },
+					{ seq: 3, message_id: 13, from_user_id: "bot", message_type: 2, item_list: [{ type: 1, text_item: { text: "hi" } }] },
+				],
+			}),
+			{ status: 200 },
+		);
+	}) as unknown as typeof fetch;
+	const r = await getUpdates(fake, creds, "cur", new AbortController().signal);
+	assert(r.ok);
+	if (!r.ok) return;
+	assert.equal(r.value.buf, "next");
+	// Empty text and the bot's own messages are not user input.
+	assert.deepEqual(
+		r.value.updates.map((u) => u.messageId),
+		[11],
+	);
+	assert.equal(r.value.updates[0]?.text, "你好");
+	assert.equal(r.value.updates[0]?.contextToken, "ctx");
+});
+
+test("a -14 reply is reported as token expiry", async () => {
+	const fake = (async () => new Response(JSON.stringify({ ret: -14 }), { status: 200 })) as unknown as typeof fetch;
+	const r = await getUpdates(fake, creds, "", new AbortController().signal);
+	assert.deepEqual(r, { ok: false, code: -14, message: "" });
+	assert(isTokenExpired(-14));
+	assert(!isTokenExpired(-1));
+});
+
+test("sendText posts a bot message carrying the context token", async () => {
+	let body: Record<string, Record<string, unknown>>;
+	const fake = (async (_u: string, init?: RequestInit) => {
+		body = JSON.parse(String(init?.body));
+		return new Response(JSON.stringify({ ret: 0 }), { status: 200 });
+	}) as unknown as typeof fetch;
+	const r = await sendText(fake, creds, "u1", "收到", "ctx");
+	assert(r.ok);
+	assert.equal(body.msg.to_user_id, "u1");
+	assert.equal(body.msg.context_token, "ctx");
+	assert.equal(body.msg.message_type, 2);
+	assert.equal(body.msg.message_state, 2);
+	assert.deepEqual(body.msg.item_list, [{ type: 1, text_item: { text: "收到" } }]);
+	assert(typeof body.msg.client_id === "string" && (body.msg.client_id as string).length > 0);
 });
