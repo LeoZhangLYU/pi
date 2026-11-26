@@ -43,6 +43,8 @@ export default defineFacet((host) => {
 		const state = self.state(State);
 		/** The catalogue of signed-in models: a registry handle, valid only here in the factory; `.value` reads live. */
 		const modelResources = self.registry(ModelResources);
+		/** The session catalog (the server's local object): a handle valid only here; `.value` reads it live. */
+		const catalog = self.get(Catalog, {});
 
 		// The store and the current login attempt live for this facet; a reload starts clean.
 		const storeRef = self.open(
@@ -60,7 +62,6 @@ export default defineFacet((host) => {
 
 		/** The session the bot talks in, created on first use (the server knows every session's row). */
 		const wechatSession = async (ctx: Ctx): Promise<{ id: string }> => {
-			const catalog = self.get(Catalog, {});
 			const existing = catalog.sessions.value.find((session) => session.id === WECHAT_SESSION_ID);
 			if (existing) return existing;
 			return catalog.create(
