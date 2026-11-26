@@ -41,6 +41,8 @@ export default defineFacet((host) => {
 		if (!isOwner(principal)) throw forbidden("owner only");
 		const server = self.get(Server, {});
 		const state = self.state(State);
+		/** The catalogue of signed-in models: a registry handle, valid only here in the factory; `.value` reads live. */
+		const modelResources = self.registry(ModelResources);
 
 		// The store and the current login attempt live for this facet; a reload starts clean.
 		const storeRef = self.open(
@@ -92,7 +94,7 @@ export default defineFacet((host) => {
 
 		/** The model the tidying uses: the cheapest now (the HR manager's own choice comes later). */
 		const curateModel = (): PricedModel | undefined => {
-			const resources = self.registry(ModelResources).value;
+			const resources = modelResources.value;
 			return resolveCurateModel(
 				(resources?.resources.models.getModels() ?? []).map((model) => ({
 					provider: model.provider,
@@ -217,7 +219,7 @@ export default defineFacet((host) => {
 			const text = model
 				? await makeCurator({
 						async complete(prompt, _signal) {
-							const resources = self.registry(ModelResources).value;
+							const resources = modelResources.value;
 							if (!resources) throw new Error("no models");
 							const target = resources.resources.models.getModel(model.provider, model.modelId);
 							if (!target) throw new Error("model not found");
@@ -282,7 +284,9 @@ export default defineFacet((host) => {
 				buf = result.value.buf;
 				await storeRef.value.saveBuf(buf).catch(() => {});
 				for (const batch of group(result.value.updates, Date.now()))
-					await forward(ctx, account, batch).catch(() => {});
+					await forward(ctx, account, batch).catch((error: unknown) => {
+						console.error("p2 wechat: forward failed", error);
+					});
 			}
 		};
 
@@ -290,7 +294,10 @@ export default defineFacet((host) => {
 		const ensureLoop = (ctx: Ctx): void => {
 			if (loop) return;
 			void storeRef.value.read().then((account) => {
-				if (account) void runLoop(ctx).catch(() => {});
+				if (account)
+					void runLoop(ctx).catch((error: unknown) => {
+						console.error("p2 wechat: loop failed", error);
+					});
 			});
 		};
 
