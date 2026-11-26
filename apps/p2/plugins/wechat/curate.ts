@@ -127,3 +127,16 @@ export function makeCurator(model: CurateModel, timeoutMs = CURATE_TIMEOUT_MS): 
 		},
 	};
 }
+
+/** What a poll's outcome means for the loop: stop (a lost login), or wait `delayMs` and carry `next` as the backoff. */
+export type PollDecision = { stop: true } | { stop: false; delayMs: number; next: number };
+
+/** The next poll's timing: a lost token stops the loop, any other failure backs off, success polls at once. */
+export function nextPollDelay(
+	result: { ok: true; value: unknown } | { ok: false; code: number; message: string },
+	backoff: number,
+): PollDecision {
+	if (result.ok) return { stop: false, delayMs: 0, next: 1000 };
+	if (result.code === -14) return { stop: true };
+	return { stop: false, delayMs: backoff, next: Math.min(backoff * 2, 60_000) };
+}

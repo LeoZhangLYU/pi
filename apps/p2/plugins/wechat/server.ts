@@ -16,8 +16,8 @@ import { PeerConversation } from "../conversations/contract.ts";
 import { ModelResources } from "../models/contract.ts";
 import { Catalog, type Session } from "../sessions/contract.ts";
 import { WeixinService, type WeixinState, WeixinStateSchema } from "./contract.ts";
-import { group, makeCurator, type PricedModel, resolveCurateModel } from "./curate.ts";
-import { fetchQrTicket, getUpdates, isTokenExpired, parseQrStatus, qrStatusUrl, sendText } from "./protocol.ts";
+import { group, makeCurator, nextPollDelay, type PricedModel, resolveCurateModel } from "./curate.ts";
+import { fetchQrTicket, getUpdates, parseQrStatus, qrStatusUrl, sendText } from "./protocol.ts";
 import { type Account, WechatStore } from "./store.ts";
 
 /** QR tickets expire; the backend's own long poll is 35 s. */
@@ -268,17 +268,14 @@ export default defineFacet((host) => {
 				if (!account) return;
 				const result = await getUpdates(fetch, account, buf, controller.signal);
 				if (controller.signal.aborted) return;
-				if (!result.ok) {
-					if (isTokenExpired(result.code)) {
-						await set({ status: "error", error: "token-expired", account: undefined }, ctx);
-						return;
-					}
-					// A flaky network: back off, but keep polling; a long-poll timeout is not a failure at all.
-					await new Promise((resolve) => setTimeout(resolve, backoff));
-					backoff = Math.min(backoff * 2, 60_000);
-					continue;
+				const decision = nextPollDelay(result, backoff);
+				if (decision.stop) {
+					await set({ status: "error", error: "token-expired", account: undefined }, ctx);
+					return;
 				}
-				backoff = 1000;
+				backoff = decision.next;
+				if (decision.delayMs) await new Promise((resolve) => setTimeout(resolve, decision.delayMs));
+				if (!result.ok) continue;
 				buf = result.value.buf;
 				await storeRef.value.saveBuf(buf).catch(() => {});
 				for (const batch of group(result.value.updates, Date.now()))
