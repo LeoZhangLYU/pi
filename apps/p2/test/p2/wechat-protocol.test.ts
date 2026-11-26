@@ -124,7 +124,7 @@ test("a -14 reply is reported as token expiry", async () => {
 });
 
 test("sendText posts a bot message carrying the context token", async () => {
-	let body: Record<string, Record<string, unknown>>;
+	let body: Record<string, Record<string, unknown>> = {};
 	const fake = (async (_u: string, init?: RequestInit) => {
 		body = JSON.parse(String(init?.body));
 		return new Response(JSON.stringify({ ret: 0 }), { status: 200 });
