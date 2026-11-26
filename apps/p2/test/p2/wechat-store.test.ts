@@ -14,10 +14,7 @@ test("account and cursor round-trip with 0600 permissions", async () => {
 		const account = { botToken: "t", botId: "b", userId: "u", baseUrl: "https://api", savedAt: 1 };
 		await store.save(account);
 		assert.deepEqual(await store.read(), account);
-		assert.equal(
-			await stat(join(dir, "wechat-account.json")).then((s) => s.mode & 0o777),
-			0o600,
-		);
+		assert.equal(await stat(join(dir, "wechat-account.json")).then((s) => s.mode & 0o777), 0o600);
 		await store.saveBuf("cur");
 		assert.equal(await store.readBuf(), "cur");
 		await store.clear();

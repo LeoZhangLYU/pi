@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	type Credentials,
 	clientVersion,
 	fetchQrTicket,
+	getUpdates,
 	headers,
 	ILINK_BASE,
+	isTokenExpired,
 	parseQrStatus,
 	parseRet,
 	qrStatusUrl,
-	type Credentials,
-	getUpdates,
-	isTokenExpired,
 	sendText,
 } from "../../plugins/wechat/protocol.ts";
 
@@ -95,8 +95,20 @@ test("getUpdates sends the cursor and returns messages with texts", async () => 
 						context_token: "ctx",
 						item_list: [{ type: 1, text_item: { text: "你好" } }],
 					},
-					{ seq: 2, message_id: 12, from_user_id: "u1", message_type: 1, item_list: [{ type: 1, text_item: { text: "" } }] },
-					{ seq: 3, message_id: 13, from_user_id: "bot", message_type: 2, item_list: [{ type: 1, text_item: { text: "hi" } }] },
+					{
+						seq: 2,
+						message_id: 12,
+						from_user_id: "u1",
+						message_type: 1,
+						item_list: [{ type: 1, text_item: { text: "" } }],
+					},
+					{
+						seq: 3,
+						message_id: 13,
+						from_user_id: "bot",
+						message_type: 2,
+						item_list: [{ type: 1, text_item: { text: "hi" } }],
+					},
 				],
 			}),
 			{ status: 200 },
