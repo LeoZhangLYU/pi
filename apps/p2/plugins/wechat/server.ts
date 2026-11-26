@@ -58,7 +58,8 @@ export default defineFacet((host) => {
 		const handled = new Set<number>();
 
 		/** The bot's own conversation, made once and reused: a fixed ID keeps it stable across restarts. */
-		const WECHAT_SESSION_ID = "wechatbot0000000-0000-4000-8000-000000000001";
+		// A fixed UUID-shaped ID so the bot's conversation is the same one across restarts.
+		const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
 
 		/** The session the bot talks in, created on first use (the server knows every session's row). */
 		const wechatSession = async (ctx: Ctx): Promise<{ id: string }> => {
