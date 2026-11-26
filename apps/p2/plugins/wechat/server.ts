@@ -124,9 +124,11 @@ export default defineFacet((host) => {
 			return true;
 		};
 
-		// A stored account resumes as soon as the object is live: reopening p2 never asks for a scan again.
+		// The object's own live scope: what outlives any single method call. A stored account resumes here (no scan
+		// again), and the receive loop runs here, because a method call's ctx settles when the method returns.
 		self.onLive(async (ctx) => {
-			if (await resume(ctx).catch(() => false)) ensureLoop(ctx);
+			await resume(ctx).catch(() => {});
+			await runLoop(ctx);
 		});
 
 		const runLogin = async (ctx: Parameters<typeof state.change>[1]): Promise<void> => {
@@ -263,16 +265,20 @@ export default defineFacet((host) => {
 			}
 		};
 
-		/** The receive loop: long-poll, group, forward. Runs while connected; a token we lose ends it. */
+		/** The receive loop: wait for a signed-in account, then long-poll, group, forward, until the scope ends. */
 		const runLoop = async (ctx: Ctx): Promise<void> => {
 			loop?.abort();
 			const controller = new AbortController();
 			loop = controller;
 			let buf = await storeRef.value.readBuf();
 			let backoff = 1000;
-			while (!controller.signal.aborted) {
+			while (!controller.signal.aborted && !signalOf(ctx).aborted) {
 				const account = await storeRef.value.read();
-				if (!account) return;
+				if (!account) {
+					// Not signed in yet (or signed out): look again shortly, without burning the API.
+					await new Promise((resolve) => setTimeout(resolve, 2000));
+					continue;
+				}
 				const result = await getUpdates(fetch, account, buf, controller.signal);
 				if (controller.signal.aborted) return;
 				const decision = nextPollDelay(result, backoff);
@@ -290,17 +296,6 @@ export default defineFacet((host) => {
 						console.error("p2 wechat: forward failed", error);
 					});
 			}
-		};
-
-		/** Starts the loop when there is a stored account; called on resume and after a confirmed login. */
-		const ensureLoop = (ctx: Ctx): void => {
-			if (loop) return;
-			void storeRef.value.read().then((account) => {
-				if (account)
-					void runLoop(ctx).catch((error: unknown) => {
-						console.error("p2 wechat: loop failed", error);
-					});
-			});
 		};
 
 		return {
