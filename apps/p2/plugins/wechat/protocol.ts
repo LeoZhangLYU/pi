@@ -21,7 +21,7 @@ export function clientVersion(version: string): number {
 
 /** The headers every application request carries; `X-WECHAT-UIN` is a fresh uint32 in base64. */
 export function headers(version: string): Record<string, string> {
-	const uin = (randomBytes(4).readUInt32BE(0) & 0xffffffff).toString(10);
+	const uin = (randomBytes(4).readUInt32BE(0) >>> 0).toString(10);
 	return {
 		"Content-Type": "application/json",
 		"iLink-App-Id": "bot",
