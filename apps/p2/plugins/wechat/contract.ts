@@ -36,8 +36,21 @@ export const WeixinStateSchema = obj({
 });
 export type WeixinState = Static<typeof WeixinStateSchema>;
 
-/** The bot's live state for its server facet: one entry per process, never shown as a credential. */
-export const Weixin = local("p2.weixin", { version: 1, params: {}, members: {} });
+/**
+ * The bot itself (server, host-internal): its live state, the login actions, and the receive loop that runs for as
+ * long as the process does. It is a local object on purpose — an owner object lives only while a browser holds it, and
+ * the loop must outlive every page.
+ */
+export const Weixin = local("p2.weixin", {
+	version: 1,
+	params: {},
+	members: {
+		bot: WeixinStateSchema,
+		startLogin: method(),
+		submitPin: method(obj({ pin: str({ minLength: 1, maxLength: 16 }) })),
+		logout: method(),
+	},
+});
 
 /**
  * The owner's view of the bot: where the login stands and what to scan or type next. `startLogin` mints a binding
