@@ -96,6 +96,7 @@ export const PeerConversation = remote("p2.peer-conversation", {
 					obj({ submissionId: num() }),
 				),
 				answer: method(undefined, obj({ text: opt(str()), busy: bool(), truncated: bool(), limited: bool() })),
+				stop: method(undefined, obj({ stopped: bool() })),
 			},
 		},
 	},
