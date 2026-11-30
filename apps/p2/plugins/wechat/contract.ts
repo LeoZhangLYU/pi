@@ -194,9 +194,12 @@ export const Catalog = evolve(CatalogV3, (e) =>
  */
 export type CurateResources = {
 	readonly resources: {
+		/** The owner's settings (`settings.json`), as the models plugin last read them. */
+		readonly settings?: { defaultModel?: { provider: string; modelId: string; thinkingLevel?: string } };
 		readonly models: {
 			getModels(): readonly PricedCatalogModel[];
-			getModel(provider: string, modelId: string): unknown;
+			/** A model lookup that throws for an unknown provider: used to notice a session's model is not signed in. */
+			getModel?(provider: string, modelId: string): unknown;
 			streamSimple(
 				model: unknown,
 				context: unknown,

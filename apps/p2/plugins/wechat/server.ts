@@ -68,16 +68,55 @@ export default defineFacet((host) => {
 			const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
 
 			/** The session the bot talks in, created on first use (the server knows every session's row). */
+			/** The owner's default model from the live resources; undefined before the configuration has been read. */
+			const ownerModel = (): { model: { provider: string; modelId: string }; thinkingLevel: string } | undefined => {
+				const settings = modelResources.value?.resources.settings as
+					| { defaultModel?: { provider: string; modelId: string; thinkingLevel?: string } }
+					| undefined;
+				const chosen = settings?.defaultModel;
+				return chosen
+					? {
+							model: { provider: chosen.provider, modelId: chosen.modelId },
+							thinkingLevel: chosen.thinkingLevel ?? "medium",
+						}
+					: undefined;
+			};
+
 			const wechatSession = async (ctx: Ctx): Promise<{ id: string }> => {
 				const existing = catalog.sessions.value.find((session) => session.id === WECHAT_SESSION_ID);
-				if (existing) return existing;
+				if (existing) {
+					// A session made before the owner's model was known (or by a build that hard-coded one) keeps a model
+					// this machine cannot run: move it to the owner's default rather than failing every message.
+					const chosen = ownerModel();
+					const available = modelResources.value?.resources.models.getModel?.(
+						existing.model.provider,
+						existing.model.modelId,
+					);
+					if (
+						chosen &&
+						(existing.model.provider === "anthropic" || !available) &&
+						(chosen.model.provider !== existing.model.provider || chosen.model.modelId !== existing.model.modelId)
+					) {
+						await catalog.update(
+							{
+								id: existing.id,
+								model: chosen.model,
+								thinkingLevel: chosen.thinkingLevel,
+							},
+							ctx,
+						);
+					}
+					return existing;
+				}
 				return catalog.create(
 					{
 						id: WECHAT_SESSION_ID,
 						cwd: server.info.value.dataDir,
 						title: "微信",
-						model: { provider: "anthropic", modelId: "claude-sonnet-5-5" },
-						thinkingLevel: "medium",
+						// The owner's default model: the bot's conversation belongs to the owner, not to a place with its
+						// own model choice.
+						model: ownerModel()?.model ?? { provider: "anthropic", modelId: "claude-sonnet-5-5" },
+						thinkingLevel: ownerModel()?.thinkingLevel ?? "medium",
 					},
 					ctx,
 				);
@@ -232,7 +271,7 @@ export default defineFacet((host) => {
 							async complete(prompt, _signal) {
 								const resources = modelResources.value;
 								if (!resources) throw new Error("no models");
-								const target = resources.resources.models.getModel(model.provider, model.modelId);
+								const target = resources.resources.models.getModel?.(model.provider, model.modelId);
 								if (!target) throw new Error("model not found");
 								const stream = resources.resources.models.streamSimple(target, {
 									system: "",
