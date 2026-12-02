@@ -3,24 +3,26 @@
 //
 // Local time comes from `Intl.DateTimeFormat`: an instant is read back as the wall-clock fields a person sees, and a
 // wall time is resolved to the instant the local zone has for it (a civil time skipped by a DST gap does not exist, so
-// that day's run is skipped rather than firing at a different hour).
+// that day's run is skipped rather than firing at a different hour; a wall time the clock passes twice runs once, at
+// its first instant).
 
 import { compile } from "@earendil-works/pi-schema";
 import { type Schedule, ScheduleSchema } from "./contract.ts";
 
 const isSchedule = compile(ScheduleSchema).check;
 
-/** The largest day offset `nextRunAt` searches: a week covers every weekly choice, one more day covers the edge. */
-const SEARCH_DAYS = 8;
+/** The largest day offset `nextRunAt` searches: one skipped week (a DST gap) still finds the week after it. */
+const SEARCH_DAYS = 15;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The wall-clock fields of an instant in the local zone. */
 type LocalFields = { year: number; month: number; day: number; hour: number; minute: number; second: number };
 
-/** A formatter for the zone the process runs in; a new default zone (`TZ`) applies to the next call. */
-function localFormatter(): Intl.DateTimeFormat {
+/** A formatter for `timeZone`, or the zone the process runs in (a new `TZ` applies to the next call). */
+function localFormatter(timeZone?: string): Intl.DateTimeFormat {
 	return new Intl.DateTimeFormat("en-US", {
+		...(timeZone === undefined ? {} : { timeZone }),
 		year: "numeric",
 		month: "2-digit",
 		day: "2-digit",
@@ -51,22 +53,40 @@ function offsetAt(formatter: Intl.DateTimeFormat, instant: number): number {
 	return Date.UTC(fields.year, fields.month - 1, fields.day, fields.hour, fields.minute, fields.second) - instant;
 }
 
+/** Whether the local clock reads exactly `fields` at `instant`. */
+function readsWallTime(formatter: Intl.DateTimeFormat, instant: number, fields: Omit<LocalFields, "second">): boolean {
+	const settled = fieldsOf(formatter, instant);
+	return (
+		settled.year === fields.year &&
+		settled.month === fields.month &&
+		settled.day === fields.day &&
+		settled.hour === fields.hour &&
+		settled.minute === fields.minute
+	);
+}
+
 /**
- * The instant at which the local clock reads `year-month-day hour:minute`. In a DST overlap both instants read the
- * same wall time and the earlier one wins; in a gap the result reads another time (see `nextRunAt`).
+ * Every instant at which the local clock reads `year-month-day hour:minute`, earliest first: none in a DST gap (the
+ * civil time does not exist), two in an overlap (the clock falls back over it). The offsets a day before and after the
+ * guess are both tried, since the offset at the guessed instant is not necessarily the one that applies after it.
  */
-function instantOf(formatter: Intl.DateTimeFormat, fields: Omit<LocalFields, "second">): number {
+function instantsOf(formatter: Intl.DateTimeFormat, fields: Omit<LocalFields, "second">): number[] {
 	const guess = Date.UTC(fields.year, fields.month - 1, fields.day, fields.hour, fields.minute);
-	const candidate = guess - offsetAt(formatter, guess);
-	const settled = guess - offsetAt(formatter, candidate);
-	return settled;
+	const offsets = [offsetAt(formatter, guess - DAY_MS), offsetAt(formatter, guess + DAY_MS)];
+	return [...new Set(offsets.map((offset) => guess - offset))]
+		.filter((instant) => readsWallTime(formatter, instant, fields))
+		.sort((a, b) => a - b);
 }
 
 /** A schedule that names a time of day (everything but `interval`). */
 type TimeOfDay = Exclude<Schedule, { kind: "interval" }>;
 
-/** Whether the local calendar day holding `instant` is a day this schedule's time-of-day applies to. */
-function dayMatches(schedule: TimeOfDay, weekday: number): boolean {
+/** A local calendar day, without a time of day. */
+type LocalDay = Pick<LocalFields, "year" | "month" | "day">;
+
+/** Whether the local calendar day `day` is one this schedule's time-of-day applies to. */
+function dayMatches(schedule: TimeOfDay, day: LocalDay): boolean {
+	const weekday = new Date(Date.UTC(day.year, day.month - 1, day.day)).getUTCDay();
 	switch (schedule.kind) {
 		case "daily":
 			return true;
@@ -83,46 +103,38 @@ function clockOf(at: string): { hour: number; minute: number } {
 	return { hour: hour!, minute: minute! };
 }
 
-/** The next time-of-day run strictly after `after`, searching a week and a day forward from the local day of `after`. */
+/**
+ * The next time-of-day run strictly after `after`, searching forward from the local day holding `after`. A day whose
+ * time falls in a DST gap does not run; the search reaches the following week (`SEARCH_DAYS`).
+ */
 function nextAtTimeOfDay(schedule: TimeOfDay, after: number, formatter: Intl.DateTimeFormat): number {
 	const { hour, minute } = clockOf(schedule.at);
 	const base = fieldsOf(formatter, after);
 	// Calendar days from the date alone: no zone arithmetic, so month and year endings come out right.
 	const firstDay = Date.UTC(base.year, base.month - 1, base.day);
 	for (let offset = 0; offset <= SEARCH_DAYS; offset++) {
-		const day = new Date(firstDay + offset * DAY_MS);
-		const year = day.getUTCFullYear();
-		const month = day.getUTCMonth() + 1;
-		const date = day.getUTCDate();
-		if (!dayMatches(schedule, day.getUTCDay())) continue;
-		const candidate = instantOf(formatter, { year, month, day: date, hour, minute });
-		if (candidate <= after) continue;
-		// A wall time a DST gap skipped has no instant: `instantOf` lands on another time, and the day does not run.
-		const settled = fieldsOf(formatter, candidate);
-		if (
-			settled.year !== year ||
-			settled.month !== month ||
-			settled.day !== date ||
-			settled.hour !== hour ||
-			settled.minute !== minute
-		)
-			continue;
-		return candidate;
+		const counted = new Date(firstDay + offset * DAY_MS);
+		const day = { year: counted.getUTCFullYear(), month: counted.getUTCMonth() + 1, day: counted.getUTCDate() };
+		if (!dayMatches(schedule, day)) continue;
+		// A day runs once, at the first instant its wall time reads: in a DST overlap the earlier one, so a task that
+		// already fired does not fire again when the clock falls back over the hour.
+		const [first] = instantsOf(formatter, { ...day, hour, minute });
+		if (first !== undefined && first > after) return first;
 	}
-	// Every day of a week matches at least one of the four kinds; a longer gap means the system clock is unusable.
 	throw new Error(`no next run within ${SEARCH_DAYS} days`);
 }
 
 /**
- * The first firing strictly after `after` (ms since the epoch), in the process's local time zone. `interval` schedules
- * align to a fixed grid from the epoch, so two schedulers compute the same times.
+ * The first firing strictly after `after` (ms since the epoch), in the process's local time zone, or in `timeZone`
+ * (an IANA name) when given — the tests use it to pin zones. `interval` schedules align to a fixed grid from the
+ * epoch, so two schedulers compute the same times.
  */
-export function nextRunAt(schedule: Schedule, after: number): number {
+export function nextRunAt(schedule: Schedule, after: number, timeZone?: string): number {
 	if (schedule.kind === "interval") {
 		const step = schedule.everyMinutes * 60_000;
 		return (Math.floor(after / step) + 1) * step;
 	}
-	return nextAtTimeOfDay(schedule, after, localFormatter());
+	return nextAtTimeOfDay(schedule, after, localFormatter(timeZone));
 }
 
 /** A schedule input's meaning, or why it is not one. */
