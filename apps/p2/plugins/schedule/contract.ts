@@ -2,7 +2,7 @@
 // belong to, the remote that manages them from a session worker, and the remote the server uses to trigger one.
 
 import { arr, bool, int, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-schema";
-import { literal, method, param, remote, serverHost, sessionHost } from "@p2/app/v1";
+import { literal, local, method, param, remote, serverHost, sessionHost } from "@p2/app/v1";
 
 /** Local wall-clock time, `HH:MM` (the scheduler runs in the server's time zone). */
 const ClockSchema = str({ pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" });
@@ -43,17 +43,19 @@ export type ScheduledTask = Static<typeof ScheduledTaskSchema>;
 export const ScheduledTasks = arr(ScheduledTaskSchema);
 
 /** What a session worker adds: the task minus what the server derives (its id, timestamps, state). */
-const NewScheduledTaskSchema = obj({
+export const NewScheduledTaskSchema = obj({
 	name: str({ minLength: 1 }),
 	prompt: str({ minLength: 1 }),
 	session: str({ minLength: 1 }),
 	manager: str({ minLength: 1 }),
 	schedule: ScheduleSchema,
 	enabled: opt(bool()),
+	/** Overrides the computed first run: tests use it to make a task due at once; a page need not send it. */
+	nextRunAt: opt(num()),
 });
 
 /** A partial change to one task; `schedule` replaces the whole schedule. */
-const ScheduledTaskChangeSchema = obj({
+export const ScheduledTaskChangeSchema = obj({
 	id: str({ minLength: 1 }),
 	name: opt(str({ minLength: 1 })),
 	prompt: opt(str({ minLength: 1 })),
@@ -62,7 +64,7 @@ const ScheduledTaskChangeSchema = obj({
 	enabled: opt(bool()),
 });
 
-const TaskIdSchema = obj({ id: str({ minLength: 1 }) });
+export const TaskIdSchema = obj({ id: str({ minLength: 1 }) });
 
 /**
  * The task list, managed from a session worker (the agent's tool). The `owner` variant is the settings page's
@@ -82,6 +84,55 @@ export const ScheduleService = remote("p2.schedule-service", {
 			},
 		},
 		owner: { state: { tasks: ScheduledTasks } },
+	},
+});
+
+/**
+ * The scheduler itself (server, host-internal): empty params, so Chord keeps it for the host's lifetime. It loads the
+ * saved tasks, rescans every 15 s and fires the due ones; the methods are the same CRUD `ScheduleService` forwards, so
+ * tests (and the settings page's service) drive one object.
+ */
+export const Scheduler = local("p2.scheduler", {
+	version: 1,
+	params: {},
+	members: {
+		tasks: ScheduledTasks,
+		/** Fires every due task now (the interval calls it; tests drive it directly). */
+		tick: method(undefined, obj({ triggered: num() })),
+		list: method(undefined, ScheduledTasks),
+		create: method(NewScheduledTaskSchema, ScheduledTaskSchema),
+		update: method(ScheduledTaskChangeSchema, ScheduledTaskSchema),
+		remove: method(TaskIdSchema),
+	},
+});
+
+/**
+ * Server-to-worker ingress, declared here because plugins may not import one another's files: the same
+ * `p2.peer-conversation` v2 the conversations plugin serves, with the members the scheduler uses. `send` admits one
+ * input to the session's main conversation.
+ */
+export const PeerConversation = remote("p2.peer-conversation", {
+	version: 2,
+	params: { session: param.str() },
+	hostAddress: sessionHost,
+	variants: {
+		broker: {
+			methods: {
+				send: method(
+					obj({
+						source: str(),
+						title: str(),
+						requestId: str(),
+						message: str(),
+						followUp: opt(bool()),
+						origin: opt(literal("owner")),
+					}),
+					obj({ submissionId: num() }),
+				),
+				answer: method(undefined, obj({ text: opt(str()), busy: bool(), truncated: bool(), limited: bool() })),
+				stop: method(undefined, obj({ stopped: bool() })),
+			},
+		},
 	},
 });
 
