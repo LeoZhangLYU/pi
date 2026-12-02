@@ -16,20 +16,37 @@ import {
 	signalOf,
 	untilAborted,
 } from "@p2/app/v1";
-import { Server } from "@p2/app/v1/server";
+import { Server, serverOf } from "@p2/app/v1/server";
 import { PeerConversation, type ScheduledTask, Scheduler, ScheduleService } from "./contract.ts";
 import { nextRunAt } from "./schedule.ts";
 import { TaskStore } from "./store.ts";
 
 const SCAN_INTERVAL_MS = 15_000;
-/** How long a task may wait for its session's worker before the run is recorded as failed (a lost session never starts). */
-const PEER_READY_TIMEOUT_MS = 10_000;
+/**
+ * How long one run waits for its session's worker: a cold start (a fork, every plugin, Durable's restore) is slow, so
+ * the wait is generous; a timeout keeps the run's slot for a retry rather than losing it.
+ */
+const PEER_READY_TIMEOUT_MS = 60_000;
+/** The same in a fixture (`P2_FAKE`), whose in-process workers start in well under a second: a lost session fails fast. */
+const FAKE_PEER_READY_TIMEOUT_MS = 2_000;
+/** How many times one run is attempted before its slot is given up and the next one scheduled. */
+const RUN_ATTEMPTS = 2;
+
+/** A run's outcome as the task list records it. */
+type RunOutcome = Pick<ScheduledTask, "lastRunAt" | "lastStatus" | "lastError">;
+
+/** The task as JSON: a field that is `undefined` is left out rather than published as a hole. */
+const plain = (task: ScheduledTask): ScheduledTask =>
+	Object.fromEntries(Object.entries(task).filter(([, value]) => value !== undefined)) as ScheduledTask;
 
 export default defineFacet((host) => {
 	// The scheduler runs as its own host-lifetime local object (empty params): it starts with the host and keeps the
 	// loop running whether or not any page is open. The service below only forwards to it.
 	host.serve(Scheduler, (_params, self) => {
 		const server = self.get(Server, {});
+		const natives = serverOf(self);
+		/** Read at each run: a factory's references are not live while it declares (the info is, once the object is). */
+		const peerReadyTimeout = () => (server.info.value.fake ? FAKE_PEER_READY_TIMEOUT_MS : PEER_READY_TIMEOUT_MS);
 		const storeResource = self.open(
 			() => TaskStore.open(server.info.value.dataDir),
 			() => {},
@@ -37,114 +54,143 @@ export default defineFacet((host) => {
 		let tasks: ScheduledTask[] = [];
 		/** Task IDs being fired now: a task is not fired again while its own trigger is in flight. */
 		const running = new Set<string>();
+		/** Failed attempts per run slot (`id:nextRunAt`): a slot is retried once, then given up. */
+		const attempts = new Map<string, number>();
 		let ready: Promise<void> | undefined;
 		/** The task list as the `tasks` member shows it: set after every mutation. */
 		const current = self.writable<ScheduledTask[]>([]);
 
 		const publish = () => {
-			current.set(tasks.map((task) => task));
+			current.set(tasks.map(plain));
 		};
 
 		const save = async () => {
 			await storeResource.value.save(tasks);
 		};
 
-		/** Every task's next run moves to the future on load: a restart never backfills the runs it missed. */
-		const recomputeFuture = () => {
+		/**
+		 * On load: every task's next run moves to the future (a restart never backfills the runs it missed), and a run a
+		 * crash left `running` is recorded as interrupted instead of staying `running` for good.
+		 */
+		const normalize = () => {
 			const now = Date.now();
-			tasks = tasks.map((task) =>
-				task.nextRunAt > now ? task : { ...task, nextRunAt: nextRunAt(task.schedule, now) },
-			);
+			tasks = tasks.map((task) => {
+				const withRun: ScheduledTask =
+					task.lastStatus === "running"
+						? { ...task, lastStatus: "failed", lastError: "interrupted by a restart" }
+						: task;
+				return withRun.nextRunAt > now ? withRun : { ...withRun, nextRunAt: nextRunAt(withRun.schedule, now) };
+			});
 		};
 
 		const load = () => {
 			ready ??= (async () => {
 				tasks = await storeResource.value.read();
-				recomputeFuture();
+				normalize();
 				publish();
 				await save();
 			})();
 			return ready;
 		};
 
-		/** The task's peer, held afresh with one retry when the worker went away under the reference. */
-		const withPeer = async <T>(
-			task: ScheduledTask,
-			ctx: Ctx,
-			action: (peer: Awaited<ReturnType<typeof holdPeer>>) => Promise<T>,
-		): Promise<T> => {
-			for (let tries = 0; ; tries++) {
-				// A session that will never start (a deleted one) fails here after the deadline instead of waiting the
-				// default minute; a live worker binds at once.
-				const peer = await holdPeer(task.session, ctx, PEER_READY_TIMEOUT_MS);
-				try {
-					return await action(peer);
-				} catch (error) {
-					// The worker went away under the reference: one retry with a fresh one (sends dedupe by request ID).
-					if (tries >= 1 || signalOf(ctx).aborted) throw error;
-				}
-			}
+		/** Replaces one entry wholesale (a change made by the settings page or the agent's tool). */
+		const put = (next: ScheduledTask): void => {
+			tasks = tasks.map((task) => (task.id === next.id ? next : task));
+			publish();
 		};
 
-		/** Sends one due task into its session's main conversation; errors are recorded, never thrown. */
-		const fire = async (task: ScheduledTask, ctx: Ctx): Promise<void> => {
+		/** Merges the run fields into the current entry for `id`: anything changed while a run was in flight stands. */
+		const mergeRun = (id: string, run: Partial<ScheduledTask>): void => {
+			const existing = tasks.find((task) => task.id === id);
+			if (existing === undefined) return;
+			put({ ...existing, ...run });
+		};
+
+		/**
+		 * Sends one due task into its session's main conversation; errors are recorded, never thrown. The peer reference
+		 * lives in a root scope of this fire's own, settled when the send settles: it is released after every run, so a
+		 * long-lived loop leaves no holds on session workers (which would keep them from stopping when idle).
+		 */
+		const fire = async (task: ScheduledTask, slot: number, ctx: Ctx): Promise<void> => {
 			const message = `[定时任务] ${task.name}\n\n${task.prompt}\n\n请把这件事交给团队里的经理「${task.manager}」：用你的 subagent 工具给 ${task.manager} 派活，等它的汇报回来后，用你的话总结成最终答复。`;
-			let outcome: Pick<ScheduledTask, "lastRunAt" | "lastStatus" | "lastError">;
-			try {
-				await withPeer(task, ctx, (peer) =>
-					peer.send(
+			const send = async (): Promise<void> => {
+				// Each attempt gets a fresh root: a reference held by a failed attempt is released with it.
+				await natives().root(async (peerCtx) => {
+					const peer = await awaitWithContext(
+						peerCtx.get(PeerConversation, { session: task.session }, { readyTimeout: peerReadyTimeout() }),
+						peerCtx,
+					);
+					await peer.send(
 						{
 							source: task.session,
 							title: "定时任务",
 							// The slot this run is for: a retry of the same slot is deduplicated by the peer.
-							requestId: `schedule:${task.id}:${task.nextRunAt}`,
+							requestId: `schedule:${task.id}:${slot}`,
 							message,
 							followUp: true,
 						},
-						ctx,
-					),
-				);
-				outcome = { lastRunAt: Date.now(), lastStatus: "ok", lastError: undefined };
-			} catch (error) {
-				outcome = {
-					lastStatus: "failed",
-					lastError: error instanceof Error ? error.message : String(error),
-				};
+						peerCtx,
+					);
+				}, ctx);
+			};
+			let outcome: RunOutcome;
+			// One retry with a fresh reference when the worker went away under it (sends dedupe by request ID); on a
+			// failure the run's slot is kept for the next scan, so a slow start is not a lost run.
+			for (let tries = 0; ; tries++) {
+				try {
+					await send();
+					outcome = { lastRunAt: Date.now(), lastStatus: "ok", lastError: undefined };
+					break;
+				} catch (error) {
+					if (tries >= 1 || signalOf(ctx).aborted) {
+						outcome = {
+							lastStatus: "failed",
+							lastError: error instanceof Error ? error.message : String(error),
+						};
+						break;
+					}
+				}
 			}
-			// The next run is counted from now, after the attempt: a slow failure still moves past its own slot. Saved per
-			// task, so a crash keeps the runs already accounted for.
-			replace({ ...task, ...outcome, nextRunAt: nextRunAt(task.schedule, Date.now()) });
+			const key = `${task.id}:${slot}`;
+			// The next run follows the entry as it is now: a schedule changed while the run was in flight is the one its
+			// next run is counted from.
+			const next = () => nextRunAt(tasks.find((each) => each.id === task.id)?.schedule ?? task.schedule, Date.now());
+			if (outcome.lastStatus !== "ok" && (attempts.get(key) ?? 0) + 1 < RUN_ATTEMPTS) {
+				// Due again on the next scan (the slot is unchanged), one attempt left.
+				attempts.set(key, (attempts.get(key) ?? 0) + 1);
+				mergeRun(task.id, outcome);
+			} else {
+				// Done, or given up: the next run is counted from now, so a slow run still moves past its own slot.
+				attempts.delete(key);
+				mergeRun(task.id, { ...outcome, nextRunAt: next() });
+			}
+			// Saved per task, so a crash keeps the runs already accounted for.
 			await save();
 		};
 
-		/** Replaces one task in the list and republishes; returns the stored task. */
-		const replace = (next: ScheduledTask): ScheduledTask => {
-			tasks = tasks.map((task) => (task.id === next.id ? next : task));
-			publish();
-			return next;
-		};
-
-		/** Fires every due task once; returns how many were triggered. */
+		/** Fires every due task once, all side by side: one slow or failing run delays no other. */
 		const scan = async (ctx: Ctx): Promise<number> => {
 			await load();
 			const now = Date.now();
 			const due = tasks.filter((task) => task.enabled && task.nextRunAt <= now && !running.has(task.id));
-			let triggered = 0;
-			for (const task of due) {
+			const fired = due.map(async (task) => {
 				running.add(task.id);
 				try {
-					replace({ ...task, lastStatus: "running" });
+					mergeRun(task.id, { lastStatus: "running" });
 					await save();
-					triggered += 1;
-					await fire(task, ctx);
+					await fire(task, task.nextRunAt, ctx);
+				} catch {
+					// A run that fails outside its own try (a store write) is recorded as failed, and the others go on.
+					mergeRun(task.id, { lastStatus: "failed", lastError: "the run could not be recorded" });
 				} finally {
 					running.delete(task.id);
 				}
-			}
-			return triggered;
+			});
+			await Promise.allSettled(fired);
+			return fired.length;
 		};
 
-		/** One scan at a time: a slow trigger does not let the next interval overlap it. */
+		/** One scan at a time: a slow run does not let the next interval overlap it. */
 		let scanning = false;
 		const scanOnce = async (ctx: Ctx): Promise<number> => {
 			if (scanning) return 0;
@@ -215,7 +261,7 @@ export default defineFacet((host) => {
 					// A new schedule moves the next run; other changes keep it.
 					nextRunAt: change.schedule === undefined ? existing.nextRunAt : nextRunAt(change.schedule, Date.now()),
 				};
-				replace(next);
+				put(next);
 				await save();
 				return next;
 			},
@@ -249,7 +295,3 @@ export default defineFacet((host) => {
 		return { variant: "owner", members: { tasks: scheduler.tasks } };
 	});
 });
-
-/** The session's worker as the scheduler holds it: the server's own peer reference (the broker's, from this side). */
-const holdPeer = (session: string, ctx: Ctx, readyTimeout: number) =>
-	awaitWithContext(ctx.get(PeerConversation, { session }, { readyTimeout }), ctx);
