@@ -269,21 +269,23 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 												? fauxToolCall("rename_session", { title: text.slice("rename-session ".length) })
 												: text.startsWith("ports ")
 													? fauxToolCall("ports", JSON.parse(text.slice("ports ".length)))
-													: // `codemode <script>` runs that script (the bare `codemode` above is a fixed one).
-														text.startsWith("codemode ")
-														? fauxToolCall("codemode", { code: text.slice("codemode ".length) })
-														: text.startsWith("subagent ")
-															? fauxToolCall("subagent", JSON.parse(text.slice("subagent ".length)))
-															: text.startsWith("team ")
-																? fauxToolCall("team", JSON.parse(text.slice("team ".length)))
-																: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|mcp__\w+) /.test(
-																			text,
-																		)
-																	? fauxToolCall(
-																			text.slice(0, text.indexOf(" ")),
-																			JSON.parse(text.slice(text.indexOf(" ") + 1)),
-																		)
-																	: undefined;
+													: text.startsWith("schedule ")
+														? fauxToolCall("schedule", JSON.parse(text.slice("schedule ".length)))
+														: // `codemode <script>` runs that script (the bare `codemode` above is a fixed one).
+															text.startsWith("codemode ")
+															? fauxToolCall("codemode", { code: text.slice("codemode ".length) })
+															: text.startsWith("subagent ")
+																? fauxToolCall("subagent", JSON.parse(text.slice("subagent ".length)))
+																: text.startsWith("team ")
+																	? fauxToolCall("team", JSON.parse(text.slice("team ".length)))
+																	: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|mcp__\w+) /.test(
+																				text,
+																			)
+																		? fauxToolCall(
+																				text.slice(0, text.indexOf(" ")),
+																				JSON.parse(text.slice(text.indexOf(" ") + 1)),
+																			)
+																		: undefined;
 						if (call)
 							return fauxAssistantMessage(
 								[fauxText(text === "tool" ? "Reading fixture." : `Running ${call.name}.`), call],

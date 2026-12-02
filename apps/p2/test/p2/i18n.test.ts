@@ -9,6 +9,7 @@ import { loginMessages } from "../../plugins/login/messages.ts";
 import { logsMessages } from "../../plugins/logs/messages.ts";
 import { mcpMessages } from "../../plugins/mcp/messages.ts";
 import { portsMessages } from "../../plugins/ports/messages.ts";
+import { scheduleMessages } from "../../plugins/schedule/messages.ts";
 import { sessionsMessages } from "../../plugins/sessions/messages.ts";
 import { voiceMessages } from "../../plugins/voice/messages.ts";
 import { workspaceMessages } from "../../plugins/workspace/messages.ts";
@@ -60,6 +61,7 @@ test("every catalog has the same keys and value types in English and Chinese", (
 		["p2.logs", logsMessages],
 		["p2.history", historyMessages],
 		["p2.voice", voiceMessages],
+		["p2.schedule", scheduleMessages],
 	] as const) {
 		const catalogs = new Map(messages.translations.map(({ locale, messages: catalog }) => [locale, catalog]));
 		const en = catalogs.get("en");

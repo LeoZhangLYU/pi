@@ -153,3 +153,46 @@ export function parseSchedule(value: unknown): ParsedSchedule {
 		return { ok: true, value: { ...value, days: [...new Set(value.days)].sort((a, b) => a - b) } };
 	return { ok: true, value };
 }
+
+/** The weekday abbreviations a schedule's days print as, `Sun` first as `Date#getDay` numbers them. */
+const WEEKDAY_NAMES: readonly string[] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** A schedule in the words the agent's reply and the settings list use: "daily 08:00", "every 30 min". */
+export function describeSchedule(schedule: Schedule): string {
+	switch (schedule.kind) {
+		case "daily":
+			return `daily ${schedule.at}`;
+		case "weekdays":
+			return `weekdays ${schedule.at}`;
+		case "weekly":
+			return `weekly ${schedule.days.map((day) => WEEKDAY_NAMES[day]).join(",")} ${schedule.at}`;
+		case "interval":
+			return `every ${schedule.everyMinutes} min`;
+	}
+}
+
+/**
+ * The schedule the tool's primitive arguments mean: `every` picks the kind (`day`, `weekdays`, `weekday:MON,THU` or
+ * `interval`), `at` is its time of day (`HH:MM`, 09:00 when unnamed) and `everyMinutes` an interval's step.
+ */
+export function parseEvery(every: string, at: string | undefined, everyMinutes: number | undefined): ParsedSchedule {
+	const clock = at ?? "09:00";
+	const named = every.toLowerCase().startsWith("weekday:")
+		? every
+				.slice("weekday:".length)
+				.split(",")
+				.map((name) => WEEKDAY_NAMES.findIndex((known) => known.toUpperCase() === name.trim().toUpperCase()))
+		: undefined;
+	let value: unknown;
+	if (every === "day") value = { kind: "daily", at: clock };
+	else if (every === "weekdays") value = { kind: "weekdays", at: clock };
+	else if (named !== undefined)
+		value = named.some((day) => day < 0) ? undefined : { kind: "weekly", days: named, at: clock };
+	else if (every === "interval" && everyMinutes !== undefined) value = { kind: "interval", everyMinutes };
+	if (value === undefined)
+		return {
+			ok: false,
+			error: `every is "day", "weekdays", "weekday:MON,THU" (day names) or "interval" with everyMinutes, and at is HH:MM.`,
+		};
+	return parseSchedule(value);
+}

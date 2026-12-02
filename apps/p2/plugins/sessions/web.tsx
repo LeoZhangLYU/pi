@@ -35,6 +35,7 @@ export function SettingsSheet({ shown, onClose }: { shown: boolean; onClose: () 
 				<Slot name="sidebar-foot:voice" />
 				<Slot name="sidebar-foot:logs" />
 				<Slot name="sidebar-foot:wechat" />
+				<Slot name="sidebar-foot:scheduled" />
 				<LanguageSetting />
 				<ThemeSetting />
 			</div>
