@@ -24,6 +24,8 @@ async function readJson(path: string): Promise<unknown> {
 /** The bot's files below a p2 data directory. */
 export class WechatStore {
 	readonly directory: string;
+	/** The cursor file's writes, queued: a read-modify-write must not interleave with another or with `clear()`. */
+	private cursor: Promise<void> = Promise.resolve();
 
 	private constructor(directory: string) {
 		this.directory = directory;
@@ -59,10 +61,10 @@ export class WechatStore {
 	}
 
 	async clear(): Promise<void> {
+		// Queued on the cursor chain: the reset lands after any read-modify-write already in flight, never inside one.
+		const reset = this.mutateCursor(() => ({}));
 		await privateWrite(this.path(ACCOUNT_FILE), "null");
-		// The long-poll cursor and context token belong to the account that is leaving: kept, they would resume the
-		// next account's session mid-stream and send its answers into the previous account's conversation.
-		await privateWrite(this.path(CURSOR_FILE), "{}");
+		await reset;
 	}
 
 	/** The long-poll cursor; "" starts from the oldest message the backend still holds. */
@@ -89,10 +91,23 @@ export class WechatStore {
 		await this.mergeCursor({ contextToken });
 	}
 
-	/** Writes one cursor field, keeping the other: the buffer and the context token are saved separately. */
-	private async mergeCursor(patch: { buf?: string; contextToken?: string }): Promise<void> {
-		const value = await readJson(this.path(CURSOR_FILE));
-		const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-		await privateWrite(this.path(CURSOR_FILE), JSON.stringify({ ...record, ...patch }));
+	/** Merges one cursor field, keeping the other: the buffer and the context token are saved separately. */
+	private mergeCursor(patch: { buf?: string; contextToken?: string }): Promise<void> {
+		return this.mutateCursor((record) => ({ ...record, ...patch }));
+	}
+
+	/** Applies one cursor-file change behind every write queued before it. */
+	private mutateCursor(change: (record: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+		const write = this.cursor.then(async () => {
+			const value = await readJson(this.path(CURSOR_FILE));
+			const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+			await privateWrite(this.path(CURSOR_FILE), JSON.stringify(change(record)));
+		});
+		// The queue goes on after a failed write; the caller still receives that write's rejection.
+		this.cursor = write.then(
+			() => {},
+			() => {},
+		);
+		return write;
 	}
 }

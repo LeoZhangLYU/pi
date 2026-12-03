@@ -33,6 +33,25 @@ test("account and cursor round-trip with 0600 permissions", async () => {
 	}
 });
 
+test("clear queues behind an in-flight cursor write", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "p2-wx-"));
+	try {
+		const store = await WechatStore.open(dir);
+		const account = { botToken: "t", botId: "b", userId: "u", baseUrl: "https://api", savedAt: 1 };
+		await store.save(account);
+		await store.saveContext("ctx");
+		// A large write makes the clear overlap a read-modify-write if the cursor writes are not serialized.
+		const writing = store.saveBuf("x".repeat(4_000_000));
+		const clearing = store.clear();
+		await Promise.all([writing, clearing]);
+		assert.equal(await store.read(), undefined);
+		assert.equal(await store.readBuf(), "");
+		assert.equal(await store.readContext(), undefined);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
 test("a corrupt account file reads as undefined instead of throwing", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "p2-wx-"));
 	try {

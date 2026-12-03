@@ -44,6 +44,26 @@ const State = defineTypedState("p2.wechat-state", {
 	initial: (): WeixinState => ({ status: "signed-out" }),
 });
 
+/**
+ * The model an existing bot session row moves to, or undefined to leave it. Only a default the catalog resolves may
+ * replace a row that is the old hard-coded fallback (`anthropic`) or one this machine cannot run; a default the catalog
+ * cannot resolve would trade one "Unknown model" for another.
+ */
+export function healModel(
+	existing: { provider: string; modelId: string },
+	chosen: { provider: string; modelId: string } | undefined,
+	resolves: (provider: string, modelId: string) => boolean,
+): { provider: string; modelId: string } | undefined {
+	if (chosen === undefined) return undefined;
+	if (chosen.provider === existing.provider && chosen.modelId === existing.modelId) return undefined;
+	if (
+		(existing.provider === "anthropic" || !resolves(existing.provider, existing.modelId)) &&
+		resolves(chosen.provider, chosen.modelId)
+	)
+		return chosen;
+	return undefined;
+}
+
 export default defineFacet((host) => {
 	// The bot runs as its own local object: one is created the first time anyone gets it and stays up with the
 	// process, which is what a receive loop needs. The owner's view below only forwards to it.
@@ -101,26 +121,21 @@ export default defineFacet((host) => {
 					// this machine cannot run: move it to the owner's default rather than failing every message.
 					const chosen = ownerModel();
 					const resources = modelResources.value?.resources;
-					const available = resources?.models.getModel?.(existing.model.provider, existing.model.modelId);
-					// An unresolvable default would only trade one "Unknown model" for another: heal onto it only when the
-					// catalog resolves it.
-					const chosenResolves =
-						chosen !== undefined &&
-						resources?.models.getModel?.(chosen.model.provider, chosen.model.modelId) !== undefined;
-					if (
-						chosen &&
-						chosenResolves &&
-						(existing.model.provider === "anthropic" || !available) &&
-						(chosen.model.provider !== existing.model.provider || chosen.model.modelId !== existing.model.modelId)
-					) {
-						await catalog.update(
-							{
-								id: existing.id,
-								model: chosen.model,
-								thinkingLevel: chosen.thinkingLevel,
-							},
-							ctx,
+					if (chosen !== undefined) {
+						const moveTo = healModel(
+							existing.model,
+							chosen.model,
+							(provider, modelId) => resources?.models.getModel?.(provider, modelId) !== undefined,
 						);
+						if (moveTo !== undefined)
+							await catalog.update(
+								{
+									id: existing.id,
+									model: moveTo,
+									thinkingLevel: chosen.thinkingLevel,
+								},
+								ctx,
+							);
 					}
 					// A session opened in p2's private data directory keeps the files panel refused ("Workspace is
 					// private"): move it to the owner's home, where every other session starts.
@@ -294,6 +309,7 @@ export default defineFacet((host) => {
 			/** One batch as the bot forwards it: tidied and sent to its own conversation; the watch loop answers. */
 			const forward = async (
 				ctx: Ctx,
+				controller: AbortController,
 				batch: { text: string; messageIds: number[]; contextToken?: string },
 			): Promise<void> => {
 				if (batch.messageIds.every((id) => handled.has(id))) return;
@@ -304,8 +320,6 @@ export default defineFacet((host) => {
 					handled.clear();
 					for (const id of keep) handled.add(id);
 				}
-				latestContext = batch.contextToken ?? latestContext;
-				if (batch.contextToken !== undefined) await storeRef.value.saveContext(batch.contextToken).catch(() => {});
 				console.error("p2 wechat: forwarding batch", batch.messageIds, "text:", batch.text.slice(0, 40));
 				const model = curateModel();
 				const text = model
@@ -327,7 +341,12 @@ export default defineFacet((host) => {
 							},
 						}).tidy(batch.text, new AbortController().signal)
 					: batch.text;
+				// Logout or a settled scope during the curator await: this batch must not touch the store, the memory state
+				// or the session afterwards.
+				if (controller.signal.aborted) return;
 				console.error("p2 wechat: tidied:", text.slice(0, 60));
+				latestContext = batch.contextToken ?? latestContext;
+				if (batch.contextToken !== undefined) await storeRef.value.saveContext(batch.contextToken).catch(() => {});
 				const session = await wechatSession(ctx);
 				console.error("p2 wechat: session", session.id);
 				await withPeer(ctx, async (peer, peerCtx) => {
@@ -470,7 +489,7 @@ export default defineFacet((host) => {
 							result.value.updates.filter((update) => update.fromUserId === account.userId),
 							Date.now(),
 						))
-							await forward(ctx, batch).catch((error: unknown) => {
+							await forward(ctx, controller, batch).catch((error: unknown) => {
 								console.error("p2 wechat: forward failed", error);
 							});
 					}
@@ -498,6 +517,10 @@ export default defineFacet((host) => {
 					loop?.abort();
 					loop = undefined;
 					await storeRef.value.clear();
+					// Nothing of the previous account may survive into the next login: the reply context and the
+					// deduplicated message ids belong to it.
+					latestContext = undefined;
+					handled.clear();
 					await set({ status: "signed-out", qr: undefined, account: undefined, error: undefined }, ctx);
 					return null;
 				},

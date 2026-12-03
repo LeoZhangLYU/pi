@@ -6,7 +6,9 @@ import { contribute, defineFacet, Translations } from "@p2/app/v1";
 import { Slots, useMessages, useObject, useOwner, useReadable } from "@p2/app/v1/web";
 import { type Schedule, type ScheduledTask, ScheduleService } from "./contract.ts";
 import { scheduleMessages } from "./messages.ts";
-import { WEEKDAY_NAMES } from "./schedule.ts";
+
+/** The catalog's key for each weekday, `Sun` first as `Date#getDay` numbers them. */
+const WEEKDAY_KEYS = ["weekday0", "weekday1", "weekday2", "weekday3", "weekday4", "weekday5", "weekday6"] as const;
 
 /** The last run's row: its status, then when it ran. */
 function describeLast(
@@ -45,7 +47,7 @@ function ScheduleSetting() {
 			case "weekdays":
 				return t("scheduleWeekdays", schedule.at);
 			case "weekly":
-				return t("scheduleWeekly", schedule.days.map((day) => WEEKDAY_NAMES[day]).join(","), schedule.at);
+				return t("scheduleWeekly", schedule.days.map((day) => t(WEEKDAY_KEYS[day]!)).join(","), schedule.at);
 			case "interval":
 				return t("scheduleInterval", schedule.everyMinutes);
 		}
