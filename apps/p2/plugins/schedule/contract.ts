@@ -112,7 +112,7 @@ export const Scheduler = local("p2.scheduler", {
  * input to the session's main conversation.
  */
 export const PeerConversation = remote("p2.peer-conversation", {
-	/** 2: `stop`. 3: `answer` carries the entry id of the answer it returns (a cursor for watchers). */
+	/** 2: `stop`. 3: `answer` takes a cursor (`after`) and carries the entry id of the answer it returns. */
 	version: 3,
 	params: { session: param.str() },
 	hostAddress: sessionHost,
@@ -131,7 +131,7 @@ export const PeerConversation = remote("p2.peer-conversation", {
 					obj({ submissionId: num() }),
 				),
 				answer: method(
-					undefined,
+					obj({ after: opt(num()) }),
 					obj({ text: opt(str()), busy: bool(), truncated: bool(), limited: bool(), entryId: opt(num()) }),
 				),
 				stop: method(undefined, obj({ stopped: bool() })),

@@ -17,6 +17,13 @@ test("account and cursor round-trip with 0600 permissions", async () => {
 		assert.equal(await stat(join(dir, "wechat-account.json")).then((s) => s.mode & 0o777), 0o600);
 		await store.saveBuf("cur");
 		assert.equal(await store.readBuf(), "cur");
+		assert.equal(await store.readContext(), undefined);
+		await store.saveContext("ctx");
+		assert.equal(await store.readContext(), "ctx");
+		// Each save keeps the field the other one wrote.
+		assert.equal(await store.readBuf(), "cur");
+		await store.saveBuf("next");
+		assert.equal(await store.readContext(), "ctx");
 		await store.clear();
 		assert.equal(await store.read(), undefined);
 	} finally {

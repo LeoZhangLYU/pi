@@ -1,6 +1,6 @@
-// The bot's persistent state: the account a confirmed login reported, and the `get_updates_buf` cursor the next long
-// poll sends back. Both files are private (0600, atomic writes); a corrupt one reads as absent instead of failing
-// startup — the owner lands in "signed out", not in a crash.
+// The bot's persistent state: the account a confirmed login reported, and the `get_updates_buf` cursor and latest
+// `context_token` the next answers are sent with. Both files are private (0600, atomic writes); a corrupt one reads as
+// absent instead of failing startup — the owner lands in "signed out", not in a crash.
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -71,6 +71,25 @@ export class WechatStore {
 	}
 
 	async saveBuf(buf: string): Promise<void> {
-		await privateWrite(this.path(CURSOR_FILE), JSON.stringify({ buf }));
+		await this.mergeCursor({ buf });
+	}
+
+	/** The conversation the latest inbound message came from: the answers are sent back into it. */
+	async readContext(): Promise<string | undefined> {
+		const value = await readJson(this.path(CURSOR_FILE));
+		if (!value || typeof value !== "object") return undefined;
+		const contextToken = (value as Record<string, unknown>).contextToken;
+		return typeof contextToken === "string" ? contextToken : undefined;
+	}
+
+	async saveContext(contextToken: string): Promise<void> {
+		await this.mergeCursor({ contextToken });
+	}
+
+	/** Writes one cursor field, keeping the other: the buffer and the context token are saved separately. */
+	private async mergeCursor(patch: { buf?: string; contextToken?: string }): Promise<void> {
+		const value = await readJson(this.path(CURSOR_FILE));
+		const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+		await privateWrite(this.path(CURSOR_FILE), JSON.stringify({ ...record, ...patch }));
 	}
 }

@@ -169,20 +169,25 @@ export default defineFacet((host) => {
 						await status.push(ctx);
 						return { submissionId: sent.id };
 					}),
-				answer: (ctx) =>
+				answer: ({ after }, ctx) =>
 					worker().liveness.call(async () => {
 						const durable = harness().durable;
 						const main = await durable.conversation(await mainConversation(durable, ctx), ctx);
 						if (!main) throw new Error("No main conversation");
 						let cursor: Cursor | undefined;
-						let text: string | undefined;
-						let entryId: number | undefined;
-						let truncated = false;
+						/** The answer chosen so far: the newest without `after`, the oldest newer than it with one. */
+						let chosen: { text: string; entryId: number; truncated: boolean } | undefined;
 						let limited = false;
 						for (let scanned = 0; scanned < 2000; ) {
 							const page = await main.entries({}, 100, cursor, ctx);
+							let reached = false;
 							for (const entry of page.items) {
 								scanned++;
+								// Entry ids grow with the transcript: an id at or below the cursor ends the scan.
+								if (after !== undefined && entry.id <= after) {
+									reached = true;
+									break;
+								}
 								const message = AssistantEntry.is(entry)
 									? (entry.model?.[0] as AssistantMessage | undefined)
 									: undefined;
@@ -191,22 +196,27 @@ export default defineFacet((host) => {
 									.flatMap((part) => (part.type === "text" ? [part.text] : []))
 									.join("");
 								if (!value.trim()) continue;
-								text = value.slice(0, 65536);
-								entryId = entry.id;
-								truncated = value.length > 65536;
-								break;
+								chosen = {
+									text: value.slice(0, 65536),
+									entryId: entry.id,
+									truncated: value.length > 65536,
+								};
+								// Without a cursor the newest answer is all there is.
+								if (after === undefined) {
+									reached = true;
+									break;
+								}
 							}
-							if (text !== undefined || !page.next) break;
+							if (reached || !page.next) break;
 							cursor = page.next;
 							limited = scanned >= 2000;
 						}
 						const busy = (await durable.snapshot(LiveDoc, main.id, ctx))?.run !== undefined;
 						return {
-							...(text === undefined ? {} : { text }),
+							...(chosen === undefined ? {} : { text: chosen.text, entryId: chosen.entryId }),
 							busy,
-							truncated,
+							truncated: chosen?.truncated ?? false,
 							limited,
-							...(entryId === undefined ? {} : { entryId }),
 						};
 					}),
 				stop: (ctx) =>

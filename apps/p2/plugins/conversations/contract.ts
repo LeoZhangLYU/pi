@@ -118,8 +118,8 @@ export const Conversations = remote("p2.conversations", {
  */
 export const PeerConversation = remote("p2.peer-conversation", {
 	/**
-	 * 2: `stop`. 3: `answer` carries the entry id of the answer it returns (a cursor for watchers). Only the server
-	 * holds it, and workers reload with it: no `accepts`.
+	 * 2: `stop`. 3: `answer` takes a cursor (`after`) and carries the entry id of the answer it returns. Only the
+	 * server holds it, and workers reload with it: no `accepts`.
 	 */
 	version: 3,
 	params: { session: param.str() },
@@ -138,7 +138,11 @@ export const PeerConversation = remote("p2.peer-conversation", {
 					}),
 					obj({ submissionId: num() }),
 				),
-				answer: method(undefined, PeerAnswerSchema),
+				/**
+				 * The latest completed answer; with `after`, the oldest one newer than that entry id, so a watcher drains
+				 * completed answers in order. `entryId` is the entry the answer came from.
+				 */
+				answer: method(obj({ after: opt(num()) }), PeerAnswerSchema),
 				/** Stops the main conversation's run (as Stop in the chat); `stopped`: one was in progress. */
 				stop: method(undefined, obj({ stopped: bool() })),
 			},

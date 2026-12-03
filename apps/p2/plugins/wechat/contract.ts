@@ -75,11 +75,11 @@ export const WeixinService = remote("p2.weixin-service", {
 /**
  * Server-to-worker ingress, declared here so this plugin never imports another plugin's file (the loader forbids
  * cross-plugin imports): the same `p2.peer-conversation` the conversations plugin serves, with the two methods the
- * bot uses. `send` admits one input to the session's main conversation; `answer` returns its latest completed reply
- * and the transcript entry it is.
+ * bot uses. `send` admits one input to the session's main conversation; `answer` returns its latest completed reply,
+ * or the oldest one newer than a given entry id.
  */
 export const PeerConversation = remote("p2.peer-conversation", {
-	/** 2: `stop`. 3: `answer` carries the entry id of the answer it returns (a cursor for watchers). */
+	/** 2: `stop`. 3: `answer` takes a cursor (`after`) and carries the entry id of the answer it returns. */
 	version: 3,
 	params: { session: param.str() },
 	hostAddress: sessionHost,
@@ -98,7 +98,7 @@ export const PeerConversation = remote("p2.peer-conversation", {
 					obj({ submissionId: num() }),
 				),
 				answer: method(
-					undefined,
+					obj({ after: opt(num()) }),
 					obj({ text: opt(str()), busy: bool(), truncated: bool(), limited: bool(), entryId: opt(num()) }),
 				),
 				stop: method(undefined, obj({ stopped: bool() })),

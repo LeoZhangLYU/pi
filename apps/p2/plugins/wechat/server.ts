@@ -12,8 +12,9 @@ import {
 	forbidden,
 	isOwner,
 	signalOf,
+	untilAborted,
 } from "@p2/app/v1";
-import { Server } from "@p2/app/v1/server";
+import { Server, serverOf } from "@p2/app/v1/server";
 import {
 	Catalog,
 	ModelResources,
@@ -33,6 +34,8 @@ const POLL_TIMEOUT_MS = 35_000;
 const MAX_TICKET_REFRESH = 3;
 /** How often the bot checks its session for a new completed answer to forward. */
 const ANSWER_WATCH_MS = 1_500;
+/** Send attempts for one answer before the bot gives up on it and moves on. */
+const SEND_ATTEMPTS = 5;
 
 /** The bot's live state in memory (never on disk: the token lives in `WechatStore`). */
 const State = defineTypedState("p2.wechat-state", {
@@ -50,6 +53,7 @@ export default defineFacet((host) => {
 		Weixin,
 		(_params, self) => {
 			const server = self.get(Server, {});
+			const natives = serverOf(self);
 			const state = self.state(State);
 			/** The catalogue of signed-in models: a registry handle, valid only here in the factory; `.value` reads live. */
 			const modelResources = self.registry(ModelResources);
@@ -64,6 +68,8 @@ export default defineFacet((host) => {
 			let attempt: AbortController | undefined;
 			let pendingPin: string | undefined;
 			let loop: AbortController | undefined;
+			/** The object's live scope: the receive loop runs there, and a new login restarts it there. */
+			let live: Ctx | undefined;
 			/** Message IDs already forwarded: a long-poll retry or a cursor rewind repeats them. */
 			const handled = new Set<number>();
 			/** The context token of the latest inbound batch: the conversation an answer is sent into. */
@@ -136,16 +142,24 @@ export default defineFacet((host) => {
 				);
 			};
 
-			/** Runs `action` on the Weixin session's worker, holding it (starting it if needed) as the broker does. */
+			/**
+			 * Runs `action` on the Weixin session's worker, holding it (starting it if needed) as the broker does. Each
+			 * attempt gets a root scope of its own, settled with the call: a long-lived watch loop leaves no holds on the
+			 * worker, which would keep it from stopping when idle.
+			 */
 			const withPeer = async <T>(
 				ctx: Ctx,
-				action: (peer: Awaited<ReturnType<typeof holdPeer>>) => Promise<T>,
+				action: (peer: Awaited<ReturnType<typeof holdPeer>>, peerCtx: Ctx) => Promise<T>,
 			): Promise<T> => {
 				const session = await wechatSession(ctx);
+				const attempt = () =>
+					natives().root(async (peerCtx) => {
+						const peer = await awaitWithContext(peerCtx.get(PeerConversation, { session: session.id }), peerCtx);
+						return action(peer, peerCtx);
+					}, ctx);
 				for (let tries = 0; ; tries++) {
-					const peer = await awaitWithContext(ctx.get(PeerConversation, { session: session.id }), ctx);
 					try {
-						return await action(peer);
+						return await attempt();
 					} catch (error) {
 						// The worker went away under the reference: one retry with a fresh one (sends dedupe by request ID).
 						if (tries >= 1 || signalOf(ctx).aborted) throw error;
@@ -186,8 +200,15 @@ export default defineFacet((host) => {
 			// The object's own live scope: what outlives any single method call. A stored account resumes here (no scan
 			// again), and the receive loop runs here, because a method call's ctx settles when the method returns.
 			self.onLive(async (ctx) => {
-				await resume(ctx).catch(() => {});
-				await runLoop(ctx);
+				live = ctx;
+				try {
+					await resume(ctx).catch(() => {});
+					await runLoop(ctx);
+					// The loop ends at logout or token expiry; the scope stays for a later login to restart it in.
+					await untilAborted(ctx);
+				} finally {
+					live = undefined;
+				}
 			});
 
 			const runLogin = async (ctx: Parameters<typeof state.change>[1]): Promise<void> => {
@@ -242,6 +263,9 @@ export default defineFacet((host) => {
 									},
 									ctx,
 								);
+								// A logout or an expired token stopped the receive loop: start it again on the live scope.
+								if (live !== undefined && (loop === undefined || loop.signal.aborted))
+									void runLoop(live).catch(() => {});
 								return;
 							}
 							case "expired":
@@ -278,6 +302,7 @@ export default defineFacet((host) => {
 					for (const id of keep) handled.add(id);
 				}
 				latestContext = batch.contextToken ?? latestContext;
+				if (batch.contextToken !== undefined) await storeRef.value.saveContext(batch.contextToken).catch(() => {});
 				console.error("p2 wechat: forwarding batch", batch.messageIds, "text:", batch.text.slice(0, 40));
 				const model = curateModel();
 				const text = model
@@ -302,7 +327,7 @@ export default defineFacet((host) => {
 				console.error("p2 wechat: tidied:", text.slice(0, 60));
 				const session = await wechatSession(ctx);
 				console.error("p2 wechat: session", session.id);
-				await withPeer(ctx, async (peer) => {
+				await withPeer(ctx, async (peer, peerCtx) => {
 					await peer.send(
 						{
 							source: WECHAT_SESSION_ID,
@@ -311,7 +336,7 @@ export default defineFacet((host) => {
 							message: text,
 							followUp: true,
 						},
-						ctx,
+						peerCtx,
 					);
 				});
 			};
@@ -319,32 +344,46 @@ export default defineFacet((host) => {
 			/**
 			 * Forwards the bot session's main conversation's completed answers to Weixin: a scheduled task's answer
 			 * arrives with no WeChat message of its own, and each answer must go out exactly once. The first completed
-			 * poll is the baseline, so a restart does not repeat answers sent before it.
+			 * poll is the baseline, so a restart does not repeat answers sent before it; after that the broker's cursor
+			 * drains every answer in order, including ones completed while the conversation kept running.
 			 */
 			const watchAnswers = async (controller: AbortController, ctx: Ctx): Promise<void> => {
 				let baseline = false;
 				let lastSent: number | undefined;
+				/** Failed sends per answer: after a few, the answer is skipped so it cannot hold the later ones back. */
+				const failures = new Map<number, number>();
 				while (!controller.signal.aborted && !signalOf(ctx).aborted) {
 					try {
 						const account = await storeRef.value.read();
 						if (account) {
 							// The session must exist before its main conversation can be asked anything.
 							await wechatSession(ctx);
-							const answer = await withPeer(ctx, (peer) => peer.answer(ctx));
 							if (!baseline) {
 								baseline = true;
-								lastSent = answer.entryId;
-							} else if (
-								!answer.busy &&
-								answer.text !== undefined &&
-								answer.entryId !== undefined &&
-								(lastSent === undefined || answer.entryId > lastSent)
-							) {
-								const sent = await sendText(fetch, account, account.userId, answer.text, latestContext);
-								if (sent.ok) {
+								lastSent = (await withPeer(ctx, (peer, peerCtx) => peer.answer({}, peerCtx))).entryId;
+							} else {
+								for (;;) {
+									const answer = await withPeer(ctx, (peer, peerCtx) =>
+										peer.answer({ after: lastSent ?? 0 }, peerCtx),
+									);
+									if (answer.text === undefined || answer.entryId === undefined) break;
+									const sent = await sendText(fetch, account, account.userId, answer.text, latestContext);
+									if (sent.ok) {
+										lastSent = answer.entryId;
+										failures.delete(answer.entryId);
+										await set({ lastMessageAt: Date.now() }, ctx);
+										continue;
+									}
+									const attempts = (failures.get(answer.entryId) ?? 0) + 1;
+									await set({ error: sent.message }, ctx);
+									if (attempts < SEND_ATTEMPTS) {
+										failures.set(answer.entryId, attempts);
+										break;
+									}
+									console.error("p2 wechat: skipping answer", answer.entryId, sent.message);
+									failures.delete(answer.entryId);
 									lastSent = answer.entryId;
-									await set({ lastMessageAt: Date.now() }, ctx);
-								} else await set({ error: sent.message }, ctx);
+								}
 							}
 						}
 					} catch {
@@ -360,31 +399,38 @@ export default defineFacet((host) => {
 				const controller = new AbortController();
 				loop = controller;
 				void watchAnswers(controller, ctx);
-				let buf = await storeRef.value.readBuf();
-				let backoff = 1000;
-				while (!controller.signal.aborted && !signalOf(ctx).aborted) {
-					const account = await storeRef.value.read();
-					if (!account) {
-						// Not signed in yet (or signed out): look again shortly, without burning the API.
-						await new Promise((resolve) => setTimeout(resolve, 2000));
-						continue;
+				try {
+					let buf = await storeRef.value.readBuf();
+					latestContext = (await storeRef.value.readContext()) ?? latestContext;
+					let backoff = 1000;
+					while (!controller.signal.aborted && !signalOf(ctx).aborted) {
+						const account = await storeRef.value.read();
+						if (!account) {
+							// Not signed in yet (or signed out): look again shortly, without burning the API.
+							await new Promise((resolve) => setTimeout(resolve, 2000));
+							continue;
+						}
+						const result = await getUpdates(fetch, account, buf, controller.signal);
+						if (controller.signal.aborted) return;
+						const decision = nextPollDelay(result, backoff);
+						if (decision.stop) {
+							await set({ status: "error", error: "token-expired", account: undefined }, ctx);
+							return;
+						}
+						backoff = decision.next;
+						if (decision.delayMs) await new Promise((resolve) => setTimeout(resolve, decision.delayMs));
+						if (!result.ok) continue;
+						buf = result.value.buf;
+						await storeRef.value.saveBuf(buf).catch(() => {});
+						for (const batch of group(result.value.updates, Date.now()))
+							await forward(ctx, batch).catch((error: unknown) => {
+								console.error("p2 wechat: forward failed", error);
+							});
 					}
-					const result = await getUpdates(fetch, account, buf, controller.signal);
-					if (controller.signal.aborted) return;
-					const decision = nextPollDelay(result, backoff);
-					if (decision.stop) {
-						await set({ status: "error", error: "token-expired", account: undefined }, ctx);
-						return;
-					}
-					backoff = decision.next;
-					if (decision.delayMs) await new Promise((resolve) => setTimeout(resolve, decision.delayMs));
-					if (!result.ok) continue;
-					buf = result.value.buf;
-					await storeRef.value.saveBuf(buf).catch(() => {});
-					for (const batch of group(result.value.updates, Date.now()))
-						await forward(ctx, batch).catch((error: unknown) => {
-							console.error("p2 wechat: forward failed", error);
-						});
+				} finally {
+					// The watch shares this controller: it must not outlive the receive loop on a settled scope.
+					controller.abort();
+					if (loop === controller) loop = undefined;
 				}
 			};
 

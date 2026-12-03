@@ -6,6 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { ConversationView } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT, type Held, type Host, type RefIn, whenLive } from "@p2/app/v1";
 import { Chat } from "../../plugins/chat/contract.ts";
 import { ModelConfig } from "../../plugins/models/contract.ts";
@@ -21,6 +22,10 @@ const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
 /** A JSON response as the fake backend sends it. */
 const json = (value: unknown): Response =>
 	new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
+
+/** Whether the conversation has no run going. */
+const idle = (view: ConversationView | null | undefined): boolean =>
+	(view?.docs["pi.live"] as { run?: unknown } | undefined)?.run === undefined;
 
 describe("wechat answer forwarding (fake provider)", () => {
 	let fixture: Fixture;
@@ -48,7 +53,7 @@ describe("wechat answer forwarding (fake provider)", () => {
 		);
 		const models = server.hold(ModelConfig, {}, BACKGROUND_CONTEXT);
 		await whenLive(models);
-		await until(models.summary, (value) => value?.defaultModel?.provider === "faux");
+		await until(models.snapshot, (value) => value?.settings?.defaultModel?.provider === "faux");
 		models.release();
 
 		await writeFile(
@@ -106,16 +111,26 @@ describe("wechat answer forwarding (fake provider)", () => {
 	});
 
 	it("forwards the inbound answer and a scheduled task's answer, each exactly once", async () => {
-		// The fake provider's model is the cheapest priced one, so curation runs and the forwarded text is its echo of
-		// the curation prompt: the answer still carries "hello" from the inbound message.
-		await poll(() => sent.some((text) => text.includes("hello")), 60_000, "the inbound answer forwarded");
+		// The fake provider's model is the cheapest priced one, so curation runs: the answer is the echo of the
+		// curation prompt, which still carries "hello" from the inbound message.
+		await poll(
+			() => sent.some((text) => text.startsWith("Echo: Echo: Rewrite the user's WeChat message")),
+			60_000,
+			"the inbound answer forwarded",
+		);
 
-		// A manager the fired task can be handed to.
+		// A manager the fired task can be handed to. Its report starts a follow-up turn, so the run is still going
+		// when that answer completes: only the cursor drains it to Weixin.
 		await hire(chat, children, WECHAT_SESSION_ID, {
 			name: "lead",
 			role: "manager",
 			duty: "splits the work",
 		});
+		await poll(
+			() => sent.some((text) => text.includes("Echo: [answered, no reply needed] Echo: staff")),
+			60_000,
+			"the hire answer forwarded",
+		);
 
 		const scheduler = server.hold(Scheduler, {}, BACKGROUND_CONTEXT);
 		await whenLive(scheduler);
@@ -135,16 +150,27 @@ describe("wechat answer forwarding (fake provider)", () => {
 		// waits for the answer.
 		await scheduler.update({ id: task.id, enabled: false }, BACKGROUND_CONTEXT);
 
-		// No further Weixin message arrived: only the watch loop can have brought this answer out. The fake model's
-		// final answer echoes the manager's report ("say hi"), not the task's own `[定时任务]` turn: that turn is still
-		// running when the report arrives, so it is never the latest completed answer the broker returns.
-		await poll(() => sent.some((text) => text.includes("say hi")), 120_000, "the task's answer forwarded");
+		// No further Weixin message arrived: only the watch loop can have brought these answers out. The task's own
+		// turn and the manager's report are both completed answers, sent while the run continues.
+		await poll(
+			() => sent.some((text) => text.startsWith("Echo: [定时任务]")),
+			120_000,
+			"the task's answer forwarded",
+		);
+		await poll(
+			() => sent.some((text) => text.startsWith("Echo: [answered, no reply needed] Echo: say hi")),
+			120_000,
+			"the task's report forwarded",
+		);
 		assert.equal(inbound, 1);
 
-		// Across several watch rounds the same answer is not posted again.
+		// Across several watch rounds no answer is posted again.
+		await until(chat.view, idle, 30_000);
 		const count = sent.length;
 		await sleep(4_000);
-		assert.equal(sent.filter((text) => text.includes("say hi")).length, 1);
+		assert.equal(sent.filter((text) => text.startsWith("Echo: Echo: Rewrite the user's WeChat message")).length, 1);
+		assert.equal(sent.filter((text) => text.includes("Echo: [answered, no reply needed] Echo: staff")).length, 1);
+		assert.equal(sent.filter((text) => text.startsWith("Echo: [定时任务]")).length, 1);
 		assert.equal(sent.length, count);
 	});
 });

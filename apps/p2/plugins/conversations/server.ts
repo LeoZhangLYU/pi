@@ -191,7 +191,7 @@ export default defineFacet((host) => {
 						const { text, busy, truncated, limited } = await deliver(
 							source,
 							recipient.id,
-							(peer) => peer.answer(ctx),
+							(peer) => peer.answer({}, ctx),
 							ctx,
 						);
 						return {
