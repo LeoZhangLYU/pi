@@ -100,12 +100,16 @@ export default defineFacet((host) => {
 					// A session made before the owner's model was known (or by a build that hard-coded one) keeps a model
 					// this machine cannot run: move it to the owner's default rather than failing every message.
 					const chosen = ownerModel();
-					const available = modelResources.value?.resources.models.getModel?.(
-						existing.model.provider,
-						existing.model.modelId,
-					);
+					const resources = modelResources.value?.resources;
+					const available = resources?.models.getModel?.(existing.model.provider, existing.model.modelId);
+					// An unresolvable default would only trade one "Unknown model" for another: heal onto it only when the
+					// catalog resolves it.
+					const chosenResolves =
+						chosen !== undefined &&
+						resources?.models.getModel?.(chosen.model.provider, chosen.model.modelId) !== undefined;
 					if (
 						chosen &&
+						chosenResolves &&
 						(existing.model.provider === "anthropic" || !available) &&
 						(chosen.model.provider !== existing.model.provider || chosen.model.modelId !== existing.model.modelId)
 					) {
@@ -144,8 +148,8 @@ export default defineFacet((host) => {
 
 			/**
 			 * Runs `action` on the Weixin session's worker, holding it (starting it if needed) as the broker does. Each
-			 * attempt gets a root scope of its own, settled with the call: a long-lived watch loop leaves no holds on the
-			 * worker, which would keep it from stopping when idle.
+			 * attempt gets a root scope of its own, settled with the call, so holds from earlier rounds do not accumulate.
+			 * Each round's hold still restarts the worker's idle clock, so the worker stays resident while the watch runs.
 			 */
 			const withPeer = async <T>(
 				ctx: Ctx,
@@ -367,13 +371,15 @@ export default defineFacet((host) => {
 						// The watcher binds an existing, unarchived session only, and only once its model can be decided:
 						// before the host's activation settles, neither the owner's default (which replaces one this
 						// machine cannot run) nor the model catalog is readable, and a start with an unknown model fails
-						// its address for good. The forward path creates the session on the first message instead.
+						// its address for good. A row is decidable when its own model resolves, or when the owner's default
+						// does (the heal then leaves a runnable row). The forward path creates the session on the first
+						// message instead.
 						const resources = modelResources.value?.resources;
+						const chosen = ownerModel();
+						const resolves = (model: { provider: string; modelId: string } | undefined) =>
+							model !== undefined && resources?.models.getModel?.(model.provider, model.modelId) !== undefined;
 						const binds =
-							row !== undefined &&
-							row.archivedAt === null &&
-							(ownerModel() !== undefined ||
-								resources?.models.getModel?.(row.model.provider, row.model.modelId) !== undefined);
+							row !== undefined && row.archivedAt === null && (resolves(row.model) || resolves(chosen?.model));
 						if (account && binds) {
 							// Moves the row to a model and place this machine can run before anything is asked of it.
 							await wechatSession(ctx);
@@ -393,7 +399,15 @@ export default defineFacet((host) => {
 									const answer = await withPeer(ctx, (peer, peerCtx) =>
 										peer.answer({ after: lastSent ?? 0 }, peerCtx),
 									);
-									if (answer.text === undefined || answer.entryId === undefined) break;
+									if (answer.text === undefined || answer.entryId === undefined) {
+										// A scan that hit its cap with no answer still names the last entry it read: move the
+										// cursor past that answerless stretch instead of rescanning it forever.
+										if (answer.text === undefined && answer.entryId !== undefined && answer.limited) {
+											lastSent = answer.entryId;
+											continue;
+										}
+										break;
+									}
 									if (stopped()) break;
 									const sent = await sendText(fetch, account, account.userId, answer.text, latestContext);
 									if (sent.ok) {
@@ -450,7 +464,12 @@ export default defineFacet((host) => {
 						if (!result.ok) continue;
 						buf = result.value.buf;
 						await storeRef.value.saveBuf(buf).catch(() => {});
-						for (const batch of group(result.value.updates, Date.now()))
+						// The bot serves its signed-in owner only: a stranger's message must not drive the agent, nor
+						// replace `latestContext` with a reply address the owner's answers would then be sent into.
+						for (const batch of group(
+							result.value.updates.filter((update) => update.fromUserId === account.userId),
+							Date.now(),
+						))
 							await forward(ctx, batch).catch((error: unknown) => {
 								console.error("p2 wechat: forward failed", error);
 							});

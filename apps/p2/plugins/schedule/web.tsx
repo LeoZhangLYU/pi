@@ -4,9 +4,9 @@
 import "./style.css";
 import { contribute, defineFacet, Translations } from "@p2/app/v1";
 import { Slots, useMessages, useObject, useOwner, useReadable } from "@p2/app/v1/web";
-import { type ScheduledTask, ScheduleService } from "./contract.ts";
+import { type Schedule, type ScheduledTask, ScheduleService } from "./contract.ts";
 import { scheduleMessages } from "./messages.ts";
-import { describeSchedule } from "./schedule.ts";
+import { WEEKDAY_NAMES } from "./schedule.ts";
 
 /** The last run's row: its status, then when it ran. */
 function describeLast(
@@ -37,6 +37,19 @@ function ScheduleSetting() {
 	const service = useObject(ScheduleService, owner ? {} : undefined, { variant: "owner" });
 	const tasks = useReadable(service?.tasks);
 	if (!owner) return null;
+	/** The task's schedule in the current language (the worker tool's `describeSchedule` stays English). */
+	const describeTaskSchedule = (schedule: Schedule): string => {
+		switch (schedule.kind) {
+			case "daily":
+				return t("scheduleDaily", schedule.at);
+			case "weekdays":
+				return t("scheduleWeekdays", schedule.at);
+			case "weekly":
+				return t("scheduleWeekly", schedule.days.map((day) => WEEKDAY_NAMES[day]).join(","), schedule.at);
+			case "interval":
+				return t("scheduleInterval", schedule.everyMinutes);
+		}
+	};
 	// No reference (not live yet) is not an empty scheduler: show nothing rather than "no tasks" until it reads.
 	if (tasks === undefined) return null;
 	if (!tasks.length)
@@ -53,7 +66,7 @@ function ScheduleSetting() {
 					<span>
 						<strong>{task.name}</strong>
 						<small>
-							{t("manager")}: {task.manager} · {describeSchedule(task.schedule)}
+							{t("manager")}: {task.manager} · {describeTaskSchedule(task.schedule)}
 							{task.enabled ? "" : ` · ${t("disabled")}`}
 						</small>
 						<small>

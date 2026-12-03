@@ -60,6 +60,9 @@ export class WechatStore {
 
 	async clear(): Promise<void> {
 		await privateWrite(this.path(ACCOUNT_FILE), "null");
+		// The long-poll cursor and context token belong to the account that is leaving: kept, they would resume the
+		// next account's session mid-stream and send its answers into the previous account's conversation.
+		await privateWrite(this.path(CURSOR_FILE), "{}");
 	}
 
 	/** The long-poll cursor; "" starts from the oldest message the backend still holds. */

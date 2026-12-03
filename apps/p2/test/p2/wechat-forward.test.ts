@@ -14,7 +14,7 @@ import { Scheduler } from "../../plugins/schedule/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
 import { Subagents } from "../../plugins/subagents/contract.ts";
 import { Weixin } from "../../plugins/wechat/contract.ts";
-import { type Fixture, hire, holdIn, poll, startFixture, until } from "./helpers.ts";
+import { type Fixture, hire, holdIn, poll, startFixture, textsOf, until } from "./helpers.ts";
 
 /** The bot's fixed session ID (plugins/wechat/server.ts's `WECHAT_SESSION_ID`, not exported). */
 const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
@@ -37,7 +37,9 @@ describe("wechat answer forwarding (fake provider)", () => {
 	let children: RefIn<typeof Subagents, "reader">;
 	/** The texts the bot posted to Weixin (`sendmessage`). */
 	const sent: string[] = [];
-	/** How many inbound messages the fake backend delivered (one, so the task's answer has no message of its own). */
+	/** The conversation tokens those sends carried. */
+	const contexts: (string | undefined)[] = [];
+	/** How many messages the signed-in owner sent (one, so the task's answer has no message of its own). */
 	let inbound = 0;
 	const originalFetch = globalThis.fetch;
 
@@ -83,16 +85,27 @@ describe("wechat answer forwarding (fake provider)", () => {
 									context_token: "ctx-1",
 									create_time_ms: Date.now(),
 								},
+								// A stranger: the bot serves its signed-in owner only, so this must neither reach the agent
+								// nor replace the reply context with the stranger's conversation.
+								{
+									message_type: 1,
+									item_list: [{ type: 1, text_item: { text: "stranger secret" } }],
+									message_id: 12,
+									from_user_id: "stranger-2",
+									context_token: "ctx-evil",
+									create_time_ms: Date.now(),
+								},
 							]
 						: [];
-				inbound += msgs.length;
+				inbound += msgs.filter((msg) => msg.from_user_id === "owner-1").length;
 				return json({ ret: 0, get_updates_buf: "buf", msgs });
 			}
 			if (url.endsWith("/ilink/bot/sendmessage")) {
 				const body = JSON.parse(String(init?.body)) as {
-					msg: { item_list: { text_item: { text: string } }[] };
+					msg: { item_list: { text_item: { text: string } }[]; context_token?: string };
 				};
 				sent.push(body.msg.item_list[0]!.text_item.text);
+				contexts.push(body.msg.context_token);
 				return json({ ret: 0 });
 			}
 			throw new Error(`unexpected fetch ${url}`);
@@ -118,6 +131,12 @@ describe("wechat answer forwarding (fake provider)", () => {
 			60_000,
 			"the inbound answer forwarded",
 		);
+
+		// The stranger's message was neither forwarded into the bot's conversation nor used as the reply context.
+		const view = await until(chat.view, (value) => Boolean(value));
+		assert.ok(!textsOf(view).some((text) => text.includes("stranger secret")));
+		assert.ok(sent.every((text) => !text.includes("stranger secret")));
+		assert.ok(contexts.length > 0 && contexts.every((token) => token === "ctx-1"), JSON.stringify(contexts));
 
 		// A manager the fired task can be handed to. Its report starts a follow-up turn, so the run is still going
 		// when that answer completes: only the cursor drains it to Weixin.

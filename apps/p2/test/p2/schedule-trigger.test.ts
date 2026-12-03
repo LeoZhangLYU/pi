@@ -88,6 +88,43 @@ describe("schedule trigger (fake provider)", () => {
 		assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 0);
 	});
 
+	it("re-enabling a paused task does not fire a missed slot", async (t) => {
+		for (const each of await scheduler.list(BACKGROUND_CONTEXT))
+			await scheduler.update({ id: each.id, enabled: false }, BACKGROUND_CONTEXT);
+		const worker = fixture.as({ kind: "worker", session: session.id, generation: 1 });
+		const service = await holdIn(worker, ScheduleService, {}, "worker");
+		const locked = await service.create(
+			{
+				name: "paused across its slot",
+				prompt: "say hi",
+				session: session.id,
+				manager: "hr",
+				schedule: { kind: "interval", everyMinutes: 1 },
+				enabled: false,
+				nextRunAt: Date.now() - 60_000,
+			},
+			BACKGROUND_CONTEXT,
+		);
+
+		// The clock is moved rather than waited out (the interval's grid is a minute): one second past a boundary keeps
+		// the recomputed slot far enough that the enabling call itself cannot reach it.
+		t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+		t.mock.timers.setTime(Date.now() - (Date.now() % 60_000) + 1_000);
+		try {
+			const resumed = await service.update({ id: locked.id, enabled: true }, BACKGROUND_CONTEXT);
+			// Enabling recomputes the slot: a run missed while paused is not backfilled.
+			assert.ok(resumed.nextRunAt > Date.now(), `${resumed.nextRunAt} was not moved forward`);
+			assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 0);
+
+			// At/after the new slot it fires.
+			t.mock.timers.setTime(resumed.nextRunAt + 1);
+			assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 1);
+			assert.equal((await entry(locked.id))?.lastStatus, "ok");
+		} finally {
+			t.mock.timers.reset();
+		}
+	});
+
 	it("releases its peer reference, so a session worker still stops when idle", async () => {
 		// A fixture whose workers stop after 0.5 s idle: a reference the scheduler kept would keep this one running.
 		const idle = await startFixture({ idleMs: 500 });

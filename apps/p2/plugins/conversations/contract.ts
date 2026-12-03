@@ -140,7 +140,10 @@ export const PeerConversation = remote("p2.peer-conversation", {
 				),
 				/**
 				 * The latest completed answer; with `after`, the oldest one newer than that entry id, so a watcher drains
-				 * completed answers in order. `entryId` is the entry the answer came from.
+				 * completed answers in order.
+				 *
+				 * `entryId` is the answer's entry id; with `limited` and no answer, the last entry scanned, so a caller may
+				 * advance its cursor past an answerless stretch.
 				 */
 				answer: method(obj({ after: opt(num()) }), PeerAnswerSchema),
 				/** Stops the main conversation's run (as Stop in the chat); `stopped`: one was in progress. */

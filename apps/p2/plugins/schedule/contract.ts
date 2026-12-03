@@ -130,6 +130,13 @@ export const PeerConversation = remote("p2.peer-conversation", {
 					}),
 					obj({ submissionId: num() }),
 				),
+				/**
+				 * The latest completed answer; with `after`, the oldest one newer than that entry id, so a watcher drains
+				 * completed answers in order.
+				 *
+				 * `entryId` is the answer's entry id; with `limited` and no answer, the last entry scanned, so a caller may
+				 * advance its cursor past an answerless stretch.
+				 */
 				answer: method(
 					obj({ after: opt(num()) }),
 					obj({ text: opt(str()), busy: bool(), truncated: bool(), limited: bool(), entryId: opt(num()) }),

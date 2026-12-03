@@ -26,6 +26,8 @@ test("account and cursor round-trip with 0600 permissions", async () => {
 		assert.equal(await store.readContext(), "ctx");
 		await store.clear();
 		assert.equal(await store.read(), undefined);
+		assert.equal(await store.readBuf(), "");
+		assert.equal(await store.readContext(), undefined);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}

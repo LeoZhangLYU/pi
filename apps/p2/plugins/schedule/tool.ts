@@ -72,7 +72,7 @@ export function createScheduleExtension(
 		sections: [
 			section("scheduled-tasks", async (input, context) =>
 				(await isTopLevel(input.read, input.conversationId, context))
-					? "The schedule tool manages scheduled tasks: each fires its prompt into THIS session every day, on weekdays, on chosen weekdays or at an interval. When a task fires, the main agent is asked to delegate it to the named manager with the subagent tool, and the team's report comes back to the main conversation. The WeChat bot forwards the final answer to the owner's WeChat."
+					? "The schedule tool manages scheduled tasks: each fires its prompt into THIS session every day, on weekdays, on chosen weekdays or at an interval. When a task fires, the main agent is asked to delegate it to the named manager with the subagent tool, and the team's report comes back to the main conversation. In the WeChat bot's own session, the bot forwards the final answer to the owner's WeChat."
 					: undefined,
 			),
 		],
@@ -87,7 +87,7 @@ export function createScheduleExtension(
 					"remove (id): delete a task.",
 					"enable (id) / disable (id): resume or pause a task.",
 					'every is "day", "weekdays", "weekday:MON,THU" or "interval" and picks what the schedule takes: the first three take at (HH:MM, 09:00 by default), interval takes everyMinutes and no at; a field the kind does not take is refused.',
-					"manager must be an active manager of this session's team. When a task fires, this session's main agent gives the prompt to that manager and reports its answer; the WeChat bot forwards it to the owner.",
+					"manager must be an active manager of this session's team. When a task fires, this session's main agent gives the prompt to that manager and reports its answer; in the WeChat bot's session the bot forwards that answer to the owner.",
 				].join("\n"),
 				parameters: obj(
 					{

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ConversationView } from "@earendil-works/pi-durable";
+import { createRegistry, Harness as DurableHarness } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT, whenLive } from "@p2/app/v1";
 import { Chat } from "../../plugins/chat/contract.ts";
 import {
@@ -12,14 +13,17 @@ import {
 	PeerConversation,
 	type Query,
 } from "../../plugins/conversations/contract.ts";
+import { createP2Models } from "../../plugins/models/models.ts";
 import { Projects } from "../../plugins/projects/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
 import { SessionStatus } from "../../plugins/status/contract.ts";
 import { Subagents } from "../../plugins/subagents/contract.ts";
 import type { Host, RefIn } from "../../src/runtime/chord.ts";
+import { durableContext } from "../../src/runtime/durable.ts";
 import { PEER_MESSAGE_ENTRY } from "../../src/runtime/entries.ts";
 import { Hosts } from "../../src/runtime/server.ts";
-import { expectChord, type Fixture, holdIn, startFixture, until } from "./helpers.ts";
+import { openSessionStorage } from "../../src/runtime/session-store.ts";
+import { expectChord, type Fixture, holdIn, poll, startFixture, until } from "./helpers.ts";
 
 const results = (view: ConversationView | null | undefined): ToolResultMessage[] =>
 	(view?.entries ?? []).flatMap((entry) =>
@@ -267,5 +271,63 @@ describe("conversations (fake provider)", () => {
 		assert.match(text(result), /not available/);
 		child.release();
 		childList.release();
+	});
+
+	it("advances the answer cursor past an answerless stretch", async () => {
+		const session = (await sessions.create({ cwd: fixture.workspace, title: "Gap" }, BACKGROUND_CONTEXT)).id;
+		const context = durableContext(new AbortController().signal);
+		const ids: number[] = [];
+		// Seed the stopped session's transcript offline: 2001 entries with no completed answer among them.
+		const storage = await openSessionStorage(fixture.dataDir, session, context);
+		try {
+			const durable = await DurableHarness.open(
+				storage.storage,
+				{ models: createP2Models(true), registry: createRegistry() },
+				context,
+			);
+			try {
+				const root = await durable.root(context, {
+					agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: fixture.workspace },
+				});
+				await root.commit(async (tx) => {
+					for (let index = 0; index < 2001; index++)
+						ids.push((await tx.appendEntry(root.id, { kind: "p2.test.note", data: { index } })).id);
+				}, context);
+			} finally {
+				await durable.close(context);
+			}
+		} finally {
+			await storage.close();
+		}
+
+		const answer = (after?: number) =>
+			fixture.server.host.root(
+				async (ctx) =>
+					(await ctx.get(PeerConversation, { session })).answer(after === undefined ? {} : { after }, ctx),
+				BACKGROUND_CONTEXT,
+			);
+		// The scan stops at its 2000-entry cap and names the last entry it read, so the cursor can move past it.
+		const stretch = await answer(0);
+		assert.equal(stretch.text, undefined);
+		assert.equal(stretch.limited, true);
+		assert.equal(stretch.entryId, ids[1999]);
+
+		// A completed answer after the stretch is found from that advanced cursor.
+		await fixture.server.host.root(
+			async (ctx) =>
+				(await ctx.get(PeerConversation, { session })).send(
+					{
+						source: session,
+						title: "Gap",
+						requestId: "after-gap",
+						message: "hello after gap",
+					},
+					ctx,
+				),
+			BACKGROUND_CONTEXT,
+		);
+		const cursor = stretch.entryId!;
+		await poll(async () => (await answer(cursor)).text !== undefined, 60_000, "the answer after the stretch");
+		assert.equal((await answer(cursor)).text, "Echo: hello after gap");
 	});
 });

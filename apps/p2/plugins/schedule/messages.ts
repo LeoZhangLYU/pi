@@ -14,6 +14,10 @@ export const scheduleMessages = defineMessages("p2.schedule", {
 		statusOk: "ok",
 		statusFailed: "failed",
 		statusRunning: "running",
+		scheduleDaily: (at: string) => `daily ${at}`,
+		scheduleWeekdays: (at: string) => `weekdays ${at}`,
+		scheduleWeekly: (days: string, at: string) => `weekly ${days} ${at}`,
+		scheduleInterval: (minutes: number) => `every ${minutes} min`,
 	},
 	"zh-CN": {
 		scheduled: "定时任务",
@@ -26,5 +30,9 @@ export const scheduleMessages = defineMessages("p2.schedule", {
 		statusOk: "成功",
 		statusFailed: "失败",
 		statusRunning: "进行中",
+		scheduleDaily: (at: string) => `每天 ${at}`,
+		scheduleWeekdays: (at: string) => `工作日 ${at}`,
+		scheduleWeekly: (days: string, at: string) => `每周 ${days} ${at}`,
+		scheduleInterval: (minutes: number) => `每 ${minutes} 分钟`,
 	},
 });

@@ -258,8 +258,12 @@ export default defineFacet((host) => {
 					lastRunAt: existing.lastRunAt,
 					lastStatus: existing.lastStatus,
 					lastError: existing.lastError,
-					// A new schedule moves the next run; other changes keep it.
-					nextRunAt: change.schedule === undefined ? existing.nextRunAt : nextRunAt(change.schedule, Date.now()),
+					// A new schedule moves the next run; so does re-enabling a paused task, whose stored slot may lie in the
+					// past (a missed slot is never backfilled). Other changes keep it.
+					nextRunAt:
+						change.schedule === undefined && !(change.enabled === true && existing.enabled === false)
+							? existing.nextRunAt
+							: nextRunAt(change.schedule ?? existing.schedule, Date.now()),
 				};
 				put(next);
 				await save();

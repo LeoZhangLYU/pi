@@ -185,6 +185,8 @@ export default defineFacet((host) => {
 						let cursor: Cursor | undefined;
 						/** The answer chosen so far: the newest without `after`, the first newer than it with one. */
 						let chosen: { text: string; entryId: number; truncated: boolean } | undefined;
+						/** The highest entry id the forward scan read: a cursor to advance past an answerless cap. */
+						let lastScanned: number | undefined;
 						let limited = false;
 						if (after === undefined) {
 							// Newest first: the latest completed answer.
@@ -203,7 +205,8 @@ export default defineFacet((host) => {
 							}
 						} else {
 							// Forward from the cursor: the oldest completed answer after it, so a watcher drains in order.
-							for (let scanned = 0; scanned < 2000 && chosen === undefined; ) {
+							let scanned = 0;
+							for (; scanned < 2000 && chosen === undefined; ) {
 								const page = await main.entries(
 									{ minEntryId: (after + 1) as EntryId, order: "ascending" },
 									100,
@@ -212,6 +215,7 @@ export default defineFacet((host) => {
 								);
 								for (const entry of page.items) {
 									scanned++;
+									lastScanned = entry.id;
 									const text = completedText(entry);
 									if (text === undefined) continue;
 									chosen = { text: text.slice(0, 65536), entryId: entry.id, truncated: text.length > 65536 };
@@ -220,10 +224,15 @@ export default defineFacet((host) => {
 								if (chosen !== undefined || !page.next) break;
 								cursor = page.next;
 							}
+							// A stretch longer than the cap would otherwise be rescanned forever: name its last entry so the
+							// caller can advance its cursor past it.
+							limited = chosen === undefined && scanned >= 2000;
 						}
 						const busy = (await durable.snapshot(LiveDoc, main.id, ctx))?.run !== undefined;
+						const entryId = chosen?.entryId ?? (limited ? lastScanned : undefined);
 						return {
-							...(chosen === undefined ? {} : { text: chosen.text, entryId: chosen.entryId }),
+							...(chosen === undefined ? {} : { text: chosen.text }),
+							...(entryId === undefined ? {} : { entryId }),
 							busy,
 							truncated: chosen?.truncated ?? false,
 							limited,

@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Chat } from "../../plugins/chat/contract.ts";
 import { CatalogDb } from "../../plugins/sessions/catalog.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
@@ -20,17 +21,20 @@ const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
 
 type Boot = { root: string; server: P2Server; owner: Host };
 
-/** Boots a server whose data directory already holds the bot's session row (with `model`) and a stored login. */
-async function bootWithRow(model: { provider: string; modelId: string }): Promise<Boot> {
+/**
+ * Boots a server whose data directory already holds the bot's session row (with `model`), a stored login, and
+ * `defaultModel` as the owner's setting.
+ */
+async function bootWithRow(
+	model: { provider: string; modelId: string },
+	defaultModel: { provider: string; modelId: string } = { provider: "faux", modelId: "faux-1" },
+): Promise<Boot> {
 	const root = mkdtempSync(join(tmpdir(), "p2-wechat-boot-"));
 	const dataDir = join(root, "data");
 	const workspace = join(root, "workspace");
 	mkdirSync(dataDir, { recursive: true });
 	mkdirSync(workspace, { recursive: true });
-	writeFileSync(
-		join(dataDir, "settings.json"),
-		JSON.stringify({ defaultModel: { provider: "faux", modelId: "faux-1" }, thinkingLevel: "off" }),
-	);
+	writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ defaultModel, thinkingLevel: "off" }));
 	const db = new CatalogDb(dataDir);
 	db.create({ id: WECHAT_SESSION_ID, cwd: workspace, title: "微信", model, thinkingLevel: "off" });
 	db.close();
@@ -84,6 +88,40 @@ describe("wechat login at server boot (fake provider)", () => {
 			assert.deepEqual(row?.model, { provider: "faux", modelId: "faux-1" });
 		} finally {
 			await closeBoot(legacy);
+		}
+	});
+
+	it("binds on the row's own resolvable model instead of an unresolvable default", async () => {
+		const boot = await bootWithRow(
+			{ provider: "faux", modelId: "faux-1" },
+			{ provider: "unknown", modelId: "not-signed-in" },
+		);
+		try {
+			const status = await holdIn(boot.owner, SessionStatus, {}, "reader");
+			await until(status.statuses, (statuses) => statuses[WECHAT_SESSION_ID]?.running === true);
+			assert.equal(status.statuses.value[WECHAT_SESSION_ID]?.error, undefined);
+			// The heal must not move a runnable row onto the owner's unresolvable default.
+			const sessions = await holdIn(boot.owner, Sessions, {}, "owner");
+			const row = sessions.sessions.value.find((session) => session.id === WECHAT_SESSION_ID);
+			assert.deepEqual(row?.model, { provider: "faux", modelId: "faux-1" });
+		} finally {
+			await closeBoot(boot);
+		}
+	});
+
+	it("stays unbound when neither the row nor the owner's default resolves", async () => {
+		const boot = await bootWithRow(
+			{ provider: "anthropic", modelId: "claude-sonnet-5-5" },
+			{ provider: "unknown", modelId: "not-signed-in" },
+		);
+		try {
+			const status = await holdIn(boot.owner, SessionStatus, {}, "reader");
+			await until(status.statuses, (statuses) => statuses !== undefined);
+			// No watch round may start (and fail) the session's address: 3 s is several rounds of the 1.5 s watch.
+			await sleep(3_000);
+			assert.equal(status.statuses.value[WECHAT_SESSION_ID], undefined);
+		} finally {
+			await closeBoot(boot);
 		}
 	});
 });

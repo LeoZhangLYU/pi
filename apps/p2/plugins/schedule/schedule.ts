@@ -155,7 +155,7 @@ export function parseSchedule(value: unknown): ParsedSchedule {
 }
 
 /** The weekday abbreviations a schedule's days print as, `Sun` first as `Date#getDay` numbers them. */
-const WEEKDAY_NAMES: readonly string[] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const WEEKDAY_NAMES: readonly string[] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** A schedule in the words the agent's reply and the settings list use: "daily 08:00", "every 30 min". */
 export function describeSchedule(schedule: Schedule): string {
