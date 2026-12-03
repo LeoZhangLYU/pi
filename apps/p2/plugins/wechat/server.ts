@@ -263,9 +263,8 @@ export default defineFacet((host) => {
 									},
 									ctx,
 								);
-								// A logout or an expired token stopped the receive loop: start it again on the live scope.
-								if (live !== undefined && (loop === undefined || loop.signal.aborted))
-									void runLoop(live).catch(() => {});
+								// A confirmed login always starts a fresh receive loop; runLoop aborts any previous controller.
+								if (live !== undefined) void runLoop(live).catch(() => {});
 								return;
 							}
 							case "expired":
@@ -352,21 +351,26 @@ export default defineFacet((host) => {
 				let lastSent: number | undefined;
 				/** Failed sends per answer: after a few, the answer is skipped so it cannot hold the later ones back. */
 				const failures = new Map<number, number>();
-				while (!controller.signal.aborted && !signalOf(ctx).aborted) {
+				const stopped = () => controller.signal.aborted || signalOf(ctx).aborted;
+				while (!stopped()) {
 					try {
 						const account = await storeRef.value.read();
 						if (account) {
 							// The session must exist before its main conversation can be asked anything.
 							await wechatSession(ctx);
 							if (!baseline) {
+								// The baseline is only taken once the call returns: a failed round must not look like one.
+								const answer = await withPeer(ctx, (peer, peerCtx) => peer.answer({}, peerCtx));
 								baseline = true;
-								lastSent = (await withPeer(ctx, (peer, peerCtx) => peer.answer({}, peerCtx))).entryId;
+								lastSent = answer.entryId;
 							} else {
 								for (;;) {
+									if (stopped()) break;
 									const answer = await withPeer(ctx, (peer, peerCtx) =>
 										peer.answer({ after: lastSent ?? 0 }, peerCtx),
 									);
 									if (answer.text === undefined || answer.entryId === undefined) break;
+									if (stopped()) break;
 									const sent = await sendText(fetch, account, account.userId, answer.text, latestContext);
 									if (sent.ok) {
 										lastSent = answer.entryId;

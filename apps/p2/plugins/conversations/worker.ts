@@ -1,5 +1,13 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { AssistantEntry, type Cursor, defineExtension, LiveDoc, section } from "@earendil-works/pi-durable";
+import {
+	AssistantEntry,
+	type Cursor,
+	defineExtension,
+	type EntryId,
+	type EntryRecord,
+	LiveDoc,
+	section,
+} from "@earendil-works/pi-durable";
 import { bool, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import {
 	defineFacet,
@@ -175,41 +183,43 @@ export default defineFacet((host) => {
 						const main = await durable.conversation(await mainConversation(durable, ctx), ctx);
 						if (!main) throw new Error("No main conversation");
 						let cursor: Cursor | undefined;
-						/** The answer chosen so far: the newest without `after`, the oldest newer than it with one. */
+						/** The answer chosen so far: the newest without `after`, the first newer than it with one. */
 						let chosen: { text: string; entryId: number; truncated: boolean } | undefined;
 						let limited = false;
-						for (let scanned = 0; scanned < 2000; ) {
-							const page = await main.entries({}, 100, cursor, ctx);
-							let reached = false;
-							for (const entry of page.items) {
-								scanned++;
-								// Entry ids grow with the transcript: an id at or below the cursor ends the scan.
-								if (after !== undefined && entry.id <= after) {
-									reached = true;
+						if (after === undefined) {
+							// Newest first: the latest completed answer.
+							for (let scanned = 0; scanned < 2000; ) {
+								const page = await main.entries({}, 100, cursor, ctx);
+								for (const entry of page.items) {
+									scanned++;
+									const text = completedText(entry);
+									if (text === undefined) continue;
+									chosen = { text: text.slice(0, 65536), entryId: entry.id, truncated: text.length > 65536 };
 									break;
 								}
-								const message = AssistantEntry.is(entry)
-									? (entry.model?.[0] as AssistantMessage | undefined)
-									: undefined;
-								if (message?.stopReason !== "stop") continue;
-								const value = message.content
-									.flatMap((part) => (part.type === "text" ? [part.text] : []))
-									.join("");
-								if (!value.trim()) continue;
-								chosen = {
-									text: value.slice(0, 65536),
-									entryId: entry.id,
-									truncated: value.length > 65536,
-								};
-								// Without a cursor the newest answer is all there is.
-								if (after === undefined) {
-									reached = true;
-									break;
-								}
+								if (chosen !== undefined || !page.next) break;
+								cursor = page.next;
+								limited = scanned >= 2000;
 							}
-							if (reached || !page.next) break;
-							cursor = page.next;
-							limited = scanned >= 2000;
+						} else {
+							// Forward from the cursor: the oldest completed answer after it, so a watcher drains in order.
+							for (let scanned = 0; scanned < 2000 && chosen === undefined; ) {
+								const page = await main.entries(
+									{ minEntryId: (after + 1) as EntryId, order: "ascending" },
+									100,
+									cursor,
+									ctx,
+								);
+								for (const entry of page.items) {
+									scanned++;
+									const text = completedText(entry);
+									if (text === undefined) continue;
+									chosen = { text: text.slice(0, 65536), entryId: entry.id, truncated: text.length > 65536 };
+									break;
+								}
+								if (chosen !== undefined || !page.next) break;
+								cursor = page.next;
+							}
 						}
 						const busy = (await durable.snapshot(LiveDoc, main.id, ctx))?.run !== undefined;
 						return {
@@ -289,4 +299,12 @@ function replyText(result: Reply): string {
 		case "restore":
 			return `Restored ${result.to}.`;
 	}
+}
+
+/** The text of `entry` when it is a completed answer (a stop, non-empty assistant message), else undefined. */
+function completedText(entry: EntryRecord): string | undefined {
+	const message = AssistantEntry.is(entry) ? (entry.model?.[0] as AssistantMessage | undefined) : undefined;
+	if (message?.stopReason !== "stop") return undefined;
+	const value = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+	return value.trim() ? value : undefined;
 }
