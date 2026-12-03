@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
 	isChordError,
@@ -90,6 +91,9 @@ export type ServerOptions = {
 
 /** Old content-named files remain briefly so HTML returned just before a reload can finish loading. */
 const WEB_BUNDLE_GRACE_MS = 60_000;
+
+/** How long a worker start waits for the sessions plugin's `session` contribution before refusing it. */
+const WORKER_VALUES_WAIT_MS = 10_000;
 
 export type P2Server = {
 	readonly host: Host;
@@ -210,9 +214,17 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			...(options.moveTimeoutMs === undefined ? {} : { moveTimeoutMs: options.moveTimeoutMs }),
 			// Each plugin's part of the start data (the sessions plugin's `session`); a throw refuses the start.
 			values: async (session, ctx) => {
+				const registry = await host.registry(WorkerInitValues, ctx);
+				// The sessions plugin contributes `session` when its SessionOperations object activates, not at the load's
+				// publication, and objects activate concurrently: a worker bound by another activation-time routine (the
+				// WeChat bot's answer watch) can read the registry before the contribution is there. A refused start
+				// fails its address until an owner's retry, so wait (bounded) for the contribution instead of refusing.
+				for (let waited = 0; waited < WORKER_VALUES_WAIT_MS && !registry.value.has("session"); waited += 100) {
+					if (ctx.abortSignal?.aborted) break;
+					await sleep(100);
+				}
 				const values: Record<string, unknown> = {};
-				for (const [key, contribute] of (await host.registry(WorkerInitValues, ctx)).value)
-					values[key] = await contribute(session, ctx);
+				for (const [key, contribute] of registry.value) values[key] = await contribute(session, ctx);
 				if (!values.session) throw new Error("Session parameters unavailable; refusing worker start");
 				return values as WorkerInit["values"];
 			},

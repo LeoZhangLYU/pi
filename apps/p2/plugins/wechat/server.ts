@@ -355,8 +355,12 @@ export default defineFacet((host) => {
 				while (!stopped()) {
 					try {
 						const account = await storeRef.value.read();
-						if (account) {
-							// The session must exist before its main conversation can be asked anything.
+						// The watcher binds an existing session only: creating one during the host's activation could
+						// take the fallback model before the owner's configuration is read, and a start with an unknown
+						// model fails its address for good. The forward path creates it on the first message instead.
+						const present = catalog.sessions.value.some((row) => row.id === WECHAT_SESSION_ID);
+						if (account && present) {
+							// Moves the row to a model and place this machine can run before anything is asked of it.
 							await wechatSession(ctx);
 							if (!baseline) {
 								// The baseline is only taken once the call returns: a failed round must not look like one.
