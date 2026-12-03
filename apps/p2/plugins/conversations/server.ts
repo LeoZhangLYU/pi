@@ -187,12 +187,22 @@ export default defineFacet((host) => {
 						const result = await send(recipient.id, query.message, query.followUp);
 						return { action: "send", to: recipient.id, ...result };
 					}
-					case "answer":
+					case "answer": {
+						const { text, busy, truncated, limited } = await deliver(
+							source,
+							recipient.id,
+							(peer) => peer.answer(ctx),
+							ctx,
+						);
 						return {
 							action: "answer",
 							to: recipient.id,
-							...(await deliver(source, recipient.id, (peer) => peer.answer(ctx), ctx)),
+							...(text === undefined ? {} : { text }),
+							busy,
+							truncated,
+							limited,
 						};
+					}
 					case "stop":
 						return {
 							action: "stop",

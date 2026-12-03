@@ -41,6 +41,8 @@ export const AnswerSchema = obj({
 	truncated: bool(),
 	limited: bool(),
 });
+/** `PeerConversation.answer`: the latest completed answer and the transcript entry it is (a watcher's cursor). */
+const PeerAnswerSchema = obj({ ...propertiesOf(AnswerSchema), entryId: opt(num()) });
 const ReplySchema = union([
 	obj({
 		action: literal("list"),
@@ -115,8 +117,11 @@ export const Conversations = remote("p2.conversations", {
  * which the recipient's entry records (`originOf`).
  */
 export const PeerConversation = remote("p2.peer-conversation", {
-	/** 2: `stop`. Only the server holds it, and workers reload with it: no `accepts`. */
-	version: 2,
+	/**
+	 * 2: `stop`. 3: `answer` carries the entry id of the answer it returns (a cursor for watchers). Only the server
+	 * holds it, and workers reload with it: no `accepts`.
+	 */
+	version: 3,
 	params: { session: param.str() },
 	hostAddress: sessionHost,
 	variants: {
@@ -133,7 +138,7 @@ export const PeerConversation = remote("p2.peer-conversation", {
 					}),
 					obj({ submissionId: num() }),
 				),
-				answer: method(undefined, AnswerSchema),
+				answer: method(undefined, PeerAnswerSchema),
 				/** Stops the main conversation's run (as Stop in the chat); `stopped`: one was in progress. */
 				stop: method(undefined, obj({ stopped: bool() })),
 			},

@@ -108,11 +108,12 @@ export const Scheduler = local("p2.scheduler", {
 
 /**
  * Server-to-worker ingress, declared here because plugins may not import one another's files: the same
- * `p2.peer-conversation` v2 the conversations plugin serves, with the members the scheduler uses. `send` admits one
+ * `p2.peer-conversation` v3 the conversations plugin serves, with the members the scheduler uses. `send` admits one
  * input to the session's main conversation.
  */
 export const PeerConversation = remote("p2.peer-conversation", {
-	version: 2,
+	/** 2: `stop`. 3: `answer` carries the entry id of the answer it returns (a cursor for watchers). */
+	version: 3,
 	params: { session: param.str() },
 	hostAddress: sessionHost,
 	variants: {
@@ -129,7 +130,10 @@ export const PeerConversation = remote("p2.peer-conversation", {
 					}),
 					obj({ submissionId: num() }),
 				),
-				answer: method(undefined, obj({ text: opt(str()), busy: bool(), truncated: bool(), limited: bool() })),
+				answer: method(
+					undefined,
+					obj({ text: opt(str()), busy: bool(), truncated: bool(), limited: bool(), entryId: opt(num()) }),
+				),
 				stop: method(undefined, obj({ stopped: bool() })),
 			},
 		},

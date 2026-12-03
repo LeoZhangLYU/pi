@@ -1,6 +1,8 @@
 // The Weixin bot's server facet: the QR login state machine, the stored account it resumes from, and the loop that
 // forwards Weixin messages to the main conversation as the team member "WeixinBot".
 
+import { homedir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
 	awaitWithContext,
 	type Ctx,
@@ -29,6 +31,8 @@ import { type Account, WechatStore } from "./store.ts";
 const POLL_TIMEOUT_MS = 35_000;
 /** How many expired/blocked tickets before the owner is asked to try again later. */
 const MAX_TICKET_REFRESH = 3;
+/** How often the bot checks its session for a new completed answer to forward. */
+const ANSWER_WATCH_MS = 1_500;
 
 /** The bot's live state in memory (never on disk: the token lives in `WechatStore`). */
 const State = defineTypedState("p2.wechat-state", {
@@ -62,6 +66,8 @@ export default defineFacet((host) => {
 			let loop: AbortController | undefined;
 			/** Message IDs already forwarded: a long-poll retry or a cursor rewind repeats them. */
 			const handled = new Set<number>();
+			/** The context token of the latest inbound batch: the conversation an answer is sent into. */
+			let latestContext: string | undefined;
 
 			/** The bot's own conversation, made once and reused: a fixed ID keeps it stable across restarts. */
 			// A fixed UUID-shaped ID so the bot's conversation is the same one across restarts.
@@ -106,12 +112,20 @@ export default defineFacet((host) => {
 							ctx,
 						);
 					}
+					// A session opened in p2's private data directory keeps the files panel refused ("Workspace is
+					// private"): move it to the owner's home, where every other session starts.
+					if (
+						existing.cwd === server.info.value.dataDir ||
+						existing.cwd.startsWith(`${server.info.value.dataDir}/`)
+					) {
+						await catalog.update({ id: existing.id, cwd: homedir() }, ctx);
+					}
 					return existing;
 				}
 				return catalog.create(
 					{
 						id: WECHAT_SESSION_ID,
-						cwd: server.info.value.dataDir,
+						cwd: homedir(),
 						title: "微信",
 						// The owner's default model: the bot's conversation belongs to the owner, not to a place with its
 						// own model choice.
@@ -250,10 +264,9 @@ export default defineFacet((host) => {
 				}
 			};
 
-			/** One batch as the bot forwards it: tidied, sent to its own conversation, and its final answer back to Weixin. */
+			/** One batch as the bot forwards it: tidied and sent to its own conversation; the watch loop answers. */
 			const forward = async (
 				ctx: Ctx,
-				account: Account,
 				batch: { text: string; messageIds: number[]; contextToken?: string },
 			): Promise<void> => {
 				if (batch.messageIds.every((id) => handled.has(id))) return;
@@ -264,6 +277,7 @@ export default defineFacet((host) => {
 					handled.clear();
 					for (const id of keep) handled.add(id);
 				}
+				latestContext = batch.contextToken ?? latestContext;
 				console.error("p2 wechat: forwarding batch", batch.messageIds, "text:", batch.text.slice(0, 40));
 				const model = curateModel();
 				const text = model
@@ -300,17 +314,43 @@ export default defineFacet((host) => {
 						ctx,
 					);
 				});
-				// The answer: the peer's latest completed one, once the run it started has ended.
-				const deadline = Date.now() + 10 * 60_000;
-				while (Date.now() < deadline && !ctx.abortSignal?.aborted) {
-					const answer = await withPeer(ctx, (peer) => peer.answer(ctx));
-					if (!answer.busy && answer.text !== undefined) {
-						const sent = await sendText(fetch, account, account.userId, answer.text, batch.contextToken);
-						if (sent.ok) await set({ lastMessageAt: Date.now() }, ctx);
-						else await set({ error: sent.message }, ctx);
-						return;
+			};
+
+			/**
+			 * Forwards the bot session's main conversation's completed answers to Weixin: a scheduled task's answer
+			 * arrives with no WeChat message of its own, and each answer must go out exactly once. The first completed
+			 * poll is the baseline, so a restart does not repeat answers sent before it.
+			 */
+			const watchAnswers = async (controller: AbortController, ctx: Ctx): Promise<void> => {
+				let baseline = false;
+				let lastSent: number | undefined;
+				while (!controller.signal.aborted && !signalOf(ctx).aborted) {
+					try {
+						const account = await storeRef.value.read();
+						if (account) {
+							// The session must exist before its main conversation can be asked anything.
+							await wechatSession(ctx);
+							const answer = await withPeer(ctx, (peer) => peer.answer(ctx));
+							if (!baseline) {
+								baseline = true;
+								lastSent = answer.entryId;
+							} else if (
+								!answer.busy &&
+								answer.text !== undefined &&
+								answer.entryId !== undefined &&
+								(lastSent === undefined || answer.entryId > lastSent)
+							) {
+								const sent = await sendText(fetch, account, account.userId, answer.text, latestContext);
+								if (sent.ok) {
+									lastSent = answer.entryId;
+									await set({ lastMessageAt: Date.now() }, ctx);
+								} else await set({ error: sent.message }, ctx);
+							}
+						}
+					} catch {
+						// The worker or the store went away under this round: the next one tries again.
 					}
-					await new Promise((resolve) => setTimeout(resolve, 1500));
+					await sleep(ANSWER_WATCH_MS);
 				}
 			};
 
@@ -319,6 +359,7 @@ export default defineFacet((host) => {
 				loop?.abort();
 				const controller = new AbortController();
 				loop = controller;
+				void watchAnswers(controller, ctx);
 				let buf = await storeRef.value.readBuf();
 				let backoff = 1000;
 				while (!controller.signal.aborted && !signalOf(ctx).aborted) {
@@ -341,7 +382,7 @@ export default defineFacet((host) => {
 					buf = result.value.buf;
 					await storeRef.value.saveBuf(buf).catch(() => {});
 					for (const batch of group(result.value.updates, Date.now()))
-						await forward(ctx, account, batch).catch((error: unknown) => {
+						await forward(ctx, batch).catch((error: unknown) => {
 							console.error("p2 wechat: forward failed", error);
 						});
 				}

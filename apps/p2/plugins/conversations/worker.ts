@@ -176,6 +176,7 @@ export default defineFacet((host) => {
 						if (!main) throw new Error("No main conversation");
 						let cursor: Cursor | undefined;
 						let text: string | undefined;
+						let entryId: number | undefined;
 						let truncated = false;
 						let limited = false;
 						for (let scanned = 0; scanned < 2000; ) {
@@ -191,6 +192,7 @@ export default defineFacet((host) => {
 									.join("");
 								if (!value.trim()) continue;
 								text = value.slice(0, 65536);
+								entryId = entry.id;
 								truncated = value.length > 65536;
 								break;
 							}
@@ -199,7 +201,13 @@ export default defineFacet((host) => {
 							limited = scanned >= 2000;
 						}
 						const busy = (await durable.snapshot(LiveDoc, main.id, ctx))?.run !== undefined;
-						return { ...(text === undefined ? {} : { text }), busy, truncated, limited };
+						return {
+							...(text === undefined ? {} : { text }),
+							busy,
+							truncated,
+							limited,
+							...(entryId === undefined ? {} : { entryId }),
+						};
 					}),
 				stop: (ctx) =>
 					worker().liveness.call(async () => {
