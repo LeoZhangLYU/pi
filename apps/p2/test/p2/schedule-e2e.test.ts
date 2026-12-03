@@ -88,7 +88,7 @@ describe("scheduled task end to end (fake provider)", () => {
 		while (Date.now() < task.nextRunAt) await sleep(Math.min(1_000, task.nextRunAt - Date.now()));
 		await scheduler.tick(BACKGROUND_CONTEXT);
 
-		// main → lead → exec-1 → lead: the manager's answer carries the executor's echo back to the main conversation.
+		// main → lead → exec-1 → lead: the manager's answer reaches the main conversation after the delegated work.
 		const reported = await until(
 			chat.view,
 			(view) => agentMessages(view).some((each) => each.from.name === "lead" && each.intent === "answered"),
@@ -97,26 +97,30 @@ describe("scheduled task end to end (fake provider)", () => {
 		const answer = agentMessages(reported).find((each) => each.from.name === "lead" && each.intent === "answered");
 		assert.match(answer?.text ?? "", /do the thing/);
 
-		// The executor ran the work it was delegated.
+		// The executor answered the work it was delegated (the fake executor echoes its input).
 		const execChat = await holdIn(
 			app,
 			Chat,
 			{ session: session.id, conversation: exec.conversationId },
 			"participant",
 		);
-		await until(execChat.view, (view) => textsOf(view).some((text) => text.includes("do the thing")), 120_000);
+		await until(
+			execChat.view,
+			(view) => textsOf(view).some((text) => text.startsWith("Echo: do the thing")),
+			120_000,
+		);
 		execChat.release();
 
-		// The main agent's final answer is the echo of the fired task, which the WeChat bot forwards.
+		// The main agent's final answer to the trigger turn.
 		const settled = await until(chat.view, idle, 120_000);
 		assert.ok(
 			textsOf(settled).some((text) => text.startsWith("Echo: [定时任务] e2e report")),
 			JSON.stringify(textsOf(settled).slice(0, 5)),
 		);
 
-		// The run is booked and the next one is in the future.
+		// The run is booked and the next slot is the one after the slot it fired for.
 		const fired = (await scheduler.list(BACKGROUND_CONTEXT)).find((each) => each.id === task.id);
 		assert.equal(fired?.lastStatus, "ok");
-		assert.ok((fired?.nextRunAt ?? 0) > Date.now());
+		assert.ok((fired?.nextRunAt ?? 0) > task.nextRunAt);
 	});
 });
