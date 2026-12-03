@@ -343,30 +343,50 @@ export default defineFacet((host) => {
 			/**
 			 * Forwards the bot session's main conversation's completed answers to Weixin: a scheduled task's answer
 			 * arrives with no WeChat message of its own, and each answer must go out exactly once. The first completed
-			 * poll is the baseline, so a restart does not repeat answers sent before it; after that the broker's cursor
-			 * drains every answer in order, including ones completed while the conversation kept running.
+			 * poll is the baseline, so a restart does not repeat answers sent before it (a session created while the
+			 * watch runs has nothing before it, so its first answer goes out); after that the broker's cursor drains
+			 * every answer in order, including ones completed while the conversation kept running.
 			 */
 			const watchAnswers = async (controller: AbortController, ctx: Ctx): Promise<void> => {
 				let baseline = false;
 				let lastSent: number | undefined;
+				/** Whether the session row existed when the watch first looked, decided once the catalog is readable. */
+				let existed = false;
+				let firstLook = true;
 				/** Failed sends per answer: after a few, the answer is skipped so it cannot hold the later ones back. */
 				const failures = new Map<number, number>();
 				const stopped = () => controller.signal.aborted || signalOf(ctx).aborted;
 				while (!stopped()) {
 					try {
 						const account = await storeRef.value.read();
-						// The watcher binds an existing session only: creating one during the host's activation could
-						// take the fallback model before the owner's configuration is read, and a start with an unknown
-						// model fails its address for good. The forward path creates it on the first message instead.
-						const present = catalog.sessions.value.some((row) => row.id === WECHAT_SESSION_ID);
-						if (account && present) {
+						const row = catalog.sessions.value.find((candidate) => candidate.id === WECHAT_SESSION_ID);
+						if (firstLook) {
+							firstLook = false;
+							existed = row !== undefined;
+						}
+						// The watcher binds an existing, unarchived session only, and only once its model can be decided:
+						// before the host's activation settles, neither the owner's default (which replaces one this
+						// machine cannot run) nor the model catalog is readable, and a start with an unknown model fails
+						// its address for good. The forward path creates the session on the first message instead.
+						const resources = modelResources.value?.resources;
+						const binds =
+							row !== undefined &&
+							row.archivedAt === null &&
+							(ownerModel() !== undefined ||
+								resources?.models.getModel?.(row.model.provider, row.model.modelId) !== undefined);
+						if (account && binds) {
 							// Moves the row to a model and place this machine can run before anything is asked of it.
 							await wechatSession(ctx);
 							if (!baseline) {
-								// The baseline is only taken once the call returns: a failed round must not look like one.
-								const answer = await withPeer(ctx, (peer, peerCtx) => peer.answer({}, peerCtx));
-								baseline = true;
-								lastSent = answer.entryId;
+								if (existed) {
+									// The baseline is only taken once the call returns: a failed round must not look like one.
+									const answer = await withPeer(ctx, (peer, peerCtx) => peer.answer({}, peerCtx));
+									baseline = true;
+									lastSent = answer.entryId;
+								} else {
+									// Created while watching: the conversation is new, so its first answer is forwarded too.
+									baseline = true;
+								}
 							} else {
 								for (;;) {
 									if (stopped()) break;
