@@ -172,11 +172,19 @@ export function describeSchedule(schedule: Schedule): string {
 }
 
 /**
- * The schedule the tool's primitive arguments mean: `every` picks the kind (`day`, `weekdays`, `weekday:MON,THU` or
- * `interval`), `at` is its time of day (`HH:MM`, 09:00 when unnamed) and `everyMinutes` an interval's step.
+ * The schedule the tool's primitive arguments mean. `every` picks the kind and takes only that kind's fields: `day` and
+ * `weekdays` take `at` (`HH:MM`, 09:00 when unnamed), `weekday:MON,THU` takes `at`, and `interval` takes `everyMinutes`
+ * and no `at`. A field the kind does not take is an error, never silently dropped.
  */
 export function parseEvery(every: string, at: string | undefined, everyMinutes: number | undefined): ParsedSchedule {
 	const clock = at ?? "09:00";
+	const unknownEvery = () =>
+		({
+			ok: false,
+			error: `every is "day", "weekdays", "weekday:MON,THU" (day names) or "interval".`,
+		}) as const;
+	const unexpected = (field: string, kind: string) =>
+		({ ok: false, error: `${field} does not go with every "${kind}".` }) as const;
 	const named = every.toLowerCase().startsWith("weekday:")
 		? every
 				.slice("weekday:".length)
@@ -184,15 +192,17 @@ export function parseEvery(every: string, at: string | undefined, everyMinutes: 
 				.map((name) => WEEKDAY_NAMES.findIndex((known) => known.toUpperCase() === name.trim().toUpperCase()))
 		: undefined;
 	let value: unknown;
-	if (every === "day") value = { kind: "daily", at: clock };
-	else if (every === "weekdays") value = { kind: "weekdays", at: clock };
-	else if (named !== undefined)
-		value = named.some((day) => day < 0) ? undefined : { kind: "weekly", days: named, at: clock };
-	else if (every === "interval" && everyMinutes !== undefined) value = { kind: "interval", everyMinutes };
-	if (value === undefined)
-		return {
-			ok: false,
-			error: `every is "day", "weekdays", "weekday:MON,THU" (day names) or "interval" with everyMinutes, and at is HH:MM.`,
-		};
+	if (every === "day" || every === "weekdays") {
+		if (everyMinutes !== undefined) return unexpected("everyMinutes", every);
+		value = { kind: every === "day" ? "daily" : "weekdays", at: clock };
+	} else if (named !== undefined) {
+		if (everyMinutes !== undefined) return unexpected("everyMinutes", every);
+		if (named.some((day) => day < 0)) return unknownEvery();
+		value = { kind: "weekly", days: named, at: clock };
+	} else if (every === "interval") {
+		if (at !== undefined) return unexpected("at", every);
+		if (everyMinutes === undefined) return { ok: false, error: 'every "interval" needs everyMinutes.' };
+		value = { kind: "interval", everyMinutes };
+	} else return unknownEvery();
 	return parseSchedule(value);
 }

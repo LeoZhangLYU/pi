@@ -276,18 +276,35 @@ export default defineFacet((host) => {
 		};
 	});
 
-	// The service: a session worker manages the tasks; the settings page reads the list. Both forward to the scheduler,
-	// the one object that owns them.
+	// The service: a session worker manages its own tasks; the settings page reads all of them. Both forward to the
+	// scheduler, the one object that owns them. A worker sees and changes only the tasks of its session: one session's
+	// agent must not list or delete another's.
+
+	const ownTask = (tasks: readonly ScheduledTask[], id: string, session: string): ScheduledTask | undefined =>
+		tasks.find((task) => task.id === id && task.session === session);
+
+	const foreign = (id: string) => new PluginError("not_found", `No scheduled task "${id}"`);
+
 	host.serve(ScheduleService, (_params, principal, self) => {
 		const scheduler = self.get(Scheduler, {});
 		if (isWorker(principal)) {
+			const session = principal.session;
 			return {
 				variant: "worker",
 				members: {
-					list: (ctx) => scheduler.list(ctx),
-					create: (args, ctx) => scheduler.create(args, ctx),
-					update: (args, ctx) => scheduler.update(args, ctx),
-					remove: (args, ctx) => scheduler.remove(args, ctx),
+					list: async (ctx) => (await scheduler.list(ctx)).filter((task) => task.session === session),
+					create: async (args, ctx) => {
+						if (args.session !== session) throw forbidden("a task belongs to the session that creates it");
+						return scheduler.create(args, ctx);
+					},
+					update: async (args, ctx) => {
+						if (ownTask(await scheduler.list(ctx), args.id, session) === undefined) throw foreign(args.id);
+						return scheduler.update(args, ctx);
+					},
+					remove: async (args, ctx) => {
+						if (ownTask(await scheduler.list(ctx), args.id, session) === undefined) throw foreign(args.id);
+						return scheduler.remove(args, ctx);
+					},
 				},
 			};
 		}

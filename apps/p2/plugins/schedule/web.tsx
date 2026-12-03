@@ -1,6 +1,7 @@
 // The schedule plugin's web facet: the settings sheet's read-only list of scheduled tasks. A task is created and changed
 // by the agent's `schedule` tool; this block only shows what the scheduler holds.
 
+import "./style.css";
 import { contribute, defineFacet, Translations } from "@p2/app/v1";
 import { Slots, useMessages, useObject, useOwner, useReadable } from "@p2/app/v1/web";
 import { type ScheduledTask, ScheduleService } from "./contract.ts";
@@ -36,7 +37,9 @@ function ScheduleSetting() {
 	const service = useObject(ScheduleService, owner ? {} : undefined, { variant: "owner" });
 	const tasks = useReadable(service?.tasks);
 	if (!owner) return null;
-	if (!tasks?.length)
+	// No reference (not live yet) is not an empty scheduler: show nothing rather than "no tasks" until it reads.
+	if (tasks === undefined) return null;
+	if (!tasks.length)
 		return (
 			<div className="schedule-setting">
 				<small className="row-note">{t("empty")}</small>

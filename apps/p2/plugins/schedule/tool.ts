@@ -11,8 +11,6 @@ import type { NewScheduledTaskSchema, ScheduledTask, ScheduledTaskChangeSchema }
 import { TeamDoc } from "./contract.worker.ts";
 import { describeSchedule, parseEvery } from "./schedule.ts";
 
-export { describeSchedule, parseEvery };
-
 /** What a session worker adds for a new task, and a partial change to one: the contracts' schemas' types. */
 type NewScheduledTask = Static<typeof NewScheduledTaskSchema>;
 type ScheduledTaskChange = Static<typeof ScheduledTaskChangeSchema>;
@@ -88,7 +86,7 @@ export function createScheduleExtension(
 					"update (id; optional name, prompt, manager, every/at/everyMinutes): change a task; a new schedule replaces the old one and moves its next run.",
 					"remove (id): delete a task.",
 					"enable (id) / disable (id): resume or pause a task.",
-					'every is "day", "weekdays", "weekday:MON,THU" or "interval"; at is the time of day (HH:MM, default 09:00) for the time-of-day kinds; everyMinutes is an interval\'s step.',
+					'every is "day", "weekdays", "weekday:MON,THU" or "interval" and picks what the schedule takes: the first three take at (HH:MM, 09:00 by default), interval takes everyMinutes and no at; a field the kind does not take is refused.',
 					"manager must be an active manager of this session's team. When a task fires, this session's main agent gives the prompt to that manager and reports its answer; the WeChat bot forwards it to the owner.",
 				].join("\n"),
 				parameters: obj(
@@ -111,8 +109,9 @@ export function createScheduleExtension(
 					},
 					{ open: true },
 				),
-				// Every action reaches a fixed outcome: listing twice, pausing twice and removing twice report the same.
-				replay: "safe",
+				// `create` appends a task with a fresh id, so a rerun after a crash (the tool task resumes once its output
+				// was committed) would schedule it twice; the other actions are idempotent, but one policy covers all.
+				replay: "unsafe",
 				scope: "main",
 				execute: async (args, api, context) => {
 					const reply = (text: string, details: Record<string, unknown> = {}, isError = false) => ({
@@ -160,13 +159,18 @@ export function createScheduleExtension(
 					const creating = args.action === "create";
 					if (creating && (args.name === undefined || args.prompt === undefined || args.manager === undefined))
 						return reply("create needs name, prompt and manager.", {}, true);
-					// A schedule is sent only when the agent named one: `update` keeps the stored schedule otherwise.
-					const named = args.every !== undefined || args.at !== undefined || args.everyMinutes !== undefined;
+					// A schedule needs `every`, the field that picks its kind; `update` without one keeps the stored schedule.
+					// `at` or `everyMinutes` alone would have to guess the kind they belong to.
+					const named = args.every !== undefined;
 					if (creating && !named)
-						return reply("create needs a schedule: every (with at or everyMinutes).", {}, true);
-					if (!creating && args.every === undefined && (args.at !== undefined || args.everyMinutes !== undefined))
 						return reply(
-							'every is needed with at or everyMinutes: "day", "weekdays", "weekday:MON,THU" or "interval".',
+							'create needs a schedule: every is "day", "weekdays", "weekday:MON,THU" or "interval", with at or everyMinutes.',
+							{},
+							true,
+						);
+					if (!creating && !named && (args.at !== undefined || args.everyMinutes !== undefined))
+						return reply(
+							'at and everyMinutes need every: "day", "weekdays", "weekday:MON,THU" or "interval".',
 							{},
 							true,
 						);

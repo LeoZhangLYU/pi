@@ -21,15 +21,12 @@ import { BACKGROUND_CONTEXT, type Held, type RefIn, whenLive } from "@p2/app/v1"
 import { Chat } from "../../plugins/chat/contract.ts";
 import { type Schedule, type ScheduledTask, Scheduler, ScheduleService } from "../../plugins/schedule/contract.ts";
 import { TeamDoc, type TeamMember } from "../../plugins/schedule/contract.worker.ts";
-import {
-	createScheduleExtension,
-	parseEvery,
-	type ScheduleReply,
-	type ScheduleRequest,
-} from "../../plugins/schedule/tool.ts";
+import { parseEvery } from "../../plugins/schedule/schedule.ts";
+import { createScheduleExtension, type ScheduleReply, type ScheduleRequest } from "../../plugins/schedule/tool.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
+import { Subagents } from "../../plugins/subagents/contract.worker.ts";
 import { guardTool } from "../../src/runtime/tool-access.ts";
-import { type Fixture, holdIn, startFixture, until } from "./helpers.ts";
+import { expectChord, type Fixture, holdIn, startFixture, until } from "./helpers.ts";
 
 /** A team registry with only the members a test needs: `hr` is the default, hired before roles existed. */
 const team = (agents: Record<string, TeamMember>) => ({ agents, reporters: {} });
@@ -69,7 +66,7 @@ test("the schedule tool is the main agent's, and its section tells only a top-le
 	const tool = extensionValue.tools![0];
 	assert.equal(tool?.name, "schedule");
 	assert.equal(tool?.scope, "main");
-	assert.equal(tool?.replay, "safe");
+	assert.equal(tool?.replay, "unsafe", "create appends a task, so a rerun would schedule it twice");
 	const section = extensionValue.sections?.[0];
 	assert.equal(section?.key, "scheduled-tasks");
 	const render = async (conversationId: number) =>
@@ -158,7 +155,48 @@ test("create sends the session's own id and the schedule its primitive arguments
 	assert.match(output(result), /weekly Mon,Thu 09:00/);
 });
 
-test("update sends only what it changes, and enable/disable set the flag", async () => {
+test("create needs every, and refuses fields the named kind does not take", async () => {
+	const sent: ScheduleRequest[] = [];
+	// The scheduler answers a created task, as the server's does.
+	const created = (request: ScheduleRequest): ScheduleReply =>
+		request.action === "create"
+			? { task: { ...request.task, id: "task-1", enabled: true, createdAt: 1, nextRunAt: 1_800_000_000_000 } }
+			: { tasks: [] };
+	const { tool } = extension(sent, created);
+	const create = (args: Record<string, unknown>) =>
+		tool.execute(
+			{ action: "create", name: "Report", prompt: "Summarize", manager: "ops", ...args },
+			api(ROOT_CONVERSATION_ID, { ops: { role: "manager" } }),
+			BACKGROUND_CONTEXT,
+		);
+	// `everyMinutes` alone names no kind: it must not become a daily task that drops the interval.
+	const minutesOnly = await create({ everyMinutes: 30 });
+	assert.equal(minutesOnly.isError, true);
+	assert.match(output(minutesOnly), /needs a schedule/);
+	const atOnly = await create({ at: "08:00" });
+	assert.equal(atOnly.isError, true);
+	// A field the kind does not take is refused, not silently ignored.
+	const dailyWithMinutes = await create({ every: "day", everyMinutes: 30 });
+	assert.equal(dailyWithMinutes.isError, true);
+	assert.match(output(dailyWithMinutes), /everyMinutes does not go with every "day"/);
+	const intervalWithAt = await create({ every: "interval", at: "08:00", everyMinutes: 30 });
+	assert.equal(intervalWithAt.isError, true);
+	assert.match(output(intervalWithAt), /at does not go with every "interval"/);
+	const interval = await create({ every: "interval", everyMinutes: 30 });
+	assert.equal(interval.isError, false, output(interval));
+	assert.deepEqual(sent.at(-1), {
+		action: "create",
+		task: {
+			name: "Report",
+			prompt: "Summarize",
+			manager: "ops",
+			schedule: { kind: "interval", everyMinutes: 30 },
+			session: "session-1",
+		},
+	});
+});
+
+test("update sends only what it changes; enable, disable and remove act on the id", async () => {
 	const sent: ScheduleRequest[] = [];
 	const task = (enabled: boolean): ScheduledTask => ({
 		id: "task-1",
@@ -171,7 +209,10 @@ test("update sends only what it changes, and enable/disable set the flag", async
 		createdAt: 1,
 		nextRunAt: 1_800_000_000_000,
 	});
-	const { tool } = extension(sent, () => ({ task: task(false) }));
+	// The scheduler answers the stored task: enabled or paused as the change asked.
+	const { tool } = extension(sent, (request) => ({
+		task: task(request.action === "update" ? (request.change.enabled ?? false) : false),
+	}));
 	const apiWithTeam = api(ROOT_CONVERSATION_ID, { hr: { role: "hr" }, ops: { role: "manager" } });
 	const renamed = await tool.execute(
 		{ action: "update", id: "task-1", name: "Daily report" },
@@ -207,6 +248,25 @@ test("update sends only what it changes, and enable/disable set the flag", async
 	assert.equal(paused.isError, false, output(paused));
 	assert.deepEqual(sent, [{ action: "update", change: { id: "task-1", enabled: false } }]);
 	assert.match(output(paused), /paused/);
+	sent.length = 0;
+	const resumed = await tool.execute({ action: "enable", id: "task-1" }, apiWithTeam, BACKGROUND_CONTEXT);
+	assert.deepEqual(sent, [{ action: "update", change: { id: "task-1", enabled: true } }]);
+	assert.equal(output(resumed).includes("paused"), false);
+	sent.length = 0;
+	// `remove` answers with no task: the scheduler reports nothing to read back.
+	const removing = extension(sent, (request) =>
+		request.action === "remove" ? { removed: true } : { task: task(true) },
+	);
+	const removed = await removing.tool.execute({ action: "remove", id: "task-1" }, apiWithTeam, BACKGROUND_CONTEXT);
+	assert.equal(removed.isError, false, output(removed));
+	assert.deepEqual(sent, [{ action: "remove", id: "task-1" }]);
+	assert.match(output(removed), /Removed task task-1/);
+	// A task the scheduler does not have (another session's included: the scheduler refuses it) is an error.
+	sent.length = 0;
+	const { tool: missingTool } = extension(sent, () => ({ error: 'No scheduled task "nope"' }));
+	const gone = await missingTool.execute({ action: "remove", id: "nope" }, apiWithTeam, BACKGROUND_CONTEXT);
+	assert.equal(gone.isError, true);
+	assert.match(output(gone), /No scheduled task "nope"/);
 	// An update still checks the manager it names.
 	sent.length = 0;
 	const refused = await tool.execute(
@@ -233,8 +293,11 @@ test("parseEvery reads the four kinds and refuses what names none", () => {
 	for (const [every, at, everyMinutes] of [
 		["hourly", "08:00", undefined],
 		["interval", undefined, 0],
+		["interval", undefined, undefined],
 		["weekday:FUNDAY", "08:00", undefined],
 		["day", "8:00", undefined],
+		["day", "08:00", 30],
+		["interval", "08:00", 30],
 	] as const) {
 		const parsed = parseEvery(every, at, everyMinutes);
 		assert.equal(parsed.ok, false, `${every} at ${at}`);
@@ -287,11 +350,86 @@ test("list prints the tasks the scheduler holds with every field the reply names
 });
 
 test("the tool binds the scheduler and the team registry by their contracts", () => {
-	// What the tool reaches binds by name, version and shape: a changed contract without a version bump would not.
+	// What the tool reaches binds by name, version and shape: a changed contract without a version bump would not. The
+	// documents are compared to the subagents plugin's own registry, so a v3 migration there fails here.
 	assert.equal(ScheduleService.name, "p2.schedule-service");
 	assert.equal(ScheduleService.version, 1);
-	assert.equal(TeamDoc.definition.kind, "p2.subagents");
-	assert.equal(TeamDoc.definition.version, 2);
+	const local = TeamDoc.definition;
+	const real = Subagents.definition;
+	assert.equal(local.kind, real.kind);
+	assert.equal(local.version, real.version);
+	assert.equal(local.scope, real.scope);
+	assert.equal(local.history, real.history);
+	assert.equal(local.fork, real.fork);
+});
+
+test("a session's worker sees and changes only its own session's tasks", async () => {
+	let fixture: Fixture | undefined;
+	try {
+		const started = await startFixture();
+		fixture = started;
+		const scheduler: Held<typeof Scheduler> = started.server.host.hold(Scheduler, {}, BACKGROUND_CONTEXT);
+		await whenLive(scheduler);
+		const tasks = await scheduler.list(BACKGROUND_CONTEXT);
+		const mine = await scheduler.create(
+			{
+				name: "Mine",
+				prompt: "Report",
+				session: "s1",
+				manager: "ops",
+				schedule: { kind: "daily", at: "08:00" },
+			},
+			BACKGROUND_CONTEXT,
+		);
+		const theirs = await scheduler.create(
+			{
+				name: "Theirs",
+				prompt: "Report",
+				session: "s2",
+				manager: "ops",
+				schedule: { kind: "daily", at: "08:00" },
+			},
+			BACKGROUND_CONTEXT,
+		);
+		assert.ok(tasks.length <= 2);
+		const worker = (session: string) =>
+			holdIn(started.as({ kind: "worker", session, generation: 1 }), ScheduleService, {}, "worker");
+		const s1 = await worker("s1");
+		const listed = await s1.list(BACKGROUND_CONTEXT);
+		assert.deepEqual(
+			listed.map((task) => task.id),
+			[mine.id],
+			"another session's task is not listed",
+		);
+		// Changing or removing it is not found, never another session's task.
+		for (const call of [
+			s1.update({ id: theirs.id, name: "Taken" }, BACKGROUND_CONTEXT),
+			s1.remove({ id: theirs.id }, BACKGROUND_CONTEXT),
+		])
+			await assert.rejects(call, (error: { code?: string }) => error.code === "not_found");
+		// A task cannot be created for another session either.
+		await expectChord(
+			s1.create(
+				{
+					name: "Smuggled",
+					prompt: "Report",
+					session: "s2",
+					manager: "ops",
+					schedule: { kind: "daily", at: "08:00" },
+				},
+				BACKGROUND_CONTEXT,
+			),
+			"forbidden",
+		);
+		const still = (await scheduler.list(BACKGROUND_CONTEXT)).find((task) => task.id === theirs.id);
+		assert.equal(still?.name, "Theirs");
+		// The owner's page sees every task.
+		const page = await holdIn(started.browser(), ScheduleService, {}, "owner");
+		const all = await until(page.tasks, (value) => Boolean(value?.some((task) => task.id === mine.id)));
+		assert.deepEqual(all.map((task) => task.id).sort(), [mine.id, theirs.id].sort());
+	} finally {
+		await fixture?.close();
+	}
 });
 
 test("a session's main agent reaches the server's scheduler through the worker's tool", async () => {
