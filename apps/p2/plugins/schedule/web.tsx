@@ -13,7 +13,7 @@ const WEEKDAY_KEYS = ["weekday0", "weekday1", "weekday2", "weekday3", "weekday4"
 /** The last run's row: its status, then when it ran. */
 function describeLast(
 	task: ScheduledTask,
-	t: (key: "never" | "statusOk" | "statusFailed" | "statusRunning") => string,
+	t: (key: "never" | "statusOk" | "statusFailed" | "statusRunning" | "statusSkipped") => string,
 ): string {
 	if (task.lastStatus === undefined) return t("never");
 	const when = task.lastRunAt === undefined ? "" : ` ${new Date(task.lastRunAt).toLocaleString()}`;
@@ -21,7 +21,9 @@ function describeLast(
 }
 
 /** The catalog's key for a run's outcome. */
-function statusKey(status: NonNullable<ScheduledTask["lastStatus"]>): "statusOk" | "statusFailed" | "statusRunning" {
+function statusKey(
+	status: NonNullable<ScheduledTask["lastStatus"]>,
+): "statusOk" | "statusFailed" | "statusRunning" | "statusSkipped" {
 	switch (status) {
 		case "ok":
 			return "statusOk";
@@ -29,6 +31,8 @@ function statusKey(status: NonNullable<ScheduledTask["lastStatus"]>): "statusOk"
 			return "statusFailed";
 		case "running":
 			return "statusRunning";
+		case "skipped":
+			return "statusSkipped";
 	}
 }
 

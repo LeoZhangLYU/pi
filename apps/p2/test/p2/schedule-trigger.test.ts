@@ -116,13 +116,112 @@ describe("schedule trigger (fake provider)", () => {
 			assert.ok(resumed.nextRunAt > Date.now(), `${resumed.nextRunAt} was not moved forward`);
 			assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 0);
 
-			// At/after the new slot it fires.
+			// At/after the new slot it fires — once the conversation is idle, or the fire would be a busy-slot skip.
+			await until(chat.view, (value) => !(value?.docs["pi.live"] as { run?: unknown } | undefined)?.run, 30_000);
 			t.mock.timers.setTime(resumed.nextRunAt + 1);
 			assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 1);
 			assert.equal((await entry(locked.id))?.lastStatus, "ok");
 		} finally {
 			t.mock.timers.reset();
 		}
+	});
+
+	it("skips an interval slot while the previous run's work is still pending, then fires the next", async (t) => {
+		for (const each of await scheduler.list(BACKGROUND_CONTEXT))
+			await scheduler.update({ id: each.id, enabled: false }, BACKGROUND_CONTEXT);
+		// A real run in the conversation: the fake model calls the slow tool, so the run is busy for its duration.
+		await chat.send({ text: "slow-tool", requestId: "busy-slot" }, BACKGROUND_CONTEXT);
+		await until(chat.view, (view) => JSON.stringify(view?.docs["pi.live"]).includes("tool-running"));
+		const before = await until(chat.view, (view) => Boolean(view));
+		const peersBefore = peers(before).length;
+		const task = await create({ name: "busy interval", prompt: "say hi", session: session.id });
+
+		assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 1);
+		// The slot is accounted for without a send; the next run moves on, so no backlog builds.
+		const skipped = await entry(task.id);
+		assert.equal(skipped?.lastStatus, "skipped");
+		assert.equal(skipped?.lastError, undefined);
+		assert.ok((skipped?.lastRunAt ?? 0) > 0);
+		assert.ok((skipped?.nextRunAt ?? 0) > Date.now());
+		const stillBusy = await until(chat.view, (view) => Boolean(view) && peers(view).length === peersBefore);
+		assert.equal(peers(stillBusy).length, peersBefore, "no message was sent");
+
+		// Once the run ended, the task's next slot is no longer skipped: it fires.
+		await until(chat.view, (view) => !(view?.docs["pi.live"] as { run?: unknown } | undefined)?.run, 30_000);
+		t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+		try {
+			t.mock.timers.setTime((skipped?.nextRunAt ?? 0) + 1);
+			assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 1);
+			const fired = await entry(task.id);
+			assert.equal(fired?.lastStatus, "ok");
+			await until(chat.view, (view) => peers(view).length === peersBefore + 1);
+		} finally {
+			t.mock.timers.reset();
+		}
+	});
+
+	it("a daily task is not skipped while the conversation is busy", async () => {
+		for (const each of await scheduler.list(BACKGROUND_CONTEXT))
+			await scheduler.update({ id: each.id, enabled: false }, BACKGROUND_CONTEXT);
+		await chat.send({ text: "slow-tool", requestId: "busy-daily" }, BACKGROUND_CONTEXT);
+		await until(chat.view, (view) => JSON.stringify(view?.docs["pi.live"]).includes("tool-running"));
+		const before = await until(chat.view, (view) => Boolean(view));
+		const peersBefore = peers(before).length;
+		// A day between slots: a busy conversation there is real work, not a queue of duplicate prompts.
+		const task = await scheduler.create(
+			{
+				name: "busy daily",
+				prompt: "say hi",
+				session: session.id,
+				manager: "hr",
+				schedule: { kind: "daily", at: "08:00" },
+				nextRunAt: Date.now() - 1,
+			},
+			BACKGROUND_CONTEXT,
+		);
+		assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 1);
+		assert.equal((await entry(task.id))?.lastStatus, "ok");
+		await until(chat.view, (view) => peers(view).length === peersBefore + 1);
+		await until(chat.view, (view) => !(view?.docs["pi.live"] as { run?: unknown } | undefined)?.run, 30_000);
+	});
+
+	it("a fire carries the owner origin the task was created with", async () => {
+		for (const each of await scheduler.list(BACKGROUND_CONTEXT))
+			await scheduler.update({ id: each.id, enabled: false }, BACKGROUND_CONTEXT);
+		const worker = fixture.as({ kind: "worker", session: session.id, generation: 1 });
+		const service = await holdIn(worker, ScheduleService, {}, "worker");
+		const created = (name: string, ownerOrigin: boolean) =>
+			service.create(
+				{
+					name,
+					prompt: "say hi",
+					session: session.id,
+					manager: "hr",
+					schedule: { kind: "daily", at: "08:00" },
+					nextRunAt: Date.now() - 1,
+					...(ownerOrigin ? { ownerOrigin } : {}),
+				},
+				BACKGROUND_CONTEXT,
+			);
+		const owned = await created("owner task", true);
+		const plain = await created("plain task", false);
+		assert.equal(owned.ownerOrigin, true);
+		assert.equal(plain.ownerOrigin, undefined);
+
+		assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 2);
+		const view = await until(
+			chat.view,
+			(value) =>
+				peers(value).some((entry) => JSON.stringify(entry).includes("owner task")) && peers(value).length >= 2,
+		);
+		const peerOf = (name: string) => peers(view).find((entry) => JSON.stringify(entry).includes(name));
+		assert.equal((peerOf("owner task")?.data as { origin?: string } | undefined)?.origin, "owner");
+		assert.equal(
+			(peerOf("plain task")?.data as { origin?: string } | undefined)?.origin,
+			undefined,
+			"a task created without the owner's turn sends no origin",
+		);
+		await until(chat.view, (value) => !(value?.docs["pi.live"] as { run?: unknown } | undefined)?.run, 30_000);
 	});
 
 	it("releases its peer reference, so a session worker still stops when idle", async () => {

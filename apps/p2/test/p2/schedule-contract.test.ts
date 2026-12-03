@@ -5,14 +5,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
 import {
+	NewScheduledTaskSchema,
 	ScheduledTaskSchema,
 	ScheduledTasks,
 	ScheduleRun,
+	Scheduler,
 	ScheduleSchema,
 	ScheduleService,
 } from "../../plugins/schedule/contract.ts";
 
 const isTask = compile(ScheduledTaskSchema).check;
+const isNewTask = compile(NewScheduledTaskSchema).check;
 const task = (patch: Record<string, unknown> = {}) => ({
 	id: "a",
 	name: "Weekly report",
@@ -29,9 +32,23 @@ const task = (patch: Record<string, unknown> = {}) => ({
 test("a stored task validates with and without its run outcome", () => {
 	assert(isTask(task()));
 	assert(isTask(task({ lastRunAt: 1, lastStatus: "failed", lastError: "manager archived" })));
+	// An interval slot passed over while the conversation was busy.
+	assert(isTask(task({ lastRunAt: 1, lastStatus: "skipped" })));
 	assert(!isTask(task({ prompt: "" })));
 	assert(!isTask(task({ schedule: { kind: "daily", at: "8:00" } })));
 	assert(!isTask(task({ lastStatus: "unknown" })));
+});
+
+test("ownerOrigin is optional on a stored task and on a new one", () => {
+	// Files saved before the field existed load unchanged (absent is the old value), and the tools may set it.
+	assert(isTask(task()));
+	assert(isTask(task({ ownerOrigin: true })));
+	assert(isTask(task({ ownerOrigin: false })));
+	assert(!isTask(task({ ownerOrigin: "yes" })));
+	const newTask = { name: "a", prompt: "b", session: "s", manager: "m", schedule: { kind: "daily", at: "08:00" } };
+	assert(isNewTask(newTask));
+	assert(isNewTask({ ...newTask, ownerOrigin: true }));
+	assert(!isNewTask({ ...newTask, ownerOrigin: "yes" }));
 });
 
 test("the schedule union takes the four kinds and refuses malformed ones", () => {
@@ -56,15 +73,19 @@ test("the list schema is an array of tasks", () => {
 	assert(!isList([{ id: "a" }]));
 });
 
-test("the two remotes are the names and versions their consumers declare", () => {
+test("the remotes and the scheduler are the names and versions their consumers declare", () => {
 	// A worker's tool and the server's scheduler each declare their own copy: the name, version and fingerprint are what
 	// make them bind, so a change here (without bumping the version) would be a contract mismatch at run time.
 	assert.deepEqual(
 		{ name: ScheduleService.name, version: ScheduleService.version, kind: ScheduleService.kind },
-		{ name: "p2.schedule-service", version: 1, kind: "remote" },
+		{ name: "p2.schedule-service", version: 2, kind: "remote" },
 	);
 	assert.deepEqual(
 		{ name: ScheduleRun.name, version: ScheduleRun.version, kind: ScheduleRun.kind },
 		{ name: "p2.schedule-run", version: 1, kind: "remote" },
+	);
+	assert.deepEqual(
+		{ name: Scheduler.name, version: Scheduler.version, kind: Scheduler.kind },
+		{ name: "p2.scheduler", version: 2, kind: "local" },
 	);
 });

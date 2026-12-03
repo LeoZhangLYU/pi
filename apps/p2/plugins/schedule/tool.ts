@@ -6,7 +6,7 @@ import { defineExtension, ROOT_CONVERSATION_ID, section, type ToolExecutionApi }
 import { int, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import type { Context } from "@p2/app/v1";
 import { literal } from "@p2/app/v1";
-import { defineP2Tool, isTopLevel, type P2Tool } from "@p2/app/v1/worker";
+import { defineP2Tool, isTopLevel, originOf, type P2Tool } from "@p2/app/v1/worker";
 import type { NewScheduledTaskSchema, ScheduledTask, ScheduledTaskChangeSchema } from "./contract.ts";
 import { TeamDoc } from "./contract.worker.ts";
 import { describeSchedule, parseEvery } from "./schedule.ts";
@@ -112,6 +112,9 @@ export function createScheduleExtension(
 				// `create` appends a task with a fresh id, so a rerun after a crash (the tool task resumes once its output
 				// was committed) would schedule it twice; the other actions are idempotent, but one policy covers all.
 				replay: "unsafe",
+				// A task is standing owner authority: its fires ask the session to act, long after the creating turn ended,
+				// so only a turn the owner started may create one (`originOf` gates every action of this one registration).
+				origin: "owner",
 				scope: "main",
 				execute: async (args, api, context) => {
 					const reply = (text: string, details: Record<string, unknown> = {}, isError = false) => ({
@@ -184,6 +187,8 @@ export function createScheduleExtension(
 						if (args.name === undefined || args.prompt === undefined || args.manager === undefined)
 							return reply("create needs name, prompt and manager.", {}, true);
 						if (schedule === undefined || !schedule.ok) return reply("create needs a schedule.", {}, true);
+						// Recorded on the task, so every fire forwards it: the fired turn may act for the owner too.
+						const origin = await originOf(api, context);
 						const created = await run({
 							action: "create",
 							task: {
@@ -192,6 +197,7 @@ export function createScheduleExtension(
 								manager: args.manager,
 								schedule: schedule.value,
 								session: self(),
+								...(origin ? { ownerOrigin: true } : {}),
 							},
 						});
 						if (!created.ok) return reply(created.text, {}, true);

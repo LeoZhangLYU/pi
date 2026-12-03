@@ -31,18 +31,41 @@ import { expectChord, type Fixture, holdIn, startFixture, until } from "./helper
 /** A team registry with only the members a test needs: `hr` is the default, hired before roles existed. */
 const team = (agents: Record<string, TeamMember>) => ({ agents, reporters: {} });
 
-/** A tool call's API whose only reads and commit are the ones the requirement checks use. */
-function api(conversationId: number, agents: Record<string, TeamMember>): ToolExecutionApi {
+/**
+ * A tool call's API whose only reads and commit are the ones the requirement checks use. The current run's input is the
+ * owner's, unless `origin` is "peer": the tool registration is `origin: "owner"`, so its calls need one.
+ */
+function api(
+	conversationId: number,
+	agents: Record<string, TeamMember>,
+	origin: "owner" | "peer" = "owner",
+): ToolExecutionApi {
 	const documents: Record<string, unknown> = { "p2.main": undefined, "p2.subagents": team(agents) };
+	const live = origin === "owner" ? { run: { inputs: [1], taskId: 1 } } : ({} as Record<string, unknown>);
+	const entries: Record<number, unknown> = {
+		1: {
+			kind: "p2.input",
+			data: {
+				author: { kind: "owner", id: "owner", name: "Owner" },
+				text: "schedule it",
+				attachments: [],
+			},
+		},
+	};
 	const reader = {
-		snapshot: async (doc: { definition: { kind: string } }) => documents[doc.definition.kind],
+		snapshot: async (doc: { definition: { kind: string } }) =>
+			doc.definition.kind === "pi.live" ? live : documents[doc.definition.kind],
 	} as unknown as DocumentReader;
 	return {
 		conversationId: conversationId as ConversationId,
 		taskId: 1 as TaskId,
 		callId: "fixture-call",
 		snapshot: reader.snapshot,
-		commit: async (change: (tx: Tx) => unknown) => change({} as Tx),
+		commit: async (change: (tx: Tx) => unknown) =>
+			change({
+				submission: async (id: number) => ({ id, type: "input", entry: id }),
+				entry: async (id: number) => entries[id],
+			} as unknown as Tx),
 	} as unknown as ToolExecutionApi;
 }
 
@@ -147,6 +170,8 @@ test("create sends the session's own id and the schedule its primitive arguments
 				manager: "ops",
 				schedule: { kind: "weekly", days: [1, 4], at: "09:00" },
 				session: "session-1",
+				// The turn is the owner's: the task carries that authority for its fires.
+				ownerOrigin: true,
 			},
 		},
 	]);
@@ -192,6 +217,7 @@ test("create needs every, and refuses fields the named kind does not take", asyn
 			manager: "ops",
 			schedule: { kind: "interval", everyMinutes: 30 },
 			session: "session-1",
+			ownerOrigin: true,
 		},
 	});
 });
@@ -353,7 +379,7 @@ test("the tool binds the scheduler and the team registry by their contracts", ()
 	// What the tool reaches binds by name, version and shape: a changed contract without a version bump would not. The
 	// documents are compared to the subagents plugin's own registry, so a v3 migration there fails here.
 	assert.equal(ScheduleService.name, "p2.schedule-service");
-	assert.equal(ScheduleService.version, 1);
+	assert.equal(ScheduleService.version, 2);
 	const local = TeamDoc.definition;
 	const real = Subagents.definition;
 	assert.equal(local.kind, real.kind);

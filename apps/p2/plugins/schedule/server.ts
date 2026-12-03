@@ -110,16 +110,22 @@ export default defineFacet((host) => {
 		 * Sends one due task into its session's main conversation; errors are recorded, never thrown. The peer reference
 		 * lives in a root scope of this fire's own, settled when the send settles: it is released after every run, so a
 		 * long-lived loop leaves no holds on session workers (which would keep them from stopping when idle).
+		 *
+		 * An interval task whose target conversation is still busy is `"skipped"` instead: queueing one delegation prompt
+		 * per slot is unbounded (a minute-long interval under a longer run accumulated dozens). The other kinds' slots are
+		 * a day apart, so a busy conversation there is real work, not a storm, and they always fire.
 		 */
 		const fire = async (task: ScheduledTask, slot: number, ctx: Ctx): Promise<void> => {
 			const message = `[定时任务] ${task.name}\n\n${task.prompt}\n\n请把这件事交给团队里的经理「${task.manager}」：用你的 subagent 工具给 ${task.manager} 派活，等它的汇报回来后，用你的话总结成最终答复。`;
-			const send = async (): Promise<void> => {
+			const send = async (): Promise<"sent" | "skipped"> => {
 				// Each attempt gets a fresh root: a reference held by a failed attempt is released with it.
-				await natives().root(async (peerCtx) => {
+				return natives().root(async (peerCtx) => {
 					const peer = await awaitWithContext(
 						peerCtx.get(PeerConversation, { session: task.session }, { readyTimeout: peerReadyTimeout() }),
 						peerCtx,
 					);
+					// The busy read holds the same reference the send does: one hold either way.
+					if (task.schedule.kind === "interval" && (await peer.answer({}, peerCtx)).busy) return "skipped";
 					await peer.send(
 						{
 							source: task.session,
@@ -128,17 +134,35 @@ export default defineFacet((host) => {
 							requestId: `schedule:${task.id}:${slot}`,
 							message,
 							followUp: true,
+							// A task the owner's turn created is standing owner authority: its fires act as the owner.
+							...(task.ownerOrigin ? { origin: "owner" as const } : {}),
 						},
 						peerCtx,
 					);
+					return "sent";
 				}, ctx);
 			};
+			const key = `${task.id}:${slot}`;
+			// The next run follows the entry as it is now: a schedule changed while the run was in flight is the one its
+			// next run is counted from.
+			const next = () => nextRunAt(tasks.find((each) => each.id === task.id)?.schedule ?? task.schedule, Date.now());
 			let outcome: RunOutcome;
 			// One retry with a fresh reference when the worker went away under it (sends dedupe by request ID); on a
 			// failure the run's slot is kept for the next scan, so a slow start is not a lost run.
 			for (let tries = 0; ; tries++) {
 				try {
-					await send();
+					if ((await send()) === "skipped") {
+						// The slot is accounted for without a send: the next run is counted from now, so no backlog builds.
+						attempts.delete(key);
+						mergeRun(task.id, {
+							lastRunAt: Date.now(),
+							lastStatus: "skipped",
+							lastError: undefined,
+							nextRunAt: next(),
+						});
+						await save();
+						return;
+					}
 					outcome = { lastRunAt: Date.now(), lastStatus: "ok", lastError: undefined };
 					break;
 				} catch (error) {
@@ -151,10 +175,6 @@ export default defineFacet((host) => {
 					}
 				}
 			}
-			const key = `${task.id}:${slot}`;
-			// The next run follows the entry as it is now: a schedule changed while the run was in flight is the one its
-			// next run is counted from.
-			const next = () => nextRunAt(tasks.find((each) => each.id === task.id)?.schedule ?? task.schedule, Date.now());
 			if (outcome.lastStatus !== "ok" && (attempts.get(key) ?? 0) + 1 < RUN_ATTEMPTS) {
 				// Due again on the next scan (the slot is unchanged), one attempt left.
 				attempts.set(key, (attempts.get(key) ?? 0) + 1);
@@ -236,6 +256,7 @@ export default defineFacet((host) => {
 					enabled: input.enabled ?? true,
 					createdAt: now,
 					nextRunAt: input.nextRunAt ?? nextRunAt(input.schedule, now),
+					...(input.ownerOrigin ? { ownerOrigin: true } : {}),
 				};
 				tasks = [...tasks, task];
 				publish();
@@ -258,6 +279,8 @@ export default defineFacet((host) => {
 					lastRunAt: existing.lastRunAt,
 					lastStatus: existing.lastStatus,
 					lastError: existing.lastError,
+					// The creator's authority is not a change: an update keeps what `create` recorded.
+					...(existing.ownerOrigin ? { ownerOrigin: true } : {}),
 					// A new schedule moves the next run; so does re-enabling a paused task, whose stored slot may lie in the
 					// past (a missed slot is never backfilled). Other changes keep it.
 					nextRunAt:

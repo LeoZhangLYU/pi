@@ -82,6 +82,8 @@ describe("scheduled task end to end (fake provider)", () => {
 			if (task === undefined) await sleep(100);
 		}
 		assert.ok(task, "the schedule tool did not create the task");
+		// The fake provider drives the tool in an owner-started turn: the task carries that authority for its fires.
+		assert.equal(task.ownerOrigin, true);
 		await until(chat.view, idle);
 
 		// A real minute boundary: the background scan may fire first, so the tick's count is not asserted.

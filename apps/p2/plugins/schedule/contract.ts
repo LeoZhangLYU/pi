@@ -21,7 +21,9 @@ export type Schedule = Static<typeof ScheduleSchema>;
 
 /**
  * One task: a prompt handed to a session's manager member when it fires. `nextRunAt` is persisted so the settings page
- * can show it without recomputing; `lastStatus` is the previous run's outcome.
+ * can show it without recomputing; `lastStatus` is the previous run's outcome (`skipped`: a slot passed over because
+ * the conversation was still busy). `ownerOrigin` records that the owner's turn created the task, so its fires carry
+ * the owner's authority; absent in files saved before it existed.
  */
 export const ScheduledTaskSchema = obj({
 	id: str({ minLength: 1 }),
@@ -33,9 +35,10 @@ export const ScheduledTaskSchema = obj({
 	enabled: bool(),
 	createdAt: num(),
 	lastRunAt: opt(num()),
-	lastStatus: opt(oneOf(["ok", "failed", "running"])),
+	lastStatus: opt(oneOf(["ok", "failed", "running", "skipped"])),
 	lastError: opt(str()),
 	nextRunAt: num(),
+	ownerOrigin: opt(bool()),
 });
 export type ScheduledTask = Static<typeof ScheduledTaskSchema>;
 
@@ -52,6 +55,8 @@ export const NewScheduledTaskSchema = obj({
 	enabled: opt(bool()),
 	/** Overrides the computed first run: tests use it to make a task due at once; a page need not send it. */
 	nextRunAt: opt(num()),
+	/** Set by a tool whose turn the owner started: a task is standing owner authority, so its fires act as the owner. */
+	ownerOrigin: opt(bool()),
 });
 
 /** A partial change to one task; `schedule` replaces the whole schedule. */
@@ -71,7 +76,8 @@ export const TaskIdSchema = obj({ id: str({ minLength: 1 }) });
  * read-only view: it changes only when the scheduler runs.
  */
 export const ScheduleService = remote("p2.schedule-service", {
-	version: 1,
+	/** 2: `create` takes `ownerOrigin`, and every task carries it. Workers reload with the server: no `accepts`. */
+	version: 2,
 	params: {},
 	hostAddress: serverHost,
 	variants: {
@@ -93,7 +99,8 @@ export const ScheduleService = remote("p2.schedule-service", {
  * tests (and the settings page's service) drive one object.
  */
 export const Scheduler = local("p2.scheduler", {
-	version: 1,
+	/** 2: tasks carry `ownerOrigin` and `lastStatus` may be `skipped`. Host-internal, so no `accepts`. */
+	version: 2,
 	params: {},
 	members: {
 		tasks: ScheduledTasks,
