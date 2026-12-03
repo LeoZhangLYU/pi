@@ -1,5 +1,6 @@
 // The fake provider of demo and test mode (P2_FAKE, `startServer({ fake: true })`): prompts that make the faux model
-// call a tool (SCRIPTED and the `<tool> <json>` forms), one-shot agents' sample answers, and echoes otherwise.
+// call a tool (SCRIPTED and the `<tool> <json>` forms), a fired scheduled task handed to its manager, one-shot agents'
+// sample answers, and echoes otherwise.
 import { appendFileSync } from "node:fs";
 import type { Message } from "@earendil-works/pi-ai";
 import { type CreateModelsOptions, createModels } from "@earendil-works/pi-ai/models";
@@ -98,6 +99,14 @@ function greeting(text: string): ReturnType<typeof fauxToolCall> | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/** A scheduled task firing into the main conversation: the main agent hands the prompt to the manager it names. */
+function firedTask(text: string): ReturnType<typeof fauxToolCall> | undefined {
+	const trigger = /^\[定时任务\] [^\n]*\n\n([\s\S]+)\n\n请把这件事交给团队里的经理「(.+?)」/.exec(text);
+	return trigger === null
+		? undefined
+		: fauxToolCall("subagent", { action: "send", name: trigger[2]!, message: trigger[1]! });
 }
 
 /** The text of a user message, without the sender block in front. */
@@ -253,39 +262,44 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 								],
 								{ stopReason: "toolUse" },
 							);
-						const call = Object.hasOwn(SCRIPTED, text)
-							? SCRIPTED[text]?.()
-							: greeting(text)
-								? greeting(text)
-								: // The team's members make the call their work spells out: the fake HR manager `staff <json>`, a fake
-									// manager `delegate <json>`.
-									text.startsWith("staff ")
-									? fauxToolCall("staff", JSON.parse(text.slice("staff ".length)))
-									: text.startsWith("delegate ")
-										? fauxToolCall("delegate", JSON.parse(text.slice("delegate ".length)))
-										: text.startsWith("conversations ")
-											? fauxToolCall("conversations", JSON.parse(text.slice("conversations ".length)))
-											: text.startsWith("rename-session ")
-												? fauxToolCall("rename_session", { title: text.slice("rename-session ".length) })
-												: text.startsWith("ports ")
-													? fauxToolCall("ports", JSON.parse(text.slice("ports ".length)))
-													: text.startsWith("schedule ")
-														? fauxToolCall("schedule", JSON.parse(text.slice("schedule ".length)))
-														: // `codemode <script>` runs that script (the bare `codemode` above is a fixed one).
-															text.startsWith("codemode ")
-															? fauxToolCall("codemode", { code: text.slice("codemode ".length) })
-															: text.startsWith("subagent ")
-																? fauxToolCall("subagent", JSON.parse(text.slice("subagent ".length)))
-																: text.startsWith("team ")
-																	? fauxToolCall("team", JSON.parse(text.slice("team ".length)))
-																	: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|mcp__\w+) /.test(
-																				text,
-																			)
-																		? fauxToolCall(
-																				text.slice(0, text.indexOf(" ")),
-																				JSON.parse(text.slice(text.indexOf(" ") + 1)),
-																			)
-																		: undefined;
+						const call =
+							firedTask(text) ??
+							(Object.hasOwn(SCRIPTED, text)
+								? SCRIPTED[text]?.()
+								: greeting(text)
+									? greeting(text)
+									: // The team's members make the call their work spells out: the fake HR manager `staff <json>`, a fake
+										// manager `delegate <json>`.
+										text.startsWith("staff ")
+										? fauxToolCall("staff", JSON.parse(text.slice("staff ".length)))
+										: text.startsWith("delegate ")
+											? fauxToolCall("delegate", JSON.parse(text.slice("delegate ".length)))
+											: text.startsWith("conversations ")
+												? fauxToolCall("conversations", JSON.parse(text.slice("conversations ".length)))
+												: text.startsWith("rename-session ")
+													? fauxToolCall("rename_session", { title: text.slice("rename-session ".length) })
+													: text.startsWith("ports ")
+														? fauxToolCall("ports", JSON.parse(text.slice("ports ".length)))
+														: text.startsWith("schedule ")
+															? fauxToolCall("schedule", JSON.parse(text.slice("schedule ".length)))
+															: // `codemode <script>` runs that script (the bare `codemode` above is a fixed one).
+																text.startsWith("codemode ")
+																? fauxToolCall("codemode", { code: text.slice("codemode ".length) })
+																: text.startsWith("subagent ")
+																	? fauxToolCall(
+																			"subagent",
+																			JSON.parse(text.slice("subagent ".length)),
+																		)
+																	: text.startsWith("team ")
+																		? fauxToolCall("team", JSON.parse(text.slice("team ".length)))
+																		: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|mcp__\w+) /.test(
+																					text,
+																				)
+																			? fauxToolCall(
+																					text.slice(0, text.indexOf(" ")),
+																					JSON.parse(text.slice(text.indexOf(" ") + 1)),
+																				)
+																			: undefined);
 						if (call)
 							return fauxAssistantMessage(
 								[fauxText(text === "tool" ? "Reading fixture." : `Running ${call.name}.`), call],
