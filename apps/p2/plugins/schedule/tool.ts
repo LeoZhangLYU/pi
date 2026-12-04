@@ -13,8 +13,7 @@ import { describeSchedule, parseEvery } from "./schedule.ts";
 
 /** What a session worker adds for a new task, and a partial change to one: the contracts' schemas' types. */
 type NewScheduledTask = Static<typeof NewScheduledTaskSchema>;
-/** The tool's change also decides the task's authority: `keepOrigin: false` drops it (create records it). */
-type ScheduledTaskChange = Static<typeof ScheduledTaskChangeSchema> & { readonly keepOrigin?: boolean };
+type ScheduledTaskChange = Static<typeof ScheduledTaskChangeSchema>;
 
 /** What the tool asks of the server's scheduler; the worker facet turns each into `ScheduleService`'s methods. */
 export type ScheduleRequest =
