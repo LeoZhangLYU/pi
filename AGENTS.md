@@ -145,6 +145,8 @@ Attribution:
 
 For release preparation, publishing, verification, or recovery, load and follow [.pi/skills/release.md](.pi/skills/release.md).
 
+For deploying p2 to its host (`apps/p2`), load and follow [.pi/skills/p2-release.md](.pi/skills/p2-release.md).
+
 ## User Override
 
 If the user's instructions conflict with any rule in this document, ask for explicit confirmation before overriding. Only then execute their instructions.

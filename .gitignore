@@ -20,6 +20,7 @@ packages/ai/src/providers/.model-generation-*/
 models.json
 auth.json
 *.key
+apps/p2/release.local.*
 
 # Editor files
 .vscode/
