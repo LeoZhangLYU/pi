@@ -75,6 +75,11 @@ test("parseQrStatus maps every documented status", () => {
 		userId: "u",
 		baseUrl: "https://api",
 	} satisfies Credentials);
+	// An empty `ilink_user_id` names nobody: trusted as a login it would make the owner filter match unsent senders.
+	assert.equal(
+		parseQrStatus({ status: "confirmed", bot_token: "t", ilink_bot_id: "b", ilink_user_id: "", baseurl: "u" }).status,
+		"wait",
+	);
 });
 
 const creds: Credentials = { botToken: "t", botId: "b", userId: "me", baseUrl: "https://api" };

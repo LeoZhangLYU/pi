@@ -236,11 +236,13 @@ export function parseQrStatus(body: unknown): QrStatus {
 		const botId = record.ilink_bot_id;
 		const userId = record.ilink_user_id;
 		const baseUrl = record.baseurl;
-		// A confirmation without its four fields is retried, not trusted: the login needs all of them.
+		// A confirmation without its four fields is retried, not trusted: the login needs all of them, and an empty
+		// `ilink_user_id` names nobody, so the owner filter downstream (which requires a non-empty id) could never match.
 		if (
 			typeof botToken === "string" &&
 			typeof botId === "string" &&
 			typeof userId === "string" &&
+			userId.length > 0 &&
 			typeof baseUrl === "string"
 		)
 			return { status: "confirmed", credentials: { botToken, botId, userId, baseUrl } };

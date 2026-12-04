@@ -49,6 +49,7 @@ export class WechatStore {
 			typeof botToken !== "string" ||
 			typeof botId !== "string" ||
 			typeof userId !== "string" ||
+			userId.length === 0 ||
 			typeof baseUrl !== "string" ||
 			typeof savedAt !== "number"
 		)

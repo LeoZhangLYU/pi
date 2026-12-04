@@ -62,3 +62,18 @@ test("a corrupt account file reads as undefined instead of throwing", async () =
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+test("an account with an empty userId is not trusted", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "p2-wx-"));
+	try {
+		const store = await WechatStore.open(dir);
+		// Such an id would make the receive loop's owner filter match updates that name no sender.
+		await writeFile(
+			join(dir, "wechat-account.json"),
+			JSON.stringify({ botToken: "t", botId: "b", userId: "", baseUrl: "https://api", savedAt: 1 }),
+		);
+		assert.equal(await store.read(), undefined);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

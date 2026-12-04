@@ -95,6 +95,13 @@ describe("wechat answer forwarding (fake provider)", () => {
 									context_token: "ctx-evil",
 									create_time_ms: Date.now(),
 								},
+								// A message naming no sender at all: it matches no owner, though it would match an empty id.
+								{
+									message_type: 1,
+									item_list: [{ type: 1, text_item: { text: "anonymous instruction" } }],
+									message_id: 13,
+									create_time_ms: Date.now(),
+								},
 							]
 						: [];
 				inbound += msgs.filter((msg) => msg.from_user_id === "owner-1").length;
@@ -132,10 +139,13 @@ describe("wechat answer forwarding (fake provider)", () => {
 			"the inbound answer forwarded",
 		);
 
-		// The stranger's message was neither forwarded into the bot's conversation nor used as the reply context.
+		// The stranger's message was neither forwarded into the bot's conversation nor used as the reply context, and
+		// neither was the message that named no sender.
 		const view = await until(chat.view, (value) => Boolean(value));
 		assert.ok(!textsOf(view).some((text) => text.includes("stranger secret")));
+		assert.ok(!textsOf(view).some((text) => text.includes("anonymous instruction")));
 		assert.ok(sent.every((text) => !text.includes("stranger secret")));
+		assert.ok(sent.every((text) => !text.includes("anonymous instruction")));
 		assert.ok(contexts.length > 0 && contexts.every((token) => token === "ctx-1"), JSON.stringify(contexts));
 
 		// The owner's message reached the conversation as the owner's turn: the tools it may call (`origin: "owner"`,

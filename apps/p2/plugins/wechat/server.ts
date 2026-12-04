@@ -487,9 +487,12 @@ export default defineFacet((host) => {
 						buf = result.value.buf;
 						await storeRef.value.saveBuf(buf).catch(() => {});
 						// The bot serves its signed-in owner only: a stranger's message must not drive the agent, nor
-						// replace `latestContext` with a reply address the owner's answers would then be sent into.
+						// replace `latestContext` with a reply address the owner's answers would then be sent into. An
+						// update with no sender matches nobody: empty is not an identity, and its turns act as the owner's.
 						for (const batch of group(
-							result.value.updates.filter((update) => update.fromUserId === account.userId),
+							result.value.updates.filter(
+								(update) => update.fromUserId !== "" && update.fromUserId === account.userId,
+							),
 							Date.now(),
 						))
 							await forward(ctx, controller, batch).catch((error: unknown) => {
