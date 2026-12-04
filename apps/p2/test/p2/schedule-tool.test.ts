@@ -278,6 +278,15 @@ test("update sends only what it changes; enable, disable and remove act on the i
 	const resumed = await tool.execute({ action: "enable", id: "task-1" }, apiWithTeam, BACKGROUND_CONTEXT);
 	assert.deepEqual(sent, [{ action: "update", change: { id: "task-1", enabled: true } }]);
 	assert.equal(output(resumed).includes("paused"), false);
+	// Dropping a task's owner authority is an update field of its own; absent (the calls above) keeps it.
+	sent.length = 0;
+	const dropped = await tool.execute(
+		{ action: "update", id: "task-1", keepOrigin: false },
+		apiWithTeam,
+		BACKGROUND_CONTEXT,
+	);
+	assert.equal(dropped.isError, false, output(dropped));
+	assert.deepEqual(sent, [{ action: "update", change: { id: "task-1", keepOrigin: false } }]);
 	sent.length = 0;
 	// `remove` answers with no task: the scheduler reports nothing to read back.
 	const removing = extension(sent, (request) =>
@@ -379,7 +388,7 @@ test("the tool binds the scheduler and the team registry by their contracts", ()
 	// What the tool reaches binds by name, version and shape: a changed contract without a version bump would not. The
 	// documents are compared to the subagents plugin's own registry, so a v3 migration there fails here.
 	assert.equal(ScheduleService.name, "p2.schedule-service");
-	assert.equal(ScheduleService.version, 2);
+	assert.equal(ScheduleService.version, 3);
 	const local = TeamDoc.definition;
 	const real = Subagents.definition;
 	assert.equal(local.kind, real.kind);

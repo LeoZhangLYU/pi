@@ -67,6 +67,8 @@ export const ScheduledTaskChangeSchema = obj({
 	manager: opt(str({ minLength: 1 })),
 	schedule: opt(ScheduleSchema),
 	enabled: opt(bool()),
+	/** `false` drops a task's owner authority, so its fires no longer act as the owner; absent keeps it. */
+	keepOrigin: opt(bool()),
 });
 
 export const TaskIdSchema = obj({ id: str({ minLength: 1 }) });
@@ -76,8 +78,9 @@ export const TaskIdSchema = obj({ id: str({ minLength: 1 }) });
  * read-only view: it changes only when the scheduler runs.
  */
 export const ScheduleService = remote("p2.schedule-service", {
-	/** 2: `create` takes `ownerOrigin`, and every task carries it. Workers reload with the server: no `accepts`. */
-	version: 2,
+	/** 2: `create` takes `ownerOrigin`, and every task carries it. 3: `update` takes `keepOrigin`. Workers reload
+	 * with the server, and an open page reloads itself when the bundle changes: no `accepts`. */
+	version: 3,
 	params: {},
 	hostAddress: serverHost,
 	variants: {
@@ -99,8 +102,9 @@ export const ScheduleService = remote("p2.schedule-service", {
  * tests (and the settings page's service) drive one object.
  */
 export const Scheduler = local("p2.scheduler", {
-	/** 2: tasks carry `ownerOrigin` and `lastStatus` may be `skipped`. Host-internal, so no `accepts`. */
-	version: 2,
+	/** 2: tasks carry `ownerOrigin` and `lastStatus` may be `skipped`. 3: `update` drops it on `keepOrigin: false`.
+	 * Host-internal, so no `accepts`. */
+	version: 3,
 	params: {},
 	members: {
 		tasks: ScheduledTasks,

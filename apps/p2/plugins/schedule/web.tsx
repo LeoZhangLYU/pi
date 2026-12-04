@@ -74,6 +74,7 @@ function ScheduleSetting() {
 						<small>
 							{t("manager")}: {task.manager} · {describeTaskSchedule(task.schedule)}
 							{task.enabled ? "" : ` · ${t("disabled")}`}
+							{task.ownerOrigin ? ` · ${t("ownerAuthority")}` : ""}
 						</small>
 						<small>
 							{t("nextRun")}: {new Date(task.nextRunAt).toLocaleString()} · {t("lastRun")}:{" "}

@@ -5,12 +5,16 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compile } from "@earendil-works/pi-schema";
 import { privateWrite } from "@p2/app/v1/server";
-import { type ScheduledTask, ScheduledTasks } from "./contract.ts";
+import { type ScheduledTask, ScheduledTaskSchema } from "./contract.ts";
 
 const TASKS_FILE = "scheduled-tasks.json";
 
-/** The task list's schema (a compiled check): a one-item list tests one entry against the item schema. */
-const isList = compile(ScheduledTasks).check;
+/**
+ * The file's own check, where an unknown field is not a reason to drop a task: a newer release's file (its
+ * `ownerOrigin`, another status) is read and saved back as it came, so going back to an older release loses nothing.
+ * The wire schema stays closed; a field this version does not know is ignored, not shown. A one-item list tests one.
+ */
+const isReadable = compile({ type: "array", items: { ...ScheduledTaskSchema, additionalProperties: true } }).check;
 
 /** The task list below a p2 data directory; `save` writes the whole list. */
 export class TaskStore {
@@ -39,7 +43,7 @@ export class TaskStore {
 		} catch {
 			return [];
 		}
-		return Array.isArray(value) ? value.filter((task) => isList([task])) : [];
+		return Array.isArray(value) ? value.filter((task) => isReadable([task])) : [];
 	}
 
 	async save(tasks: readonly ScheduledTask[]): Promise<void> {

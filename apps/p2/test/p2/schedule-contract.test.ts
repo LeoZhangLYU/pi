@@ -78,7 +78,7 @@ test("the remotes and the scheduler are the names and versions their consumers d
 	// make them bind, so a change here (without bumping the version) would be a contract mismatch at run time.
 	assert.deepEqual(
 		{ name: ScheduleService.name, version: ScheduleService.version, kind: ScheduleService.kind },
-		{ name: "p2.schedule-service", version: 2, kind: "remote" },
+		{ name: "p2.schedule-service", version: 3, kind: "remote" },
 	);
 	assert.deepEqual(
 		{ name: ScheduleRun.name, version: ScheduleRun.version, kind: ScheduleRun.kind },
@@ -86,6 +86,6 @@ test("the remotes and the scheduler are the names and versions their consumers d
 	);
 	assert.deepEqual(
 		{ name: Scheduler.name, version: Scheduler.version, kind: Scheduler.kind },
-		{ name: "p2.scheduler", version: 2, kind: "local" },
+		{ name: "p2.scheduler", version: 3, kind: "local" },
 	);
 });

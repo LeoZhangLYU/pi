@@ -65,3 +65,20 @@ test("an entry that no longer fits the schema is left out, the rest are read", a
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+test("a field this release does not know does not cost the task", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "p2-schedule-"));
+	try {
+		const store = await TaskStore.open(dir);
+		// A file a newer release wrote: going back must read it, since read() also rewrites the file it loaded. The
+		// field this version does not know stays on the entry (a save carries it), ignored by every reader of the type.
+		const fromTheFuture = { ...task("newer"), someLaterField: { nested: true } };
+		await writeFile(join(dir, "scheduled-tasks.json"), JSON.stringify([fromTheFuture]));
+		assert.deepEqual(await store.read(), [fromTheFuture]);
+		// What the schema does not know is still what makes an entry unreadable.
+		await writeFile(join(dir, "scheduled-tasks.json"), JSON.stringify([{ ...task("bad"), lastStatus: "weird" }]));
+		assert.deepEqual(await store.read(), []);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

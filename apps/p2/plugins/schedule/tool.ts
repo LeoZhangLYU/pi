@@ -3,7 +3,7 @@
 // through `ScheduleService`'s worker variant.
 
 import { defineExtension, ROOT_CONVERSATION_ID, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
-import { int, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import { bool, int, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import type { Context } from "@p2/app/v1";
 import { literal } from "@p2/app/v1";
 import { defineP2Tool, isTopLevel, originOf, type P2Tool } from "@p2/app/v1/worker";
@@ -13,7 +13,8 @@ import { describeSchedule, parseEvery } from "./schedule.ts";
 
 /** What a session worker adds for a new task, and a partial change to one: the contracts' schemas' types. */
 type NewScheduledTask = Static<typeof NewScheduledTaskSchema>;
-type ScheduledTaskChange = Static<typeof ScheduledTaskChangeSchema>;
+/** The tool's change also decides the task's authority: `keepOrigin: false` drops it (create records it). */
+type ScheduledTaskChange = Static<typeof ScheduledTaskChangeSchema> & { readonly keepOrigin?: boolean };
 
 /** What the tool asks of the server's scheduler; the worker facet turns each into `ScheduleService`'s methods. */
 export type ScheduleRequest =
@@ -45,13 +46,13 @@ function describeLast(task: ScheduledTask): string {
 function describeTask(task: ScheduledTask): string {
 	return [
 		`- ${task.id} · ${task.name} · manager ${task.manager} · ${describeSchedule(task.schedule)}`,
-		`  next ${localTime(task.nextRunAt)} · last ${describeLast(task)}${task.enabled ? "" : " · paused"}`,
+		`  next ${localTime(task.nextRunAt)} · last ${describeLast(task)}${task.enabled ? "" : " · paused"}${task.ownerOrigin ? " · owner authority" : ""}`,
 	].join("\n");
 }
 
 /** The reply to a change: the task's id, which the agent needs for its later actions. */
 function describeChanged(verb: string, task: ScheduledTask): string {
-	return `${verb} ${JSON.stringify(task.name)} as ${task.id}: ${describeSchedule(task.schedule)}, manager ${task.manager}, next ${localTime(task.nextRunAt)}, ${task.enabled ? "enabled" : "paused"}.`;
+	return `${verb} ${JSON.stringify(task.name)} as ${task.id}: ${describeSchedule(task.schedule)}, manager ${task.manager}, next ${localTime(task.nextRunAt)}, ${task.enabled ? "enabled" : "paused"}${task.ownerOrigin ? ", owner authority" : ""}.`;
 }
 
 /** Why `name` cannot manage tasks here, or `undefined` when it can: a member without `role` is an executor. */
@@ -83,7 +84,7 @@ export function createScheduleExtension(
 					"Manage scheduled tasks: prompts that fire into this session on a schedule, to be delegated to the team.",
 					"list: every task with its id, manager, schedule, next run and last status.",
 					"create (name, prompt, manager, and a schedule: every, at or everyMinutes): add a task and return its id.",
-					"update (id; optional name, prompt, manager, every/at/everyMinutes): change a task; a new schedule replaces the old one and moves its next run.",
+					"update (id; optional name, prompt, manager, every/at/everyMinutes): change a task; a new schedule replaces the old one and moves its next run. keepOrigin: false drops the task's owner authority.",
 					"remove (id): delete a task.",
 					"enable (id) / disable (id): resume or pause a task.",
 					'every is "day", "weekdays", "weekday:MON,THU" or "interval" and picks what the schedule takes: the first three take at (HH:MM, 09:00 by default), interval takes everyMinutes and no at; a field the kind does not take is refused.',
@@ -106,6 +107,8 @@ export function createScheduleExtension(
 						every: opt(str({ minLength: 1 })),
 						at: opt(str({ pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" })),
 						everyMinutes: opt(int({ minimum: 1 })),
+						/** `update`: false drops a task's owner authority, so its fires no longer act as the owner. */
+						keepOrigin: opt(bool()),
 					},
 					{ open: true },
 				),
@@ -212,6 +215,7 @@ export function createScheduleExtension(
 						...(args.prompt === undefined ? {} : { prompt: args.prompt }),
 						...(args.manager === undefined ? {} : { manager: args.manager }),
 						...(schedule?.ok === true ? { schedule: schedule.value } : {}),
+						...(args.keepOrigin === false ? { keepOrigin: false } : {}),
 					};
 					const updated = await run({ action: "update", change });
 					if (!updated.ok) return reply(updated.text, {}, true);

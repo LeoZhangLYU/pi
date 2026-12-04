@@ -117,15 +117,19 @@ export default defineFacet((host) => {
 		 */
 		const fire = async (task: ScheduledTask, slot: number, ctx: Ctx): Promise<void> => {
 			const message = `[定时任务] ${task.name}\n\n${task.prompt}\n\n请把这件事交给团队里的经理「${task.manager}」：用你的 subagent 工具给 ${task.manager} 派活，等它的汇报回来后，用你的话总结成最终答复。`;
-			const send = async (): Promise<"sent" | "skipped"> => {
+			/** Whether the task runs on an interval now: a schedule changed while the fire was starting counts. */
+			const intervalNow = () =>
+				(tasks.find((each) => each.id === task.id)?.schedule.kind ?? task.schedule.kind) === "interval";
+			const send = async (gateBusy: boolean): Promise<"sent" | "skipped"> => {
 				// Each attempt gets a fresh root: a reference held by a failed attempt is released with it.
 				return natives().root(async (peerCtx) => {
 					const peer = await awaitWithContext(
 						peerCtx.get(PeerConversation, { session: task.session }, { readyTimeout: peerReadyTimeout() }),
 						peerCtx,
 					);
-					// The busy read holds the same reference the send does: one hold either way.
-					if (task.schedule.kind === "interval" && (await peer.answer({}, peerCtx)).busy) return "skipped";
+					// The busy read holds the same reference the send does: one hold either way. Only the first attempt
+					// gates: a retry after a lost acknowledgement would see the run the lost send itself started.
+					if (gateBusy && intervalNow() && (await peer.answer({}, peerCtx)).busy) return "skipped";
 					await peer.send(
 						{
 							source: task.session,
@@ -151,7 +155,7 @@ export default defineFacet((host) => {
 			// failure the run's slot is kept for the next scan, so a slow start is not a lost run.
 			for (let tries = 0; ; tries++) {
 				try {
-					if ((await send()) === "skipped") {
+					if ((await send(tries === 0)) === "skipped") {
 						// The slot is accounted for without a send: the next run is counted from now, so no backlog builds.
 						attempts.delete(key);
 						mergeRun(task.id, {
@@ -279,8 +283,8 @@ export default defineFacet((host) => {
 					lastRunAt: existing.lastRunAt,
 					lastStatus: existing.lastStatus,
 					lastError: existing.lastError,
-					// The creator's authority is not a change: an update keeps what `create` recorded.
-					...(existing.ownerOrigin ? { ownerOrigin: true } : {}),
+					// The creator's authority survives an update unless the owner's turn drops it (`keepOrigin: false`).
+					...(existing.ownerOrigin && change.keepOrigin !== false ? { ownerOrigin: true } : {}),
 					// A new schedule moves the next run; so does re-enabling a paused task, whose stored slot may lie in the
 					// past (a missed slot is never backfilled). Other changes keep it.
 					nextRunAt:
