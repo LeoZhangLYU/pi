@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ConversationView } from "@earendil-works/pi-durable";
-import { BACKGROUND_CONTEXT, type Held, type Host, type RefIn, whenLive } from "@p2/app/v1";
+import { BACKGROUND_CONTEXT, type Held, type Host, PEER_MESSAGE_ENTRY, type RefIn, whenLive } from "@p2/app/v1";
 import { Chat } from "../../plugins/chat/contract.ts";
 import { ModelConfig } from "../../plugins/models/contract.ts";
 import { Scheduler } from "../../plugins/schedule/contract.ts";
@@ -137,6 +137,11 @@ describe("wechat answer forwarding (fake provider)", () => {
 		assert.ok(!textsOf(view).some((text) => text.includes("stranger secret")));
 		assert.ok(sent.every((text) => !text.includes("stranger secret")));
 		assert.ok(contexts.length > 0 && contexts.every((token) => token === "ctx-1"), JSON.stringify(contexts));
+
+		// The owner's message reached the conversation as the owner's turn: the tools it may call (`origin: "owner"`,
+		// the schedule tool among them) work for it.
+		const forwarded = (view?.entries ?? []).find((entry) => entry.kind === PEER_MESSAGE_ENTRY);
+		assert.equal((forwarded?.data as { origin?: string } | undefined)?.origin, "owner");
 
 		// A manager the fired task can be handed to. Its report starts a follow-up turn, so the run is still going
 		// when that answer completes: only the cursor drains it to Weixin.

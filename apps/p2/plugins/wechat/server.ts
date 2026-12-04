@@ -357,6 +357,9 @@ export default defineFacet((host) => {
 							requestId: `wx-${batch.messageIds[0]}`,
 							message: text,
 							followUp: true,
+							// Only the signed-in owner's messages reach here (the loop filters by `fromUserId`): the turn
+							// they start may act for the owner, as if the owner had typed into that conversation.
+							origin: "owner",
 						},
 						peerCtx,
 					);
