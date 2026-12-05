@@ -7,6 +7,7 @@ import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@p2/app/v1";
 import { Chat } from "../../plugins/chat/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
+import { shortPath } from "../../src/web/path-label.ts";
 import { Browser, browserTests } from "./browser.ts";
 import { type Fixture, holdIn, poll, startFixture, until } from "./helpers.ts";
 
@@ -36,7 +37,7 @@ describe("chat control parity", { skip: !browserTests }, () => {
 			await browser.evaluate<string[]>(
 				`[...document.querySelectorAll('.topbar>button')].map(e=>e.getAttribute('aria-label'))`,
 			),
-			["Sessions", "Terminal", "Workspace files and changes", "Session options"],
+			["Team Members (0)", "Tasks (0)", "Terminal", "Workspace", "Settings"],
 		);
 		await browser.click('button[aria-label="Model and thinking"]');
 		await browser.wait(`document.querySelector('[role=dialog][aria-label=Model]')`);
@@ -67,24 +68,18 @@ describe("chat control parity", { skip: !browserTests }, () => {
 		);
 		assert.ok(times.every(({ sent }) => sent >= 0 && sent < 60_000));
 	});
-	it("keeps the unsent draft and attachments through both cwd entries, without losing history", async () => {
+	it("keeps the unsent draft and attachments while the working directory moves, without losing history", async () => {
 		await browser.metrics(1280, 900);
 		await browser.evaluate(input(".composer textarea", "Unsent draft"));
 		await browser.evaluate(
 			`(()=>{const d=new DataTransfer();d.items.add(new File(['kept'],'kept.txt',{type:'text/plain'}));const m=document.querySelector('main');m.dispatchEvent(new DragEvent('dragenter',{bubbles:true,dataTransfer:d}));m.dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:d}));})()`,
 		);
 		await browser.wait(`document.querySelector('.attachment-name')?.textContent==='kept.txt'`);
-		for (const [directory, viaOptions] of [
-			[join(fixture.workspace, "moved"), false],
-			[fixture.workspace, true],
-		] as const) {
+		// The topbar's cwd button opens the picker; moving there keeps the composer's draft and attachment (the Settings
+		// sheet has no working-directory entry any more, so both moves go through the button).
+		for (const directory of [join(fixture.workspace, "moved"), fixture.workspace]) {
 			mkdirSync(directory, { recursive: true });
-			if (viaOptions) {
-				await browser.click('.topbar button[aria-label="Session options"]');
-				await browser.evaluate(
-					`[...document.querySelectorAll('[role=dialog] .list .row-button')].find((button) => button.textContent.includes('Working directory')).click()`,
-				);
-			} else await browser.click(".title-cwd");
+			await browser.click(".title-cwd");
 			await browser.wait(`document.querySelector('.directory-use:not(:disabled)')`);
 			assert(
 				await browser.evaluate<boolean>(
@@ -97,7 +92,10 @@ describe("chat control parity", { skip: !browserTests }, () => {
 				`document.querySelector('.directory-use:not(:disabled)')?.textContent.trim()===${JSON.stringify(`Use ${directory}`)}`,
 			);
 			await browser.click(".directory-use");
-			await browser.wait(`document.querySelector('.title-cwd')?.textContent===${JSON.stringify(directory)}`);
+			// The label reads `~` for home directories: compare against the same shortening the UI applies.
+			await browser.wait(
+				`document.querySelector('.title-cwd')?.textContent===${JSON.stringify(shortPath(directory))}`,
+			);
 			await browser.wait(
 				`document.querySelector('.messages .assistant')?.textContent.includes('Echo: hello controls')`,
 			);
