@@ -57,6 +57,7 @@ import {
 	Anchor,
 	agentTools,
 	BACKGROUND,
+	Delete,
 	latestAnswer,
 	memberDetails,
 	placementRefusal,
@@ -70,6 +71,7 @@ import {
 	type SubagentDetails,
 	type SubagentLocator,
 	setArchived,
+	startDelete,
 	startStop,
 	stopResultOf,
 } from "./tools.ts";
@@ -590,6 +592,8 @@ function staffTool(deps: TeamDeps): P2Tool {
 			"- assign (name, manager): move an executor into a manager's team, or with manager null back to the main agent.",
 			"- archive (name): stop it and hide it from the sidebar; restore (name) brings it back. A manager with executors",
 			"  cannot be archived: move or archive them first.",
+			"- delete (name): stop it, remove it from the team and erase its conversation's records for good; its name can be",
+			"  hired again. A manager with executors (archived ones too) cannot be deleted: move or delete them first.",
 			"- roster (optional name): the team in order, who is working, and the open work.",
 			"- models: list models that have credentials configured.",
 		].join("\n"),
@@ -602,6 +606,7 @@ function staffTool(deps: TeamDeps): P2Tool {
 					literal("assign"),
 					literal("archive"),
 					literal("restore"),
+					literal("delete"),
 					literal("roster"),
 					literal("models"),
 				]),
@@ -679,6 +684,46 @@ function staffTool(deps: TeamDeps): P2Tool {
 			if (action === "restore" && agent) {
 				await setArchived(api, ROOT_CONVERSATION_ID, agent.conversationId, false, context);
 				return reply(`Restored ${name}.`, memberDetails(agent));
+			}
+			if (action === "delete" && agent) {
+				if (agent.stopping !== undefined)
+					return reply(`${name} is being stopped; delete it once it is.`, { refused: { stopping: true } }, true);
+				// Archived executors count: their `team send to: "parent"` points at the manager's conversation, which the
+				// delete erases (archive ignores them because they still exist; delete cannot).
+				const team = Object.entries(registry.agents)
+					.filter(([, each]) => roleOf(each) === "executor" && each.manager === name)
+					.map(([each]) => each);
+				if (roleOf(agent) === "manager" && team.length)
+					return reply(
+						`${name} still has executors (${team.join(", ")}): move or delete them first.`,
+						{ refused: { team: true } },
+						true,
+					);
+				const id = await api.commit((tx) => startDelete(tx, { name }), context);
+				const settled = await api.waitForTask(id, context);
+				const outcome = settled.state.outcome;
+				if (outcome.status !== "completed")
+					return reply(
+						`Could not delete ${name}: ${outcome.status === "failed" ? outcome.error.message : "it was aborted"}.`,
+						{},
+						true,
+					);
+				const result = outcome.result;
+				// Files last, after the records: a crash between them leaves an orphan file, never a half member.
+				try {
+					await deps.files.remove(name);
+				} catch (error) {
+					console.error(`p2 subagents: could not remove ${name}'s files:`, error);
+				}
+				const stopped = result.stopped.length
+					? ` Stopped work: ${result.stopped.map((each) => `#${each}`).join(", ")}.`
+					: "";
+				return reply(
+					`Deleted ${name}.${stopped}${result.verified ? "" : " Could not confirm that every run ended."}`,
+					{
+						conversationId: result.conversationId,
+					},
+				);
 			}
 			if (action === "archive" && agent) {
 				const team = withTeam(registry, name).filter((each) => each !== name && !registry.agents[each]?.archived);
@@ -915,7 +960,7 @@ export const TEAM_LEAD_PROMPT = [
 	"- For anything about the team, look first with `subagent status` (the members in order, who is working, the open",
 	"  work), and do not answer from memory. A team member is not a session: the conversations tool does not reach it.",
 	"- The HR manager is always there. Staffing goes through it: ask it with `subagent hire` to hire managers and",
-	"  executors, change them, move executors between managers, archive or restore them, or write a member's own",
+	"  executors, change them, move executors between managers, archive, restore or delete them, or write a member's own",
 	"  AGENTS.md.",
 	"- Give work with `subagent send` to a manager (it splits the work among its own executors, and its answer reaches",
 	"  you once its whole team is done) or to a direct executor. Answers arrive as messages: do not wait or poll.",
@@ -948,7 +993,7 @@ export function teamPromptExtension(files: TeamFiles): Extension<P2Tool> {
 export function createTeamExtension(deps: TeamDeps): Extension<P2Tool> {
 	return defineExtension<P2Tool>({
 		name: SUBAGENT_EXTENSION,
-		tasks: [Anchor, Reporter, Settle, Stop],
+		tasks: [Anchor, Reporter, Settle, Stop, Delete],
 		tools: [subagentTool(deps), staffTool(deps), delegateTool(deps), rememberTool()],
 	});
 }

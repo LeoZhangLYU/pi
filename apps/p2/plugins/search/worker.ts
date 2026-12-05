@@ -14,6 +14,7 @@ import { bool } from "@earendil-works/pi-schema";
 import {
 	agentMessage,
 	type Ctx,
+	contribute,
 	defineFacet,
 	forbidden,
 	isChordError,
@@ -25,7 +26,7 @@ import {
 	until,
 } from "@p2/app/v1";
 import { CommitSignal, harnessOf, topLevelRecords } from "@p2/app/v1/worker";
-import { Subagents } from "../subagents/contract.worker.ts";
+import { MemberRecordsRemoved, Subagents } from "../subagents/contract.worker.ts";
 import { type IndexedMessage, IndexScan, SearchFeed } from "./contract.ts";
 
 const Indexer = local("p2.search-indexer", {
@@ -101,6 +102,16 @@ async function catchUp(
 }
 
 export default defineFacet((host) => {
+	// A deleted member's conversation records are erased: the index drops its rows too. The server owns the database,
+	// so the worker tells its feed (the server identifies the session from the worker's principal).
+	contribute(host, "p2.search-forget", (self) => {
+		const feed = self.get(SearchFeed, {});
+		self.contribute(MemberRecordsRemoved, {
+			search: async (conversation, ctx) => {
+				await feed.forget({ conversation }, ctx);
+			},
+		});
+	});
 	host.serve(Indexer, (_params, self) => {
 		const harness = harnessOf(self);
 		const feed = self.get(SearchFeed, {});

@@ -103,6 +103,13 @@ export type DelegationStoppedHandler = (
 ) => readonly StopNotice[] | Promise<readonly StopNotice[]>;
 export const DelegationStopped = keyedRegistry<DelegationStoppedHandler>("p2.delegation-stopped");
 
+/**
+ * Worker extension point of the delete flow: told once a deleted member's conversation records are erased, so derived
+ * copies go too (the search index drops its rows for it). A failing handler is reported, never undoes the deletion.
+ */
+export type MemberRecordsRemovedHandler = (conversation: ConversationId, context: Context) => Promise<void>;
+export const MemberRecordsRemoved = keyedRegistry<MemberRecordsRemovedHandler>("p2.member-records-removed");
+
 export type Subagent = {
 	conversationId: ConversationId;
 	model: string;

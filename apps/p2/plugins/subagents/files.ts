@@ -1,7 +1,7 @@
 // The AGENTS.md files the HR manager keeps for each member. They live beside the session's store
 // (`sessions/<id>/team/<member>/AGENTS.md`), are read into that member's prompt (`teamPromptExtension`), and are
 // written only through the staff tool (`agents`).
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { sessionDirectory } from "@p2/app/v1/node";
 import { MEMBER_NAME } from "./team.ts";
@@ -14,6 +14,8 @@ export type TeamFiles = {
 	write(name: string, text: string): Promise<void>;
 	/** Creates an empty one when the member has none. */
 	ensure(name: string): Promise<void>;
+	/** Deletes the member's directory: its AGENTS.md and anything else kept there. */
+	remove(name: string): Promise<void>;
 };
 
 /** The AGENTS.md files of the session `session` in `dataDir`. */
@@ -50,6 +52,11 @@ export function teamFiles(dataDir: string, session: string): TeamFiles {
 			} catch (error) {
 				if (code(error) !== "EEXIST") throw error;
 			}
+		},
+		remove: async (name) => {
+			// Through `at` so the name check keeps a bad name out of the path, as every other method does.
+			const path = at(name);
+			await rm(dirname(path), { recursive: true, force: true });
 		},
 	};
 }

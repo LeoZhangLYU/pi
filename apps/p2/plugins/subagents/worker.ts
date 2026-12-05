@@ -33,11 +33,19 @@ import {
 	workerOf,
 } from "@p2/app/v1/worker";
 import { type Child, SubagentControl, Subagents, TeamWork } from "./contract.ts";
-import { calledByModel, DelegationStopped, Subagents as Registry, roleOf } from "./contract.worker.ts";
+import {
+	calledByModel,
+	DelegationStopped,
+	MemberRecordsRemoved,
+	Subagents as Registry,
+	roleOf,
+} from "./contract.worker.ts";
 import { teamFiles } from "./files.ts";
 import { createTeamExtension, ensureHrManager, type TeamDeps, teamPromptExtension } from "./member-tools.ts";
 import { memberOf, stoppedNotices } from "./team.ts";
 import {
+	bindPurge,
+	bindRemovedHandlers,
 	bindStoppedHandlers,
 	enableScriptTools,
 	ownLocation,
@@ -107,6 +115,7 @@ async function childrenOf(durable: Harness, ctx: Ctx): Promise<Child[]> {
 export default defineFacet((host, self) => {
 	host.serve(ChildReports, { compose: (table) => table[0]?.value });
 	serveKeyed(host, DelegationStopped);
+	serveKeyed(host, MemberRecordsRemoved);
 	// The plugin's own hook: whoever gave stopped work hears of it (other plugins add theirs).
 	self.contribute(DelegationStopped, { subagents: stoppedNotices });
 	// Subagents spawned without a cwd and one-shot agents follow the session: the opening Harness gets this (without a
@@ -182,6 +191,11 @@ export default defineFacet((host, self) => {
 		// access to Chord registries).
 		const stoppedHooks = self.registry(DelegationStopped);
 		bindStoppedHandlers(() => [...stoppedHooks.value.values()]);
+		// The delete flow erases a member's records through the worker's store, then lets derived copies (the search
+		// index) drop theirs.
+		bindPurge((conversationId, ctx) => worker().purgeConversations(conversationId, ctx));
+		const removedHooks = self.registry(MemberRecordsRemoved);
+		bindRemovedHandlers(() => [...removedHooks.value.values()]);
 		// A team member stops through its team's flow (Stop and the owner's stop button both come here), which also ends
 		// and reports the work given to it.
 		self.contribute(ConversationStops, {
