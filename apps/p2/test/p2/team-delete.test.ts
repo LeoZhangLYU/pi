@@ -12,8 +12,9 @@ import type { ConversationView } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@p2/app/v1";
 import { Chat } from "../../plugins/chat/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
-import { type Child, Subagents } from "../../plugins/subagents/contract.ts";
+import { AGENT_MESSAGE_ENTRY, type AgentMessage, type Child, Subagents } from "../../plugins/subagents/contract.ts";
 import type { Host, RefIn } from "../../src/runtime/chord.ts";
+import { Hosts } from "../../src/runtime/server.ts";
 import { type Fixture, hire, holdIn, poll, startFixture, until } from "./helpers.ts";
 
 const results = (view: ConversationView | null | undefined, tool: string): (ToolResultMessage & { id: number })[] =>
@@ -171,6 +172,94 @@ describe("staff delete (fake provider)", () => {
 		assert.equal(deleted.isError, false, text(deleted));
 		await until(children.children, (value) => !value?.[session]?.some((each) => each.name === "lead2"));
 		assert.ok(member("exec-2"), "the executor stays");
+	});
+
+	it("deletes an executor while it works: its run is stopped and whoever gave it the work hears of it", async () => {
+		const busy = await hire(chat, children, session, { name: "busy", tools: ["bash"] });
+		const work = { action: "send", name: "busy", message: "slow-tool" };
+		const mark = Math.max(0, ...(chat.view.value?.entries ?? []).map((entry) => entry.id));
+		await chat.send({ text: `subagent ${JSON.stringify(work)}`, requestId: `team-${++serial}` }, BACKGROUND_CONTEXT);
+		// Its run is going (the tool takes a few seconds) when the HR manager deletes it.
+		const busyChat = await holdIn(owner, Chat, { session, conversation: busy.conversationId }, "participant");
+		await until(busyChat.view, (view) => (view?.docs["pi.live"] as { run?: unknown } | undefined)?.run !== undefined);
+		busyChat.release();
+		const result = await staffCall({ action: "delete", name: "busy" });
+		assert.equal(result.isError, false, text(result));
+		assert.match(text(result), /^Deleted busy\. Stopped work: #\d+\./);
+		await until(children.children, (value) => !value?.[session]?.some((each) => each.name === "busy"));
+		// Its conversation's records are gone, its AGENTS.md with them.
+		assert.equal(
+			count(store(), 'SELECT count(*) AS n FROM "p2.durable:conversations" WHERE id=?', busy.conversationId),
+			0,
+		);
+		assert.equal(
+			count(store(), 'SELECT count(*) AS n FROM "p2.durable:entries" WHERE conversation_id=?', busy.conversationId),
+			0,
+		);
+		await poll(
+			() => !existsSync(join(fixture.dataDir, "sessions", session, "team", "busy", "AGENTS.md")),
+			5_000,
+			"the member's files gone",
+		);
+		// The work it was given was stopped: the main agent was told, and nothing is left open.
+		const notices = (chat.view.value?.entries ?? []).flatMap((entry) =>
+			entry.id > mark && entry.kind === AGENT_MESSAGE_ENTRY ? [(entry.data as AgentMessage).text] : [],
+		);
+		assert.ok(
+			notices.some((each) => each.includes("(busy) was stopped by hr")),
+			JSON.stringify(notices),
+		);
+		assert.equal(
+			count(store(), 'SELECT count(*) AS n FROM "p2.durable:tasks" WHERE conversation_id=?', busy.conversationId),
+			0,
+		);
+	});
+
+	it("resumes a delete whose worker died before the erase, and finishes it once", async () => {
+		const interrupted = await hire(chat, children, session, { name: "interrupted", tools: [] });
+		await idle();
+		// The kill happens while the delete's stop runs: the stop has ended (its two phases were quick), the erase not
+		// yet. The Delete task is killed in between, `deleting` still marking the member.
+		const hosts = fixture.server.host.hold(Hosts, {}, BACKGROUND_CONTEXT);
+		const workers = await until(hosts.workers, (value) => Boolean(value?.[session]?.running && value[session]?.pid));
+		const pid = workers![session]!.pid!;
+		await chat.send(
+			{
+				text: `subagent ${JSON.stringify({ action: "hire", message: `staff ${JSON.stringify({ action: "delete", name: "interrupted" })}` })}`,
+				requestId: `team-${++serial}`,
+			},
+			BACKGROUND_CONTEXT,
+		);
+		// The member is marked deleting (the delete's first commit): the stop follows at once.
+		await poll(
+			() => count(store(), 'SELECT count(*) AS n FROM "p2.durable:tasks" WHERE kind=\'"p2.team-delete"\'') > 0,
+			10_000,
+			"the delete task",
+		);
+		process.kill(pid, "SIGKILL");
+		await until(hosts.workers, (value) => value?.[session]?.running === false);
+		hosts.release();
+		// The session's worker restarts and resumes its tasks: the delete runs again from its stop's receipt and erases.
+		chat.release();
+		chat = await holdIn(owner, Chat, { session, conversation: 1 }, "participant");
+		await until(
+			children.children,
+			(value) => value?.[session]?.some((each) => each.name === "interrupted") === false,
+			30_000,
+		);
+		assert.equal(
+			count(store(), 'SELECT count(*) AS n FROM "p2.durable:conversations" WHERE id=?', interrupted.conversationId),
+			0,
+		);
+		// The delete ended once, completed: not faulted by re-running a phase whose member was already gone.
+		assert.equal(
+			count(
+				store(),
+				`SELECT count(*) AS n FROM "p2.durable:tasks" WHERE kind='"p2.team-delete"' AND status != 'terminal' AND json_extract(record, '$.input.name') = ?`,
+				"interrupted",
+			),
+			0,
+		);
 	});
 
 	it("never deletes the HR manager", async () => {

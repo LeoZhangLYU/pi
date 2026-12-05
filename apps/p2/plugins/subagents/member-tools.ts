@@ -323,7 +323,7 @@ function subagentTool(deps: TeamDeps): P2Tool {
 			if (action === "hire") {
 				if (!message?.trim()) return reply("hire needs a message for the HR manager.", {}, true);
 				const hr = hrOf(registry);
-				if (hr?.[1].stopping !== undefined)
+				if (hr && (hr[1].stopping !== undefined || hr[1].deleting !== undefined))
 					return reply(`${hr[0]} is being stopped; send again once it is.`, { refused: { stopping: true } }, true);
 				// It is there from the session's start; one the start could not make is made now.
 				let created: NewMember | undefined;
@@ -388,7 +388,7 @@ function subagentTool(deps: TeamDeps): P2Tool {
 					{ refused: { manager: agent.manager } },
 					true,
 				);
-			if (agent.stopping !== undefined)
+			if (agent.stopping !== undefined || agent.deleting !== undefined)
 				return reply(`${name} is being stopped; send again once it is.`, { refused: { stopping: true } }, true);
 			// What it was given that the main agent can no longer give is taken away (the main agent's tools changed).
 			const own = await deps.main(context);
@@ -404,9 +404,9 @@ function subagentTool(deps: TeamDeps): P2Tool {
 				const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
 				const target = memberNamed(state, name);
 				if (!target) return undefined;
-				// A stop that committed while this call waited: its mark lists no work yet to be this one, so nothing would
-				// stop it. Checked here, in the commit that opens the delegation.
-				if (target.stopping !== undefined) return { refused: "stopping" } as const;
+				// A stop or delete that committed while this call waited: its mark lists no work yet to be this one, so
+				// nothing would stop it. Checked here, in the commit that opens the delegation.
+				if (target.stopping !== undefined || target.deleting !== undefined) return { refused: "stopping" } as const;
 				// Working with an archived member again brings it back.
 				delete target.archived;
 				target.parent = api.conversationId;
@@ -513,7 +513,7 @@ function delegateTool(deps: TeamDeps): P2Tool {
 			}
 			// send
 			if (!message?.trim()) return reply("send needs a message.", {}, true);
-			if (agent.stopping !== undefined)
+			if (agent.stopping !== undefined || agent.deleting !== undefined)
 				return reply(`${name} is being stopped; send again once it is.`, { refused: { stopping: true } }, true);
 			if (agent.archived) return reply(`${name} is archived: ask the main agent to have it restored.`, {}, true);
 			// What it was given that the main agent can no longer give is taken away (the main agent's tools changed).
@@ -528,8 +528,9 @@ function delegateTool(deps: TeamDeps): P2Tool {
 				const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
 				const target = memberNamed(state, name);
 				if (!target) return undefined;
-				// A stop or an archive that committed while this call waited: re-checked in the commit that opens the work.
-				if (target.stopping !== undefined) return { refused: "stopping" } as const;
+				// A stop, an archive or a delete that committed while this call waited: re-checked in the commit that opens
+				// the work.
+				if (target.stopping !== undefined || target.deleting !== undefined) return { refused: "stopping" } as const;
 				if (target.archived) return { refused: "archived" } as const;
 				target.parent = api.conversationId;
 				if (narrowed && typeof narrowed !== "string") {
@@ -686,6 +687,8 @@ function staffTool(deps: TeamDeps): P2Tool {
 				return reply(`Restored ${name}.`, memberDetails(agent));
 			}
 			if (action === "delete" && agent) {
+				if (agent.deleting !== undefined)
+					return reply(`${name} is being deleted; wait for it to finish.`, { refused: { stopping: true } }, true);
 				if (agent.stopping !== undefined)
 					return reply(`${name} is being stopped; delete it once it is.`, { refused: { stopping: true } }, true);
 				// Archived executors count: their `team send to: "parent"` points at the manager's conversation, which the
@@ -704,7 +707,7 @@ function staffTool(deps: TeamDeps): P2Tool {
 				const outcome = settled.state.outcome;
 				if (outcome.status !== "completed")
 					return reply(
-						`Could not delete ${name}: ${outcome.status === "failed" ? outcome.error.message : "it was aborted"}.`,
+						`Could not delete ${name}: ${outcome.status === "failed" ? outcome.error.message : outcome.status === "aborted" ? "the delete was aborted" : outcome.status === "orphaned" ? `its delete could not resume (${outcome.reason})` : outcome.error.message}.`,
 						{},
 						true,
 					);
@@ -718,14 +721,13 @@ function staffTool(deps: TeamDeps): P2Tool {
 				const stopped = result.stopped.length
 					? ` Stopped work: ${result.stopped.map((each) => `#${each}`).join(", ")}.`
 					: "";
-				return reply(
-					`Deleted ${name}.${stopped}${result.verified ? "" : " Could not confirm that every run ended."}`,
-					{
-						conversationId: result.conversationId,
-					},
-				);
+				return reply(`Deleted ${name}.${stopped}`, {
+					conversationId: result.conversationId,
+				});
 			}
 			if (action === "archive" && agent) {
+				if (agent.deleting !== undefined)
+					return reply(`${name} is being deleted; wait for it to finish.`, { refused: { stopping: true } }, true);
 				const team = withTeam(registry, name).filter((each) => each !== name && !registry.agents[each]?.archived);
 				if (roleOf(agent) === "manager" && team.length)
 					return reply(

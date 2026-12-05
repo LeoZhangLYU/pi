@@ -20,6 +20,7 @@ import {
 	type SettledSubmissionRecord,
 	type Submission,
 	type TaskId,
+	type TaskOutcome,
 	type ToolExecutionApi,
 	type Tx,
 } from "@earendil-works/pi-durable";
@@ -266,12 +267,14 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 	phases: {
 		deliver: async (reporter, runtime, context) => {
 			const { name, conversationId, message, followUp, origin } = reporter.input;
-			// Work stopped before it was delivered is not delivered.
-			const before = delegationOf(
-				(await runtime.snapshot(Subagents, ROOT_CONVERSATION_ID, context)) ?? {},
-				reporter.input.delegation,
-			)?.status;
-			if (before === "stopping" || before === "stopped") {
+			// Work stopped before it was delivered is not delivered; work whose member is being deleted never reaches it
+			// (the conversation is about to be erased, and a run started there would write into the erasure).
+			const registry: SubagentState = (await runtime.snapshot(Subagents, ROOT_CONVERSATION_ID, context)) ?? {
+				agents: {},
+				reporters: {},
+			};
+			const before = delegationOf(registry, reporter.input.delegation)?.status;
+			if (before === "stopping" || before === "stopped" || registry.agents[name]?.deleting !== undefined) {
 				await runtime.commit(() => ({ status: "running", checkpoint: { phase: "report" } }) as const, context);
 				return;
 			}
@@ -791,18 +794,33 @@ export function bindRemovedHandlers(read: () => readonly MemberRecordsRemovedHan
 export type DeleteResult = { name: string; conversationId: number; stopped: number[]; verified: boolean };
 type DeleteState =
 	| { phase: "start" }
-	| { phase: "wait"; stop: TaskId<StopResult> }
-	| { phase: "remove"; stop: TaskId; stopped: number[]; verified: boolean }
-	| { phase: "purge"; conversationId: ConversationId; stopped: number[]; verified: boolean };
+	| { phase: "wait"; stop: TaskId<StopResult>; conversationId: ConversationId }
+	| { phase: "purge"; conversationId: ConversationId; stopped: number[] };
+
+/** Why a delete's stop left the member unready to erase, in words the HR manager can act on; undefined when it is fit. */
+function stopFailure(outcome: TaskOutcome<StopResult> | undefined): string | undefined {
+	if (outcome === undefined) return "its stop task is gone";
+	if (outcome.status === "completed")
+		return outcome.result.verified ? undefined : "its run could not be confirmed ended";
+	if (outcome.status === "failed") return outcome.error.message;
+	if (outcome.status === "faulted") return outcome.error.message;
+	if (outcome.status === "orphaned") return `its stop could not resume (${outcome.reason})`;
+	return "its stop was aborted";
+}
 
 /**
- * Deletes member `name` for good (`staff delete`): the stop flow ends its work and tells whoever gave it, the registry
- * loses the member, and its conversation's records are erased from the session's store (fork children and one-shot
- * conversations included), then every `MemberRecordsRemoved` handler drops its derived copy (the search index). Each
- * phase commits before the next, so a restart resumes rather than repeats: a stop that already ran is waited on, not
- * started twice, and the purge's deletes are idempotent. Nothing may reach the member between the stop and the removal:
- * a send that commits meanwhile sees it still registered and goes to a stopped member, whose reporter ends it as a stop
- * would.
+ * Deletes member `name` for good (`staff delete`): the stop flow ends its work and tells whoever gave it, then its
+ * conversation's records are erased from the session's store (fork children and one-shot conversations included), then
+ * every `MemberRecordsRemoved` handler drops its derived copy (the search index), and one last commit removes the
+ * member from the registry and ends this task.
+ *
+ * From its first commit the member is marked `deleting`, which every path that gives work refuses: the stop alone
+ * would leave the window between its closing commit (which clears `stopping`) and the removal open for a send, whose
+ * run would then write into a conversation about to be erased. A stop that did not confirm every run ended fails the
+ * delete, leaving the member (now usable again: the mark goes); the erase runs only after the confirmation, with a
+ * final abort-and-idle before it for a delivery that landed just before. The erase starts from the registry entry, so
+ * a crash anywhere resumes at the phase that had not finished (the deletes are idempotent); the entry goes only with
+ * the terminal commit, after the erase, so nothing is left half-deleted by a crash in between.
  */
 export const Delete = defineTask<{ name: string }, DeleteState, DeleteResult>({
 	name: "p2.team-delete",
@@ -813,17 +831,43 @@ export const Delete = defineTask<{ name: string }, DeleteState, DeleteResult>({
 			const { name } = del.input;
 			await runtime.commit(async (tx) => {
 				const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
-				if (!Object.hasOwn(state.agents, name)) throw new Error(`${name} is not a team member`);
+				const agent = Object.hasOwn(state.agents, name) ? state.agents[name] : undefined;
+				if (!agent) throw new Error(`${name} is not a team member`);
+				if (agent.deleting !== undefined) {
+					// A delete of it that has not ended yet: this one waits for it (then finds the member gone); one that
+					// ended without finishing is taken over.
+					const prior = await tx.task(agent.deleting);
+					if (prior !== undefined && prior.state.status !== "terminal")
+						return {
+							status: "waiting",
+							checkpoint: { phase: "start" },
+							on: [agent.deleting],
+							policy: "allSettled",
+						} as const;
+				}
+				// The staff tool checks this too; re-checked here, in the commit that marks the member, so a hire that
+				// committed meanwhile still finds its manager present.
+				const team = Object.entries(state.agents)
+					.filter(([, each]) => roleOf(each) === "executor" && each.manager === name)
+					.map(([each]) => each);
+				if (roleOf(agent) === "manager" && team.length)
+					throw new Error(`${name} still has executors (${team.join(", ")}): move or delete them first`);
+				const conversationId = agent.conversationId;
+				// The session's root is the one conversation this must never erase.
+				if (conversationId === ROOT_CONVERSATION_ID)
+					throw new Error(`${name} is registered on the session's root conversation; refusing to erase it`);
+				agent.deleting = del.id;
 				const stop = await startStop(tx, { member: name, by: "hr" });
-				return { status: "running", checkpoint: { phase: "wait", stop } } as const;
+				return { status: "running", checkpoint: { phase: "wait", stop, conversationId } } as const;
 			}, context);
 		},
 		// Durable's wait, as `Stop.mark` waits on another stop of the same member: the task parks until its stop is
 		// terminal (also after a restart or eviction), then reads what the stop did from its receipt.
 		wait: async (del, runtime, context) => {
-			const stop = del.state.checkpoint.stop;
+			const { name } = del.input;
+			const { stop, conversationId } = del.state.checkpoint;
 			const settled = await runtime.getTask(stop, context);
-			if (settled === undefined || settled.state.status !== "terminal") {
+			if (settled !== undefined && settled.state.status !== "terminal") {
 				await runtime.commit(
 					() =>
 						({ status: "waiting", checkpoint: del.state.checkpoint, on: [stop], policy: "allSettled" }) as const,
@@ -831,48 +875,32 @@ export const Delete = defineTask<{ name: string }, DeleteState, DeleteResult>({
 				);
 				return;
 			}
-			const outcome = settled.state.outcome;
-			const result =
-				outcome.status === "completed" && outcome.result
-					? outcome.result
-					: { names: [del.input.name], stopped: [], verified: false };
-			await runtime.commit(
-				() =>
-					({
-						status: "running",
-						checkpoint: {
-							phase: "remove",
-							stop,
-							stopped: result.stopped,
-							verified: result.verified,
-						},
-					}) as const,
-				context,
-			);
-		},
-		remove: async (del, runtime, context) => {
-			const { name } = del.input;
-			const { stopped, verified } = del.state.checkpoint;
-			// A commit's return value is the task's next state, so the conversation id comes out through a local.
-			let conversationId: ConversationId | undefined;
+			const outcome = settled?.state.outcome;
+			const failure = stopFailure(outcome);
 			await runtime.commit(async (tx) => {
-				const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
-				const agent = Object.hasOwn(state.agents, name) ? state.agents[name] : undefined;
-				if (!agent) throw new Error(`${name} is not a team member`);
-				conversationId = agent.conversationId;
-				delete state.agents[name];
-				return undefined;
+				if (failure !== undefined) {
+					// The member stays; only the mark this task set goes, so work reaches it again.
+					const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
+					const agent = Object.hasOwn(state.agents, name) ? state.agents[name] : undefined;
+					if (agent?.deleting === del.id) delete agent.deleting;
+					return {
+						status: "terminal",
+						outcome: { status: "failed", error: { message: `${name} was not deleted: ${failure}` } },
+					} as const;
+				}
+				const result = (outcome as Extract<TaskOutcome<StopResult>, { status: "completed" }>).result;
+				return {
+					status: "running",
+					checkpoint: { phase: "purge", conversationId, stopped: result.stopped },
+				} as const;
 			}, context);
-			if (conversationId === undefined) throw new Error(`${name} is not a team member`);
-			const id: ConversationId = conversationId;
-			await runtime.commit(
-				() =>
-					({ status: "running", checkpoint: { phase: "purge", conversationId: id, stopped, verified } }) as const,
-				context,
-			);
 		},
 		purge: async (del, runtime, context) => {
-			const { conversationId, stopped, verified } = del.state.checkpoint;
+			const { name } = del.input;
+			const { conversationId, stopped } = del.state.checkpoint;
+			// A delivery admitted just before the stop's closing commit could still have queued work: abort once more and
+			// wait for idle, so nothing the running worker holds survives into the erase.
+			await (await runtime.conversation(conversationId, context))?.abort(context, { background: true });
 			// Idempotent deletes: a rerun after a crash erases what is still there.
 			await readPurge(conversationId, context);
 			for (const handler of readRemovedHandlers()) {
@@ -883,21 +911,30 @@ export const Delete = defineTask<{ name: string }, DeleteState, DeleteResult>({
 					console.error("p2 subagents: a removed-records handler failed:", error);
 				}
 			}
-			await runtime.commit(
-				() =>
-					({
-						status: "terminal",
-						outcome: {
-							status: "completed",
-							result: { name: del.input.name, conversationId, stopped, verified },
-						},
-					}) as const,
-				context,
-			);
+			// The removal goes last, with the task's end: a crash before it resumes at this phase (the entry still
+			// names the conversation) and erases again; none after it can find a member whose records are gone.
+			await runtime.commit(async (tx) => {
+				const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
+				const agent = Object.hasOwn(state.agents, name) ? state.agents[name] : undefined;
+				if (agent?.deleting === del.id) delete state.agents[name];
+				return {
+					status: "terminal",
+					outcome: {
+						status: "completed",
+						result: { name, conversationId, stopped, verified: true },
+					},
+				} as const;
+			}, context);
 		},
 	},
-	abort: (_del, runtime, context) =>
-		runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+	// An aborted delete frees the mark it set, so work reaches the member again.
+	abort: (del, runtime, context) =>
+		runtime.commit(async (tx) => {
+			const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
+			const agent = Object.hasOwn(state.agents, del.input.name) ? state.agents[del.input.name] : undefined;
+			if (agent?.deleting === del.id) delete agent.deleting;
+			return { status: "terminal", outcome: { status: "aborted" } } as const;
+		}, context),
 });
 
 /** Starts a delete in `tx`: the flow runs in the background on conversation 1, whoever asked (the HR manager). */
@@ -1214,8 +1251,9 @@ const teamTool: P2Tool = defineP2Tool({
 			);
 		const receiver =
 			contact?.conversationId ?? registry.agents[self]?.parent ?? (await mainConversation(api, context));
-		// No work reaches a member while it is being stopped.
-		if (memberOf(registry, receiver)?.[1].stopping !== undefined)
+		// No work reaches a member while it is being stopped or deleted.
+		const receiving = memberOf(registry, receiver)?.[1];
+		if (receiving?.stopping !== undefined || receiving?.deleting !== undefined)
 			return reply(`${args.to} is being stopped; message it once it is.`, { refused: { stopping: true } }, true);
 		const target = await api.conversation(receiver, context);
 		if (!target) return reply(`${args.to} has no conversation.`, {}, true);

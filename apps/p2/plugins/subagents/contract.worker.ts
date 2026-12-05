@@ -147,6 +147,12 @@ export type Subagent = {
 	duty?: string;
 	/** The stop flow stopping it now (`p2.team-stop`): no new work reaches it until that flow ends. */
 	stopping?: TaskId;
+	/**
+	 * The delete flow deleting it (`p2.team-delete`), from before its stop until its removal: no new work reaches it,
+	 * and the tools and the Reporter refuse it (a send admitted after the stop and before the removal would start a run
+	 * in the conversation the delete is about to erase).
+	 */
+	deleting?: TaskId;
 	/** A manager's settle task (`p2.team-settle`): it reports the manager's answer once its team is done. */
 	settling?: TaskId;
 	/** Why its last work was stopped: told with the next work it gets, then cleared. */

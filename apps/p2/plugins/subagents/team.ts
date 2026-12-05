@@ -73,6 +73,7 @@ export function rosterText(state: SubagentState, busy: ReadonlySet<string>, only
 			`${indent}${name}: ${roleText(agent)} · ${busy.has(name) ? "working" : "idle"}`,
 			agent.archived ? " · archived" : "",
 			agent.stopping === undefined ? "" : " · being stopped",
+			agent.deleting === undefined ? "" : " · being deleted",
 			` · ${agent.model} · thinking ${agent.thinkingLevel} · tools ${agent.tools.join(", ") || "none"}${where}`,
 			agent.duty ? ` · ${agent.duty}` : "",
 		].join("");
