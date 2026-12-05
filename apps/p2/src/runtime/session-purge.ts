@@ -68,6 +68,10 @@ export async function purgeConversations(store: Store, conversationId: number, _
 		}
 		const all = [...conversationsSet];
 		const taskIds = [...tasksSet];
+		// The entry and submission ids before the deletes below: afterwards their rows are gone and the ids could not be
+		// collected, leaving a `record_ids` row per erased record behind (and an id no write may take again).
+		const entryIds = await ids(executor, entriesOf, all);
+		const submissionIds = await ids(executor, submissionsOf, all);
 		// Rows first, children before parents: no table references another, but the order keeps an interrupted reader
 		// from seeing an entry of a conversation that is already gone.
 		await executor.run(`DELETE FROM ${entryHeads} WHERE ${inArray("conversation_id")}`, JSON.stringify(all));
@@ -75,12 +79,7 @@ export async function purgeConversations(store: Store, conversationId: number, _
 		await executor.run(`DELETE FROM ${submissions} WHERE ${inArray("conversation_id")}`, JSON.stringify(all));
 		await executor.run(`DELETE FROM ${tasks} WHERE ${inArray("conversation_id")}`, JSON.stringify(all));
 		await executor.run(`DELETE FROM ${conversations} WHERE ${inArray("id")}`, JSON.stringify(all));
-		const rowIds = [
-			...all,
-			...(await ids(executor, entriesOf, all)),
-			...taskIds,
-			...(await ids(executor, submissionsOf, all)),
-		];
+		const rowIds = [...all, ...entryIds, ...taskIds, ...submissionIds];
 		// Documents: the conversations' own (namespace `conversation:<id>`) and their tasks' (`task:<id>`).
 		const namespaces = [...all.map((id) => `conversation:${id}`), ...taskIds.map((id) => `task:${id}`)];
 		const documents =

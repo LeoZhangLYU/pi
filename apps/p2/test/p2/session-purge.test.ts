@@ -148,5 +148,14 @@ describe("purgeConversations", () => {
 		assert.ok(Number(minted) > 903, "the allocator never goes back");
 		await one([{ type: "conversation", value: { id: conversation(2) } }]);
 		assert.ok(await storage.conversation(conversation(2), context));
+		// Every id the purged rows claimed is free again: no `record_ids` row for the member's entries, task or
+		// submission (a row left behind would refuse their reuse and leak one per delete).
+		for (const id of [102 as EntryId, 800 as SubmissionId, task2]) {
+			const row = await store.read(
+				(executor) => executor.get('SELECT id FROM "p2.durable:record_ids" WHERE id = ?', id),
+				context,
+			);
+			assert.equal(row, undefined, `record_ids still holds ${id}`);
+		}
 	});
 });
