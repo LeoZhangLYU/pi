@@ -377,6 +377,9 @@ export function workerFacet(parts: {
 			copyFilesTo: async () => {
 				throw new Error("no files in this test worker");
 			},
+			purgeConversations: async () => {
+				throw new Error("no store in this test worker");
+			},
 			...parts.worker,
 		});
 	});

@@ -35,6 +35,7 @@ import { durableContext, durableRegistry, ExtensionSwitches, Extensions } from "
 import { hostFiles, sessionDirectory } from "./host-dirs.ts";
 import { isRooted, type Location, type LocationInput, sameLocation } from "./location.ts";
 import { topLevelConversations } from "./main-conversation.ts";
+import { purgeConversations } from "./session-purge.ts";
 import { durableStorage } from "./session-store.ts";
 import { type SessionInit, WorkerBoundary } from "./session-worker.ts";
 
@@ -313,6 +314,11 @@ export type WorkerParts = {
 	 * `session`, which must not exist yet: a fork, whose worker waits while it copies. The session goes on meanwhile.
 	 */
 	readonly copyFilesTo: (session: string, context: Context) => Promise<void>;
+	/**
+	 * Erases conversation `conversationId` and everything below it from this session's store (`purgeConversations`): the
+	 * one path `staff delete` uses. Only a stopped member's conversation may be passed: nothing may still submit to it.
+	 */
+	readonly purgeConversations: (conversationId: number, context: Context) => Promise<void>;
 };
 
 /**
@@ -427,7 +433,14 @@ export function workerCore(
 		const own = sessionDirectory(init.dataDir, init.values.session.id);
 		const copyFilesTo = (session: string, context: Context) =>
 			copyFiles({ store, files: hostFiles(own) }, sessionDirectory(init.dataDir, session), context);
-		self.contribute(WorkerProcess, { init, liveness, location, root, copyFilesTo });
+		self.contribute(WorkerProcess, {
+			init,
+			liveness,
+			location,
+			root,
+			copyFilesTo,
+			purgeConversations: (conversationId, context) => purgeConversations(store, conversationId, context),
+		});
 		host.serve(HarnessNative, { compose: (table) => table[0]?.value });
 		host.serve(HarnessHost, (_params, self) => {
 			self.contribute(HarnessNative, openHarness(self, init, location, store));
