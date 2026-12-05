@@ -101,6 +101,8 @@ export const SearchIndex = local("p2.search-index", {
 		index: method(obj({ session: str(), ...propertiesOf(BatchSchema) })),
 		/** Drops a session's messages and cursor (its worker re-indexes from the start). */
 		reset: method(obj({ session: str() })),
+		/** Drops one conversation's messages and cursor (a deleted member: its transcript must stop being searchable). */
+		forget: method(obj({ session: str(), conversation: num() })),
 		/** Each session's latest answer in its root conversation (its assistant entry ID), as indexed. */
 		answers: EntryIdsSchema,
 		/** Up to which root entry the owner has read each session (persisted; owners only, see `SessionReads`). */
@@ -122,7 +124,7 @@ export const SearchIndex = local("p2.search-index", {
  * the worker scans its immutable history from the cursor and sends pages; each call returns after the server
  * committed it, and the cursor moves only after a whole range committed, so an interrupted scan is retried.
  */
-export const SearchFeed = remote("p2.search-feed", {
+const SearchFeedV1 = remote("p2.search-feed", {
 	version: 1,
 	params: {},
 	hostAddress: serverHost,
@@ -137,6 +139,14 @@ export const SearchFeed = remote("p2.search-feed", {
 		},
 	},
 });
+
+/**
+ * The workers' feed into the message index. 2: `forget` drops one conversation's rows (a deleted team member's
+ * transcript must stop being searchable). A worker and the server reload together, and the method is only added.
+ */
+export const SearchFeed = evolve(SearchFeedV1, (e) =>
+	e.addMethod("worker", "forget", obj({ conversation: num() }), nul()),
+);
 
 /** Search over session titles, working directories and message text (owner only): the base of the history. */
 const SearchV1 = remote("p2.search", {

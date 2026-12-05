@@ -138,6 +138,10 @@ export default defineFacet((host) => {
 				dbResource.value.reset(session);
 				return null;
 			},
+			forget: async ({ session, conversation }) => {
+				dbResource.value.forget(session, conversation);
+				return null;
+			},
 			messages: async ({ query, sessions }) => dbResource.value.messages(query, sessions),
 			history: async ({ session, query, conversation, before, limit }) => {
 				const db = dbResource.value;
@@ -176,6 +180,7 @@ export default defineFacet((host) => {
 				},
 				// The session is the worker's own, from its principal: a worker searches only its session.
 				history: (query, ctx) => index.history({ session, ...query }, ctx),
+				forget: ({ conversation }, ctx) => index.forget({ session, conversation }, ctx),
 			},
 		};
 	});

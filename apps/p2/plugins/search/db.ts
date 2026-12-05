@@ -132,6 +132,17 @@ export class SearchDb {
 		});
 	}
 
+	/**
+	 * Drops one conversation's rows (`staff delete`: the member's transcript is gone and must stop being searchable).
+	 * Every other conversation of the session keeps its messages, cursor and read marks.
+	 */
+	forget(session: string, conversation: number): void {
+		this.#transaction(() => {
+			this.#db.prepare("DELETE FROM messages WHERE session=? AND conversationId=?").run(session, conversation);
+			this.#db.prepare("DELETE FROM cursors WHERE session=? AND conversationId=?").run(session, conversation);
+		});
+	}
+
 	/** Best matches of every literal term (never raw FTS syntax) in `sessions`; bounded snippets, at most 41. */
 	messages(query: string, sessions: readonly string[]): MessageHit[] {
 		const terms = query.trim().split(/\s+/).filter(Boolean);
