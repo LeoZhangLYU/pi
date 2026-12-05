@@ -28,10 +28,10 @@ describe("chat control parity", { skip: !browserTests }, () => {
 		await browser?.close();
 		await fixture?.close();
 	});
-	it("shows one canonical toolbar, opens the model picker from the footer, shows no spend, and counts separate browser pages", async () => {
+	it("shows one canonical toolbar, opens the model picker from the footer, shows no spend and no viewer count", async () => {
 		await browser.metrics(390, 844);
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${id}`);
-		await browser.wait(`document.querySelector('.session-stats .client-count')?.textContent.trim()==='1'`);
+		await browser.wait(`document.querySelector('.session-stats')`);
 		assert.deepEqual(
 			await browser.evaluate<string[]>(
 				`[...document.querySelectorAll('.topbar>button')].map(e=>e.getAttribute('aria-label'))`,
@@ -41,27 +41,19 @@ describe("chat control parity", { skip: !browserTests }, () => {
 		await browser.click('button[aria-label="Model and thinking"]');
 		await browser.wait(`document.querySelector('[role=dialog][aria-label=Model]')`);
 		await browser.click("[role=dialog] button[aria-label=Close]");
-		const second = await Browser.start();
-		await second.signIn(fixture.owner);
-		try {
-			await second.open(`http://127.0.0.1:${fixture.server.port}/s/${id}`);
-			await browser.wait(`document.querySelector('.session-stats .client-count')?.textContent.trim()==='2'`);
-		} finally {
-			await second.close();
-		}
-		await browser.wait(`document.querySelector('.session-stats .client-count')?.textContent.trim()==='1'`);
 		await browser.evaluate(input(".composer textarea", "hello controls"));
 		await browser.click("button[aria-label=Send]");
 		await browser.wait(
 			`document.querySelector('.messages .assistant')?.textContent.includes('Echo: hello controls') && !document.querySelector('.composer .round.stop')`,
 		);
-		// The footer has viewers, the cache hit rate and the context bar; no spend.
-		const footer = await browser.evaluate<{ text: string; costLink: boolean }>(
-			`({ text: document.querySelector('.session-stats').textContent, costLink: Boolean(document.querySelector('.cost-link')) })`,
+		// The footer has the cache hit rate and the context bar; no spend, no viewer count.
+		const footer = await browser.evaluate<{ text: string; costLink: boolean; viewers: boolean }>(
+			`({ text: document.querySelector('.session-stats').textContent, costLink: Boolean(document.querySelector('.cost-link')), viewers: Boolean(document.querySelector('.client-count')) })`,
 		);
 		assert.match(footer.text, /chr/);
 		assert.doesNotMatch(footer.text, /\$/);
 		assert.equal(footer.costLink, false);
+		assert.equal(footer.viewers, false);
 		// The sent message and the answer show their time, with the full moment as the tooltip; the message has Copy.
 		const times = await browser.evaluate<{ actions: string[]; sent: number; title: boolean }[]>(
 			`[...document.querySelectorAll('.messages .user, .messages .assistant')].filter((e) => e.querySelector('.message-actions')).map((e) => { const time = e.querySelector('.message-actions .message-time'); return { actions: [...e.querySelector('.message-actions').children].map((child) => child.classList.contains('message-time') ? 'time' : child.getAttribute('aria-label')), sent: Date.now() - Date.parse(time.dateTime), title: Boolean(time.title) }; })`,

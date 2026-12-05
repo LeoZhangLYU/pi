@@ -1,7 +1,6 @@
 import { num, obj } from "@earendil-works/pi-schema";
 import {
 	type AcceptsTable,
-	canView,
 	defineFacet,
 	defineTypedState,
 	deriveTyped,
@@ -12,7 +11,7 @@ import {
 	record,
 } from "@p2/app/v1";
 import { Hosts, serverOf } from "@p2/app/v1/server";
-import { ReportFields, SessionMetrics, SessionStatus, type Status, StatusStore, WorkerControl } from "./contract.ts";
+import { ReportFields, SessionStatus, type Status, StatusStore, WorkerControl } from "./contract.ts";
 
 type Report = { generation: number; tasks: number; busy: number[] };
 
@@ -46,15 +45,7 @@ const SESSION_STATUS_ACCEPTS: AcceptsTable<typeof SessionStatus> = {
 	},
 };
 
-/** Pages built with version 1 of `SessionMetrics` read no spend. */
-const SESSION_METRICS_ACCEPTS: AcceptsTable<typeof SessionMetrics> = {
-	1: { state: { reader: { usage: () => null } } },
-};
-
 export default defineFacet((host) => {
-	// Who looks at a session: one entry per `SessionMetrics` reference (its params name the session and the viewer).
-	const metrics = host.references(SessionMetrics);
-
 	host.serve(StatusStore, (_params, self) => {
 		const reports = self.state(Reports);
 		const hosts = self.get(Hosts, {});
@@ -104,21 +95,6 @@ export default defineFacet((host) => {
 			},
 		};
 	});
-
-	host.serve(
-		SessionMetrics,
-		({ session }, principal, self) => {
-			if (!canView(principal, session)) throw forbidden("viewers only");
-			const clients = self.derive(
-				[metrics],
-				([references]) =>
-					new Set(references.filter((each) => each.params.session === session).map((each) => each.params.viewer))
-						.size,
-			);
-			return { variant: "reader", members: { clients } };
-		},
-		{ accepts: SESSION_METRICS_ACCEPTS },
-	);
 
 	host.serve(
 		SessionStatus,

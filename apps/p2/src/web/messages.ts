@@ -251,8 +251,6 @@ export const webMessages = defineMessages("p2.web", {
 		cacheRateTitle: (input: number, read: number, write: number) =>
 			`Cache hit rate of latest assistant response: input ${input} · cache read ${read} · cache write ${write}`,
 		noAssistantResponse: "No assistant response in this conversation yet",
-		viewersAria: (clients: number) => `${clients} ${clients === 1 ? "browser" : "browsers"} viewing this session`,
-		viewersTitle: "Browsers viewing this session, including subagent views",
 		// Theme
 		theme: "Theme",
 		themeSystem: "System",
@@ -467,8 +465,6 @@ export const webMessages = defineMessages("p2.web", {
 		cacheRateTitle: (input, read, write) =>
 			`最新助手回复的缓存命中率：输入 ${input} · 缓存读取 ${read} · 缓存写入 ${write}`,
 		noAssistantResponse: "此对话中还没有助手回复",
-		viewersAria: (clients) => `${clients} 个浏览器正在查看此 Session`,
-		viewersTitle: "正在查看此 Session 的浏览器，包括 Subagent 视图",
 		// Theme
 		theme: "主题",
 		themeSystem: "跟随系统",

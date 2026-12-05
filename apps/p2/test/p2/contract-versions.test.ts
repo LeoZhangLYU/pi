@@ -2,9 +2,9 @@
 // still bind the versions released before `/tree` and its branch labels, through their `accepts`, and map the current
 // state and results back. The old contracts below are copied verbatim from the releases that bundled them
 // (`Sessions` v3 and `Catalog` v2 from 0a730c8a7, `Sessions` v4, `Catalog` v3 and `SessionTree` v1 from e88525506,
-// `Sessions` v5 from 9ff0ebfd0, `Envs` v1 from 2a32a605a and v2 from d07548004; `SessionStatus` v1, `SessionMetrics` v1
-// and `Subagents` v2 as released before the cost display was removed and the team came), so their fingerprints are
-// the ones old bundles send.
+// `Sessions` v5 from 9ff0ebfd0, `Envs` v1 from 2a32a605a and v2 from d07548004; `SessionStatus` v1 and `Subagents` v2
+// as released before the cost display was removed and the team came), so their fingerprints are the ones old bundles
+// send. `SessionMetrics` is gone (the viewer count): nothing serves it, so there is no old version to bind.
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
@@ -375,14 +375,6 @@ const SessionStatusV1 = remote("p2.session-status", {
 	},
 });
 
-/** `SessionMetrics` version 1: the session's spend beside its viewers. */
-const SessionMetricsV1 = remote("p2.session-metrics", {
-	version: 1,
-	params: { session: param.str(), viewer: param.str({ min: 1, max: 80 }) },
-	hostAddress: serverHost,
-	variants: { reader: { state: { clients: num(), usage: union([unknown(), nul()]) } } },
-});
-
 /** `Subagents` version 2, as released before the team: children without roles. */
 const SubagentsV2 = remote("p2.subagents", {
 	version: 2,
@@ -575,12 +567,5 @@ describe("older contract versions against the current server (fake provider)", (
 		ref.release();
 		current.release();
 		chat.release();
-	});
-
-	it("binds SessionMetrics v1: viewers, and no spend", async () => {
-		const ref = await boundIn(owner, SessionMetricsV1, { session: session.id, viewer: "old-tab" }, "reader");
-		await until(ref.clients, (value) => typeof value === "number");
-		assert.equal(await until(ref.usage, (value) => value !== undefined), null);
-		ref.release();
 	});
 });

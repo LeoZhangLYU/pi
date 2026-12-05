@@ -25,7 +25,6 @@ type State = {
 	fail: (error: unknown) => void;
 	stopped: { sessionId: string; conversationId: number } | undefined;
 	setStopped: Dispatch<SetStateAction<{ sessionId: string; conversationId: number } | undefined>>;
-	viewer: string;
 	addFiles: (files: File[]) => void;
 };
 const Context = createContext<State | undefined>(undefined);
@@ -37,7 +36,6 @@ export function ComposerState({ children }: { children: ReactNode }) {
 	const [error, setError] = useState<string>();
 	const fail = useCallback((failure: unknown) => setError(errorText(failure)), []);
 	const [stopped, setStopped] = useState<State["stopped"]>();
-	const viewer = useRef(crypto.randomUUID());
 	const key = route.session ? `${route.session}:${route.conversation}` : "new";
 	// The Stop notice belongs to the conversation it was given in, as in Pi Mobile: another conversation clears it.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: runs when the conversation changes.
@@ -86,7 +84,6 @@ export function ComposerState({ children }: { children: ReactNode }) {
 				fail,
 				stopped,
 				setStopped,
-				viewer: viewer.current,
 				addFiles,
 			}}
 		>

@@ -110,7 +110,7 @@ import { DirectoryPicker, directoryPickerLayer } from "../envs/contract.web.tsx"
 import { Models } from "../models/contract.ts";
 import type { ResourceSnapshot } from "../models/resources.ts";
 import { type Session, Sessions } from "../sessions/contract.ts";
-import { SessionMetrics, SessionStatus, WorkerControl } from "../status/contract.ts";
+import { SessionStatus, WorkerControl } from "../status/contract.ts";
 import { type Child, conversationLocation, Subagents } from "../subagents/contract.ts";
 import { SessionTree } from "../tree/contract.ts";
 import { Chat, TranscriptEntries } from "./contract.ts";
@@ -839,7 +839,7 @@ function SessionChat({ sessionId, conversationId }: { sessionId: string; convers
 	// load, a cold start or a reconnect the composer stays and only Send waits.
 	const canWrite = owner;
 	const composer = useComposerState();
-	const { draft, setDraft, steer, setSteer, error, setError, files, setFiles, viewer, stopped, setStopped } = composer;
+	const { draft, setDraft, steer, setSteer, error, setError, files, setFiles, stopped, setStopped } = composer;
 	// `/tree` from a message (docs/tree.md): the owner, in the main conversation. A reference of its own, as the switch
 	// reaches the session row (whose `main` moves this view) before its result; a user message's text fills the composer.
 	const branchFrom = useCallback(
@@ -886,8 +886,6 @@ function SessionChat({ sessionId, conversationId }: { sessionId: string; convers
 		canWrite ? { session: sessionId, conversation: conversationId } : undefined,
 		{ members: teamMemberNames },
 	);
-	const metrics = useObject(SessionMetrics, { session: sessionId, viewer });
-	const clients = useReadable(metrics?.clients) ?? 0;
 	const cwdSheet = useSheet("cwd");
 	const modelSheet = useSheet("model");
 	/**
@@ -1188,7 +1186,6 @@ function SessionChat({ sessionId, conversationId }: { sessionId: string; convers
 	const footer = (
 		<SessionStats
 			cacheUsage={stats?.latestAssistantUsage}
-			clients={clients}
 			context={
 				stats && contextWindow && contextWindow > 0
 					? { used: stats.contextTokens, limit: contextWindow }

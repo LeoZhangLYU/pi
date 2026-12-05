@@ -1,5 +1,5 @@
 import type { Usage } from "@earendil-works/pi-ai";
-import { arr, bool, nul, num, obj, opt, type Static, str, union, unknown } from "@earendil-works/pi-schema";
+import { arr, bool, num, obj, opt, type Static, str, unknown } from "@earendil-works/pi-schema";
 import { evolve, local, method, param, record, remote, serverHost, unsafe } from "@p2/app/v1";
 
 export const StatusSchema = obj({
@@ -81,21 +81,3 @@ export const WorkerControl = remote("p2.worker-control", {
 	hostAddress: serverHost,
 	variants: { owner: { methods: { restart: method() } } },
 });
-
-/** Version 1 also held the session's spend (`usage`). */
-const SessionMetricsV1 = remote("p2.session-metrics", {
-	version: 1,
-	params: { session: param.str(), viewer: param.str({ min: 1, max: 80 }) },
-	hostAddress: serverHost,
-	variants: {
-		reader: {
-			state: { clients: num(), usage: union([UsageSchema, nul()]) },
-		},
-	},
-});
-
-/**
- * What a page shows about its session: how many viewers (distinct `viewer` params holding it: a page holds one for its
- * active session, child views included). 2: no `usage`; pages of version 1 read null (no spend shown).
- */
-export const SessionMetrics = evolve(SessionMetricsV1, (e) => e.removeState("reader", "usage"));

@@ -2,7 +2,6 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { ReactNode } from "react";
 import { useMessages } from "../runtime/web.tsx";
 import { ContextUsage } from "./Chat.tsx";
-import { UsersIcon } from "./icons.tsx";
 import { webMessages } from "./messages.ts";
 import { cacheHitRate } from "./transcript.ts";
 
@@ -24,31 +23,18 @@ export function UsageLine({ usage }: { usage?: Usage }) {
 
 export function SessionStats({
 	cacheUsage,
-	clients,
 	context,
 	controls,
 }: {
 	cacheUsage?: Usage;
-	clients: number;
 	/** The context bar's numbers; "pending" while they load (the bar's space stays), undefined for none. */
 	context?: { used: number; limit: number } | "pending";
 	controls?: ReactNode;
 }) {
-	const { t } = useMessages(webMessages);
 	return (
 		<div className="session-usage">
 			{controls && <div className="session-controls">{controls}</div>}
 			<div className="session-stats">
-				<span
-					className="usage client-count"
-					role="img"
-					aria-label={t("viewersAria", clients)}
-					title={t("viewersTitle")}
-				>
-					<UsersIcon />
-					{clients}
-				</span>
-				<span className="usage"> · </span>
 				<UsageLine usage={cacheUsage} />
 			</div>
 			{context === "pending" ? (
