@@ -91,7 +91,7 @@ const EntryIdsSchema = record(num());
  * The full-text index of every session's messages (root and children) (server, host-internal, SQLite `search.sqlite`). Derived and
  * rebuildable: a schema change drops it, and workers catch up from their cursors (0) at their next start.
  */
-export const SearchIndex = local("p2.search-index", {
+const SearchIndexV1 = local("p2.search-index", {
 	version: 1,
 	params: {},
 	members: {
@@ -101,8 +101,6 @@ export const SearchIndex = local("p2.search-index", {
 		index: method(obj({ session: str(), ...propertiesOf(BatchSchema) })),
 		/** Drops a session's messages and cursor (its worker re-indexes from the start). */
 		reset: method(obj({ session: str() })),
-		/** Drops one conversation's messages and cursor (a deleted member: its transcript must stop being searchable). */
-		forget: method(obj({ session: str(), conversation: num() })),
 		/** Each session's latest answer in its root conversation (its assistant entry ID), as indexed. */
 		answers: EntryIdsSchema,
 		/** Up to which root entry the owner has read each session (persisted; owners only, see `SessionReads`). */
@@ -118,6 +116,14 @@ export const SearchIndex = local("p2.search-index", {
 		rebuild: method(obj({ session: str() })),
 	},
 });
+
+/**
+ * 2: `forget` drops one conversation's rows and keeps it forgotten (a deleted team member's transcript must stop being
+ * searchable, also against a page its worker had in flight). Host-internal, so no `accepts`.
+ */
+export const SearchIndex = evolve(SearchIndexV1, (e) =>
+	e.addMethod("forget", obj({ session: str(), conversation: num() }), nul()),
+);
 
 /**
  * A session worker's feed into the index (worker principals only, scoped to their session). Acknowledged catch-up:
@@ -142,7 +148,8 @@ const SearchFeedV1 = remote("p2.search-feed", {
 
 /**
  * The workers' feed into the message index. 2: `forget` drops one conversation's rows (a deleted team member's
- * transcript must stop being searchable). A worker and the server reload together, and the method is only added.
+ * transcript must stop being searchable). The provider still serves 1 (its `accepts`): a worker bundle from before the
+ * deploy keeps feeding, without the method.
  */
 export const SearchFeed = evolve(SearchFeedV1, (e) =>
 	e.addMethod("worker", "forget", obj({ conversation: num() }), nul()),

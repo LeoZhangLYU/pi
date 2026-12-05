@@ -163,27 +163,32 @@ export default defineFacet((host) => {
 		};
 	});
 
-	host.serve(SearchFeed, (_params, principal, self) => {
-		// Only a session's own worker feeds it; the session comes from the principal, never from arguments.
-		if (!isWorker(principal)) throw forbidden("the search feed is for session workers");
-		const { session } = principal;
-		const index = self.get(SearchIndex, {});
-		return {
-			variant: "worker",
-			members: {
-				cursor: (args, ctx) => index.cursor({ session, conversation: args?.conversation ?? 1 }, ctx),
-				index: (batch, ctx) => {
-					const conversation = batch.conversation ?? 1;
-					if (batch.messages.some((message) => message.conversationId !== conversation))
-						throw forbidden("index messages must belong to the batch conversation");
-					return index.index({ session, ...batch, conversation }, ctx);
+	host.serve(
+		SearchFeed,
+		(_params, principal, self) => {
+			// Only a session's own worker feeds it; the session comes from the principal, never from arguments.
+			if (!isWorker(principal)) throw forbidden("the search feed is for session workers");
+			const { session } = principal;
+			const index = self.get(SearchIndex, {});
+			return {
+				variant: "worker",
+				members: {
+					cursor: (args, ctx) => index.cursor({ session, conversation: args?.conversation ?? 1 }, ctx),
+					index: (batch, ctx) => {
+						const conversation = batch.conversation ?? 1;
+						if (batch.messages.some((message) => message.conversationId !== conversation))
+							throw forbidden("index messages must belong to the batch conversation");
+						return index.index({ session, ...batch, conversation }, ctx);
+					},
+					// The session is the worker's own, from its principal: a worker searches only its session.
+					history: (query, ctx) => index.history({ session, ...query }, ctx),
+					forget: ({ conversation }, ctx) => index.forget({ session, conversation }, ctx),
 				},
-				// The session is the worker's own, from its principal: a worker searches only its session.
-				history: (query, ctx) => index.history({ session, ...query }, ctx),
-				forget: ({ conversation }, ctx) => index.forget({ session, conversation }, ctx),
-			},
-		};
-	});
+			};
+		},
+		// A worker bundle loaded before `forget` existed keeps feeding (Sendable's feed has no other change).
+		{ accepts: { 1: {} } },
+	);
 
 	host.serve(
 		Search,

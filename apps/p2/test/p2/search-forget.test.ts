@@ -44,4 +44,22 @@ describe("SearchDb.forget", () => {
 		assert.equal(db.messages("secret", ["s2"]).length, 1);
 		assert.deepEqual(db.reads(), { s1: 1 });
 	});
+
+	it("keeps a forgotten conversation forgotten: a batch indexed after the forget writes nothing", () => {
+		const message = (conversationId: number, entryId: number, text: string) => ({
+			conversationId,
+			entryId,
+			role: "user" as const,
+			timestamp: entryId,
+			text,
+		});
+		db.index("s3", 4, [message(4, 1, "first words")], 1);
+		db.forget("s3", 4);
+		// A worker's catch-up was already in flight when the member was deleted: its page arrives after the forget.
+		db.index("s3", 4, [message(4, 2, "late secret")], 2);
+		// Nothing lands: no message (searchable or not), and no cursor that would make a scan resume mid-conversation.
+		assert.deepEqual(db.messages("late", ["s3"]), []);
+		assert.equal(db.cursor("s3", 4), 0);
+		assert.equal(db.firstUserText("s3"), undefined);
+	});
 });

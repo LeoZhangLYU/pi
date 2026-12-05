@@ -57,6 +57,13 @@ export class SearchDb {
 			this.#db.exec(
 				"INSERT INTO reads(session,through) SELECT session, max(entryId) FROM messages WHERE conversationId=1 AND role='assistant' GROUP BY session",
 			);
+		// Conversations dropped by `forget` (a deleted member). Kept across resets: a batch a worker already had in
+		// flight when the conversation went must land nowhere, and the conversation no longer exists to be re-scanned.
+		this.#db.exec(
+			`CREATE TABLE IF NOT EXISTS forgotten (
+				session TEXT NOT NULL, conversationId INTEGER NOT NULL, PRIMARY KEY(session, conversationId)
+			) STRICT;`,
+		);
 	}
 
 	#transaction(fn: () => void): void {
@@ -77,9 +84,11 @@ export class SearchDb {
 		);
 	}
 
-	/** Inserts the messages (an entry already indexed is kept) and advances the cursor, atomically. */
+	/** Inserts the messages (an entry already indexed is kept) and advances the cursor, atomically. A forgotten
+	 * conversation takes nothing: its member was deleted and a page already in flight must not bring its text back. */
 	index(session: string, conversation: number, messages: readonly IndexedMessage[], through: number): void {
 		this.#transaction(() => {
+			if (this.#forgotten(session, conversation)) return;
 			const insert = this.#db.prepare(`INSERT INTO messages (session,conversationId,entryId,role,timestamp,text)
 				VALUES (?,?,?,?,?,?) ON CONFLICT(session,conversationId,entryId) DO NOTHING`);
 			for (const message of messages)
@@ -89,6 +98,13 @@ export class SearchDb {
 					ON CONFLICT(session,conversationId) DO UPDATE SET through=max(through,excluded.through)`)
 				.run(session, conversation, through);
 		});
+	}
+
+	#forgotten(session: string, conversation: number): boolean {
+		return (
+			this.#db.prepare("SELECT 1 FROM forgotten WHERE session=? AND conversationId=?").get(session, conversation) !==
+			undefined
+		);
 	}
 
 	firstUserText(session: string): string | undefined {
@@ -129,15 +145,21 @@ export class SearchDb {
 		this.#transaction(() => {
 			this.#db.prepare("DELETE FROM messages WHERE session=?").run(session);
 			this.#db.prepare("DELETE FROM cursors WHERE session=?").run(session);
+			// Deleted members stay forgotten: their conversations are not in the history a rebuild scans.
+			this.#db.prepare("DELETE FROM forgotten WHERE session=?").run(session);
 		});
 	}
 
 	/**
 	 * Drops one conversation's rows (`staff delete`: the member's transcript is gone and must stop being searchable).
-	 * Every other conversation of the session keeps its messages, cursor and read marks.
+	 * Every other conversation of the session keeps its messages, cursor and read marks. The conversation stays
+	 * forgotten: a batch its worker already had in flight (or sends after a restart) lands nowhere.
 	 */
 	forget(session: string, conversation: number): void {
 		this.#transaction(() => {
+			this.#db
+				.prepare("INSERT INTO forgotten(session,conversationId) VALUES(?,?) ON CONFLICT DO NOTHING")
+				.run(session, conversation);
 			this.#db.prepare("DELETE FROM messages WHERE session=? AND conversationId=?").run(session, conversation);
 			this.#db.prepare("DELETE FROM cursors WHERE session=? AND conversationId=?").run(session, conversation);
 		});
