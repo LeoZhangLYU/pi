@@ -203,23 +203,34 @@ it directly: p2 proxies `/voice/listen` (WebSocket) and `/voice/speak` for the s
 
 ### Team
 
-The main agent works with a team of agents that run in the background, in three layers:
+The main agent works with a team of agents that run in the background, in three layers. Members outlive a single
+piece of work: they keep their conversation and configuration for the session, until deleted.
 
 | Role | Created by | Gets work from | Messages with `team` | Own tool |
 | --- | --- | --- | --- | --- |
 | Main agent | | you | | `subagent`: hire, send, stop, answer, status |
-| HR manager (`hr`) | p2, when the session's worker first starts (resident: it cannot be archived) | the main agent only | the main agent | `staff`: hire, configure, assign, archive, restore, roster, models |
+| HR manager (`hr`) | p2, when the session's worker first starts (resident: it cannot be archived or deleted) | the main agent only | the main agent | `staff`: hire, configure, assign, archive, restore, delete, roster, models |
 | Manager | the HR manager | the main agent | the main agent, other managers | `delegate`: send, stop, answer, status (its own executors only) |
 | Executor in a team | the HR manager, with a manager | its manager | its manager, its teammates | |
 | Direct executor | the HR manager, without a manager | the main agent | the main agent, other direct executors | |
 
 The main agent is the team's only entry: you talk to it, and the members have no conversation of their own in the UI.
-The Team panel shows the members and the work given out; to staff, stop or archive a member, ask the main agent,
-which asks the HR manager. Subagents from before the team are direct executors and keep working as they did.
+The Team panel shows the members and the work given out; to staff, stop, archive or delete a member, ask the main
+agent, which asks the HR manager. Subagents from before the team are direct executors and keep working as they did.
 
-Members evolve in place: their conversations and configuration live as long as the session, and a member can keep
-notes with the `remember` tool. A note becomes part of that member's instructions, so it survives compaction and
-restarts; the newest 20 are kept. (Scheduled restarts and compaction of long member conversations come later.)
+Members can be deleted, not only archived: `staff delete` stops the member (its open work is ended and reported to
+whoever gave it, as by any stop), removes it from the team, and erases its conversation's records from the session's
+store for good (forked and one-shot conversations it dragged along included), along with its search-index rows and its
+`team/<name>/` files. The store no longer holds its transcript, its tasks or its documents: a deleted member is gone,
+not hidden. Its name can be hired again; nothing else is deleted. A manager that still has executors (archived ones
+included) is refused, as for archiving: move or delete them first. While the delete runs the member is marked
+"being deleted" and takes no new work; after a restart the delete resumes where it stopped rather than leaving a half
+member. A stop that could not confirm every run ended fails the delete and leaves the member in place.
+
+Members evolve in place: their conversations and configuration live as long as the session (until deleted), and a
+member can keep notes with the `remember` tool. A note becomes part of that member's instructions, so it survives
+compaction and restarts; the newest 20 are kept. (Scheduled restarts and compaction of long member conversations come
+later.)
 
 Each member also has its own `AGENTS.md` (`~/.pi/p2/sessions/<session>/team/<member>/AGENTS.md`), kept by the HR
 manager with `staff agents` (read it without `text`, replace it with `text`). It is added to that member's prompt in
@@ -238,10 +249,12 @@ waits for the main agent's answer: it never joins its turn.
 Every piece of work given to a member is a delegation: working, then done, failed or stopped. A manager's answer is
 reported to whoever gave it the work only once all the work it gave its executors has ended; until then its
 delegation is waiting for its team. Every stop goes through one flow (`subagent stop`, `delegate stop`, the HR manager
-archiving, the Stop button in a member's conversation): it stops the member (a manager's executors with it), confirms
-nothing runs or waits in them, and tells whoever gave the stopped work so it can hand it out again or change its plan.
+archiving or deleting, the Stop button in a member's conversation): it stops the member (a manager's executors with
+it), confirms nothing runs or waits in them, and tells whoever gave the stopped work so it can hand it out again or
+change its plan.
 The member is told at its next work that its last work was stopped. Plugins can add their own handlers for stopped
-work (`DelegationStopped` in `plugins/subagents/contract.worker.ts`).
+work (`DelegationStopped` in `plugins/subagents/contract.worker.ts`); a deleted member's derived copies (the search
+index) are dropped through `MemberRecordsRemoved`, the same way.
 
 The sidebar lists the session; the header's team button opens the Team panel: the members, who is working, and the
 work given out with its state.

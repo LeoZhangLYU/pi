@@ -13,7 +13,7 @@ The detailed tables per area are in this directory: `conversations.md`, `session
 | 3 | Conversations and agent | live view window; history paging and retained pages; jump to an entry; context, cache and cost; working indicator; tool cards and nested calls; send, steer, queue, dedupe per author request id; input gate until prompt resources load; structured attribution; stop and dequeue with restored drafts; model and thinking (owner); compact and reset; read-only conversations; model error entries; resume interrupted work |
 | 4 | Shell commands | `!cmd` / `!!cmd` in the conversation's cwd and environment; one at a time; live tail; spill file; result entry placed at the next boundary; cancel; dedupe |
 | 5 | Chat mode | per-conversation switch; chat messages without a turn; `@pi` mention with a digest; reply quotes |
-| 6 | Agents | named subagents (spawn, steer, configure, archive, report answers once, own cwd); one-shot agents for scripts (read-only, JSON result); messages between sessions (agent tool, attributed, idempotent) |
+| 6 | Agents | named subagents (spawn, steer, configure, archive, restore, delete with its conversation records erased, report answers once, own cwd); one-shot agents for scripts (read-only, JSON result); messages between sessions (agent tool, attributed, idempotent) |
 | 7 | Code mode | scripts calling tools as nested durable calls; replay after restart; switch on and off |
 | 8 | Session files | attachments (≤25 MiB, copied to remote environments); sent-file snapshots; versioned artifacts with sandboxed preview; shell spill files; previews; ranged downloads; copy on clone; delete with the session |
 | 9 | Environments and execution | environment config (validation, keys, host keys, test); directory browsing local and remote; connection pools; daemon deployment; execution environment per session and per conversation cwd; reopen after a move; OS probe (PowerShell) |
@@ -23,7 +23,7 @@ The detailed tables per area are in this directory: `conversations.md`, `session
 | 13 | Models, credentials, settings | model catalog (custom providers, cache); credentials (locked, never to clients); API key and OAuth login with prompts and notices; default model and scope; run settings; code mode switch; owner name; hot reload with last valid state |
 | 14 | Prompt resources | AGENTS.md, skills, templates read in the session's environment; watched; expansion before send |
 | 15 | Status and presence | per-session status (busy, tasks, usage, error); viewer counts; connected guests; keep-alive inputs |
-| 16 | Search | message index per session with catch-up cursors; title and text search; open a hit |
+| 16 | Search | message index per session with catch-up cursors; title and text search; open a hit; forgetting a deleted member's conversation |
 | 17 | Remote access and forwards | Radius relay link; relayed owner treated as remote; forwards (≤50, public toggle, agent tool, closed on archive) |
 | 18 | Logs and notices | capture and redact; bounded rings; detached process snapshots; owner notices; dismiss |
 | 19 | Dev and reload | dirty tracking; plugin reload; supervised restart; bundle publication; client update detection; `reload_plugins` tool |

@@ -613,8 +613,10 @@ translated phone drawer and intercept chat taps.
     state, used by the TUI; the web UI is unchanged.
 
 - **Durable names are p2's.** Documents `p2.subagents`, `p2.agent-run`, `p2.artifacts`; tasks
-  `p2.subagent-anchor`, `p2.subagent-reporter`; entries `p2.input`, `p2.peer-message`; extensions `p2-artifacts`, `p2-downloads` (and the
-  unprefixed `subagent-tools`, which subagent conversations store in their agent state). No `mobile.*` name is read.
+  `p2.subagent-anchor`, `p2.subagent-reporter`, `p2.team-settle`, `p2.team-stop`, `p2.team-delete`;
+  entries `p2.input`, `p2.peer-message`, `p2.agent-message`, `p2.subagent-task`; extensions `p2-artifacts`,
+  `p2-downloads` (and the unprefixed `subagent-tools`, which subagent conversations store in their agent state). No
+  `mobile.*` name is read.
   p2 sessions created before the rename (with `mobile.*` documents) are not migrated: their subagent registry,
   one-shot agents and artifact index look empty (owner decision). Pi Mobile sessions were converted to these names by a one-time
   importer when the phone switched to p2 (removed afterwards; see git history). Old `pi.user` inputs that carry
@@ -1130,7 +1132,10 @@ translated phone drawer and intercept chat taps.
   contains the query (sidebar order) and up to 41 message hits (literal terms, all required) in the archive scope.
   Search hits include conversation IDs, and a hit opens that conversation (a subagent's too); default titles derive from the first root user message, explicit titles
   survive reindexing, and `updatedAt` advances monotonically with indexed activity. The sidebar search box (owner) filters sessions and
-  lists message hits.
+  lists message hits. A deleted team member's rows go through the feed's `forget` (worker variant; the server takes the
+  session from the principal), and the conversation stays in `search.sqlite`'s `forgotten` table: a page its worker had
+  in flight at the delete writes nothing (`SearchDb.index` checks it), and a reset keeps the tombstone (a rebuild scans
+  live history, which no longer has the conversation). `search-forget.test.ts` covers both.
 - **Configuration** (`plugins/models`): `ModelConfig` (server local) owns p2's `Resources` observer
   (settings.json, models.json, auth.json; hot reload) and contributes it to `ModelResources` (a native), plus `summary` (model
   picker) and `snapshot` (settings, providers, credential metadata, errors; never secrets). Workers run their own
@@ -1295,16 +1300,28 @@ translated phone drawer and intercept chat taps.
   installed after the spawn; `tool-access.test.ts` the resolution rules; `terminal-tool.test.ts` a subagent's script
   opening a window at its own location.
   **The team** (three layers): the main agent is the only entry; the HR manager
-  (`staff`: hire, configure, agents, assign, archive, restore, roster, models) hires managers and executors and never
-  works and is resident: the worker makes it at its first start (`WorkerStarts`, run in `src/hosts/worker.ts` once
-  every plugin is loaded and before work resumes; `ensureHrManager`, idempotent), and nobody archives it. A worker
+  (`staff`: hire, configure, agents, assign, archive, restore, delete, roster, models) hires managers and executors and
+  never works and is resident: the worker makes it at its first start (`WorkerStarts`, run in `src/hosts/worker.ts`
+  once every plugin is loaded and before work resumes; `ensureHrManager`, idempotent), and nobody archives or deletes
+  it. A worker
   still starting is heard by the child index (its report carries a pid), since it makes the HR manager before it is
   ready. A manager (`delegate`) splits work among its executors; executors work for a manager or directly for the main
   agent. Delegations (working, waiting, stopping, done, failed, stopped) live in the registry, each with the answer
   that ends it; a manager's answer is reported once its team's work ended (the `p2.team-settle` task), and a stop
   (`p2.team-stop`) marks the member, aborts its run, verifies it ended and tells whoever gave the stopped work
-  (`DelegationStopped`). Members are read-only as conversations (`ReadOnlyConversations`): only Stop reaches them from
-  the browser. Work for a working member queues behind its current answer by default (`subagent send`, `delegate send`,
+  (`DelegationStopped`). A delete (`p2.team-delete`, `staff delete`) is the stop flow followed by an erase: it marks
+  the member `deleting` first (no send, `team` message or Reporter then reaches it), fails if the stop did not confirm
+  every run ended (the member stays, its mark cleared), and otherwise aborts and waits for idle once more, erases the
+  member's conversation subtree from the session store (`purgeConversations`, `src/runtime/session-purge.ts`: the
+  conversation, its entries and heads, tasks, submissions, the documents of the conversations and of their tasks, and
+  every `record_ids` row, found by three ownership edges to a fixpoint — owner conversation, owner task, fork parent),
+  drops the derived copies through `MemberRecordsRemoved` (search's `SearchFeed.forget`; `SearchDb.forget` also keeps
+  the conversation in a `forgotten` tombstone so a catch-up page already in flight writes nothing), and only in its
+  terminal commit removes the registry entry: a crash anywhere resumes at the phase that had not finished, and a
+  second delete of a member already being deleted waits for the first. The tool removes `team/<name>/` after the task
+  (a crash between leaves an orphan file, never half a member). A manager with executors (archived included) is
+  refused as for archiving. Members are read-only as conversations (`ReadOnlyConversations`): only Stop reaches them
+  from the browser. Work for a working member queues behind its current answer by default (`subagent send`, `delegate send`,
   `hire`; `steer: true` places it at the member's next step, after its current tool round or when its answer ends): with
   the default `followUpMode` each piece gets its own turn, answer and delegation (`"all"` places queued pieces in one
   turn, which one answer settles), and the result's `details.delivery` says `start`, `queue` or `steer`, read before the
@@ -1312,13 +1329,17 @@ translated phone drawer and intercept chat taps.
   manager's waiting delegations are ended by its settle task each with the answer it got, reported oldest first, one
   message per answer and conversation that gave work. `team send` steers only a member: a message to the main agent (or
   a branch) always queues, and its result says `steered: false` (`team-tool.test.ts` reads the submission's `whenBusy`).
-  Members stay for the session; `remember` appends to `Subagent.notes` (newest 20, 500 characters each,
-  in `instructionsFor`) and `staff agents` reads or replaces a member's own AGENTS.md, which
+  Members stay for the session (until deleted); `remember` appends to `Subagent.notes` (newest 20, 500 characters
+  each, in `instructionsFor`) and `staff agents` reads or replaces a member's own AGENTS.md, which
   `teamPromptExtension` adds to its prompt as the `member-agents` section: the files live at
   `sessions/<id>/team/<name>/AGENTS.md` (`plugins/subagents/files.ts`), created at hire. The main agent's `team-lead`
   section (`TEAM_LEAD_PROMPT`, in the same extension, given to an agent that has the `subagent` tool) says it leads the
   team: look with `status` first, staff through the HR manager, give work to managers. `team.test.ts` covers the
-  hire chain, refusals, the settle order, peer messages, notes, read-only members and stops; `subagent-team.test.ts`
+  hire chain, refusals, the settle order, peer messages, notes, read-only members and stops; `team-delete.test.ts` the
+  delete (an idle executor, one deleted while working with its stop notice, a refused manager with executors, the HR
+  manager never deleted, and a worker SIGKILLed mid-delete that resumes to exactly one erase); `session-purge.test.ts`
+  the erase itself (fork children, task-owned conversations, documents, `record_ids` freed, everything else kept);
+  `search-forget.test.ts` the index drop and its tombstone; `subagent-team.test.ts`
   the team panel and reports; `ui-agents.test.ts` the one-shot agents and the panel in the browser; `tool-access.test.ts`
   which role gets which tool.
 - **Tool requirements** (`src/runtime/tool-access.ts`): a plugin declares them on its tool (`P2Tool`, `defineP2Tool`):
@@ -1449,7 +1470,10 @@ translated phone drawer and intercept chat taps.
   archived name says so. `status` omits archived agents unless named and adds "N archived (status with a name shows
   one)." `Child.archived` reaches the sidebar (`ChildStore`), pushed by the worker before `SubagentControl.archive` answers (the tool's changes after their commit): archived
   children sit behind an **N archived** row per session, open while viewing one. The subagent view now has mobile's
-  bar (Tools, Archive/Restore). The TUI lists no subagents, so archived ones need nothing there.
+  bar (Tools, Archive/Restore). Deleting is HR-only (`staff delete`, no browser control); while it runs the member
+  stays on the roster with " · being deleted" (`roster`, `status`), and its registry entry — so the child list — goes
+  only in the delete's terminal commit, the browser seeing it disappear like any removed child. The TUI lists no
+  subagents, so archived ones need nothing there.
   `subagents.test.ts` covers tool archive, status, browser restore/archive-with-abort, send restoring and guest
   refusal; `ui-agents.test.ts` the bar and the sidebar row.
 - **Subagent cwd** (port of Pi Mobile 24e3fccdd; see **Agent locations**): `spawn` takes `cwd` (description and errors

@@ -10,8 +10,10 @@ coding-agent extension over `sessionManager.getBranch()`, with a `slice(-0)` bug
 Durable keeps every entry. A compaction only appends `pi.compaction` (a summary plus `head`, the first retained
 entry); a reset or handoff appends `pi.reset` (the handoff text as a user message, nothing retained). The model then
 sees the system prompt, the summary or handoff, the retained entries (none after a handoff) and new entries. Older
-entries leave the model's context, not the store. p2 already indexes root and subagent user and assistant text in the
-server's FTS5 index (`plugins/search`, `search.sqlite`), across compactions and resets.
+entries leave the model's context, not the store — except a deleted team member's conversation, which `staff delete`
+erases from the store entirely. p2 already indexes root and subagent user and assistant text in the
+server's FTS5 index (`plugins/search`, `search.sqlite`), across compactions and resets; a deleted member's
+conversation is dropped from that index too (`SearchFeed.forget`).
 
 ## 2. The tools
 

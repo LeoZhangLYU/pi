@@ -32,6 +32,7 @@ const VERBS: Record<string, string> = {
 	assign: "Moved",
 	archive: "Archived",
 	restore: "Restored",
+	delete: "Deleted",
 	configure: "Configured",
 	stop: "Stopped",
 };

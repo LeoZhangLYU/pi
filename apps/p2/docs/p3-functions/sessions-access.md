@@ -84,7 +84,7 @@
 
 | function | data | dur | who | where | depends on |
 |---|---|---|---|---|---|
-| index user and assistant messages of root and subagent conversations; skip shell output, Durable internal inputs, sender headers | ~transcript text | P (derived, rebuilt on schema change) | W→S | Wk→Srv | message stream, conversation list |
+| index user and assistant messages of root and subagent conversations; skip shell output, Durable internal inputs, sender headers; a deleted member's conversation is forgotten (tombstone, in-flight pages write nothing) | ~transcript text | P (derived, rebuilt on schema change) | W→S | Wk→Srv | message stream, conversation list |
 | catch up from a per-conversation cursor after each commit; 200 per page; cursor moves after the whole range; idempotent | cursors | P | S | Wk, Srv | — |
 | search: title/cwd substring plus literal message terms (all required, no regex or phrases); active or archived scope; ≤41 hits, snippet ≤300, query ≤500; TUI debounce 200 ms | — | E | O | Srv, Web, TUI | index, list |
 | open a hit at its session and conversation | — | E | O | Web, TUI | — |
@@ -97,12 +97,14 @@
 |---|---|---|---|---|---|
 | spawn named subagent: model, thinking (clamped), tool subset, optional own existing cwd, first message | registry ~200 B each | T | W (agent tool) | Wk, Env | models, conversations |
 | send (steer / follow-up), configure, stop, archive/restore, status, models (≤200, 10 s) | — | T | W | Wk | — |
+| delete: stop, then erase the member's conversation subtree from the store, its search rows and its files, in one resumable task (HR-managed members only) | conversation records | T | W (HR manager) | Wk | conversations, search, files |
 | fetch latest answer (scan ≤2000 entries) | — | E | W | Wk | — |
 | report each answer to the main agent exactly once; withdraw a message stuck in the queue | tasks | T | S | Wk | background tasks |
 | subagents cannot spawn subagents | rule | T | S | Wk | — |
 | code-mode one-shot agents: read-only, listed on the script card | registry | T | W | Wk | code mode |
 | children list per session for the sidebar without workers (name, model, thinking, tools, cwd, last entry, archived) | ~200 B per child | P (server copy) | O, Gr own | Srv, Web, TUI | worker reports |
 | archive/restore from UI; refused for one-shots | flag | T | O, Gw | Web, TUI | — |
+| deleting: marked while the delete runs, takes no new work, roster/status say "being deleted"; a second delete waits for the first | flag | T | S | Wk | — |
 | `/agents`, `/main`, back-to-main link, TUI tool card | — | E | O, Gr | Web, TUI | — |
 | follow session cwd on relocate unless own cwd | — | T | S | Wk | relocate |
 | mirror of conversation model/tools into the registry (drop? duplicates conversation config) | — | T | S | Wk | — |

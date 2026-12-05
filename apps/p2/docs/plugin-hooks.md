@@ -157,7 +157,7 @@ through `durableRegistry` (`src/runtime/durable.ts:41`).
 | Prompt | `sections` (`section(key, render, {tag})`, `types.ts:349`) | rendered before each request, in extension order | prompt (`plugins/prompt/worker.ts:185-191`), coding-tools, ports, conversations, dev-tools |
 | Hooks | `hooks: [hook(Task, handlers)]` | `GenerationTask`: `beforeRequest`, `afterResponse`, `onYield`, `afterTools` (`types.ts:757`); `ToolTask`: `beforeTool`, `afterTool` (`:778`); `CompactionTask`: `beforeCompact` (`:795`); handlers get `HookApi` (doc reads, memos, models, `:745`) | cache-warming (`afterResponse`; the request from `HarnessParts.requestOf(message)`, a read-only `ModelRequest`) |
 | Wraps | `wraps: [wrapTool(tool, fn) \| wrapSection(section, fn)]` (`types.ts:360`) | replace another extension's tool or section where selected | none yet |
-| Tasks | `tasks: [defineTask(…)]` | durable background work, resolved by name | subagents (`Anchor`, `Reporter`, `plugins/subagents/tools.ts:72,118,473`) |
+| Tasks | `tasks: [defineTask(…)]` | durable background work, resolved by name | subagents (`Anchor`, `Reporter`, `Settle`, `Stop`, `Delete`, `plugins/subagents/tools.ts:72,263,422,620,825`) |
 
 ```ts
 // plugins/ports/worker.ts: the tool calls the server's Ports object from outside Chord through host.root
@@ -184,7 +184,11 @@ that must survive reload reads live resources through getters (`plugins/codemode
 | `InputGates` | registry: name → `(ctx) => Promise` | awaited before any input is submitted | `plugins/chat/worker.ts:320,380,404`, `plugins/conversations/worker.ts:132` | prompt (first AGENTS.md load) |
 | `SendRouters` | registry (chat): name → `(RoutedSend, ctx) => {submissionId} \| undefined` | `Chat.send` asks each; untaken sends become `p2.input` | `plugins/chat/worker.ts:571` | chat-mode (`plugins/chat-mode/worker.ts:134`) |
 | `ReadOnlyConversations` | registry: name → `(conversation, ctx) => reason?` | refuses `Chat.send`/`dequeue`/`configure` | `plugins/chat/worker.ts:514` | subagents (one-shot agents) |
+| `ConversationStops` | registry: name → `(conversation, ctx) => Promise<boolean>` | takes over `Chat.stop` (the first handler answering true stopped it) | `plugins/chat/worker.ts:360,474` | subagents (a team member stops through the team's one stop flow) |
 | `ConversationConfigured` | registry: name → `(conversation, ctx)` | after a browser/TUI `configure` | `plugins/chat/worker.ts:482` | subagents |
+| `WorkerStarts` | registry: name → `(ctx) => Promise` | at every worker start, before work resumes | `src/hosts/worker.ts`, `src/runtime/worker.ts:161` | subagents (the resident HR manager) |
+| `DelegationStopped` | registry: name → `(event) => StopNotice[]` | the stop flow tells handlers which delegations it ended; the flow delivers their notices | `plugins/subagents/worker.ts:117` | subagents (tells whoever gave the stopped work) |
+| `MemberRecordsRemoved` | registry: name → `(conversation, ctx) => Promise` | after a delete erases a member's records, derived copies drop theirs; a failing handler is logged, never undoes the delete | `plugins/subagents/worker.ts:118` | search (drops the member's index rows) |
 | `HarnessConfig` | registry, key `"default"` only | models + Durable settings | `src/runtime/worker.ts:332-350,410` | models |
 | `HarnessEnvironments` | registry, key `"remote"` only | opens a remote machine (`at(cwd)` environments, one connection) per environment name | `src/runtime/worker.ts` | envs |
 | `ConversationLocations` | local, one provider | conversations following the session, own locations (`place`, `own`) | `src/runtime/worker.ts` | subagents (`plugins/subagents/worker.ts`) |

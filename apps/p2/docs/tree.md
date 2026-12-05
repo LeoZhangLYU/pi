@@ -57,7 +57,7 @@ The main agent's state stays on conversation 1, whichever branch it works in; a 
 
 | Document | Where |
 | --- | --- |
-| `p2.subagents` | Conversation 1, as before. Subagents are session-wide. A subagent's report goes to the top-level conversation that sent the message (reporter input `parent`), and `team send to: "parent"` to the one that last spawned it or sent it a message (`Subagent.parent`), even after a `/tree` switch; records from before fall back to the current main. TODO on `Subagents`: should probably become session-scoped (a migration). |
+| `p2.subagents` | Conversation 1, as before. Subagents are session-wide; a deleted member's entry is removed by the delete's last commit. A subagent's report goes to the top-level conversation that sent the message (reporter input `parent`), and `team send to: "parent"` to the one that last spawned it or sent it a message (`Subagent.parent`), even after a `/tree` switch; records from before fall back to the current main. TODO on `Subagents`: should probably become session-scoped (a migration). |
 | `p2.location-move` | Conversation 1: the move belongs to the session, whichever top-level conversation asked. |
 | `p2.artifacts`, `voice.mode`, `chat-mode.settings` | `agentConversation(id)`: conversation 1 for a top-level conversation, the conversation itself for a subagent or one-shot agent. No copying at switches, no migration. |
 
@@ -124,7 +124,8 @@ node:
   (`SessionTree.select`). The worker
   pushes `p2.main` (`treeSelf`: `main` and the branches with their labels) at start and inside each `SessionTree`
   method that changes it, before the method answers (nothing else changes `p2.main`).
-- Search indexes each branch's own entries (after its fork point).
+- Search indexes each branch's own entries (after its fork point); a deleted member's conversation is forgotten (rows
+  dropped, a tombstone keeps late catch-up pages from writing).
 
 ## Later
 

@@ -83,6 +83,11 @@ This monorepo contains the Pi CLI and its supporting libraries.
 | **[@earendil-works/pi-coding-agent](packages/coding-agent)** | Interactive coding agent CLI |
 | **[@earendil-works/pi-tui](packages/tui)** | Terminal UI library with differential rendering |
 
+`apps/p2` is not published: it is an experimental, self-hosted web UI for a Durable agent, built from Chord plugins.
+Its agent works with a persistent team (an HR manager that hires managers and executors, with delegations, stops,
+archiving and deletion that erases a member's records), and it serves a browser client with chat, a workspace browser,
+terminals, search and remote environments. See [apps/p2/README.md](apps/p2/README.md).
+
 For Slack/chat automation and workflows see [earendil-works/pi-chat](https://github.com/earendil-works/pi-chat).
 
 ## Permissions & Containerization
