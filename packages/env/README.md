@@ -8,6 +8,8 @@ while the Durable worker, its storage and credentials stay local.
 - `RemoteExecutionEnv`: a Durable `ExecutionEnv` that talks to the daemon through a `Connection`. Its results match
   `NodeExecutionEnv` running on the remote machine; only error messages may differ
   ([docs/semantics.md](docs/semantics.md)).
+- `RemoteWatcher` (`watch`): a file watcher running in the daemon, the remote counterpart of Durable's
+  `NodeFileWatcher`; a lost connection reopens it and reports `overflow`, because changes in between were not seen.
 
 ```ts
 import { acceptHostKey, connectSsh, RemoteExecutionEnv, scanHostKey, sshConnection } from "@earendil-works/pi-env";

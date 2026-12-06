@@ -24,7 +24,6 @@ Built on [`@earendil-works/pi-ai`](../ai/README.md) for model access and `@earen
 - [Busy Conversations](#busy-conversations)
 - [Reset and Handoff](#reset-and-handoff)
 - [Compaction](#compaction)
-- [Agent Events (Experimental)](#agent-events-experimental)
 - [Hooks](#hooks)
 - [More Conversations and Forks](#more-conversations-and-forks)
 - [Abort and Subagents](#abort-and-subagents)
@@ -241,6 +240,8 @@ registry.install(Coding);
 ```
 
 An extension may bring `tools`, `sections`, `hooks`, `wraps` (decorators of a tool or section by name), and `tasks`. By default every conversation selects every installed extension, in install order. Nothing in the registry is stored; conversations store extension names.
+
+`registryReader()`, exported from the package root, turns a Chord registry value into Durable's `RegistryReader`, so plugins in a Chord host extend a Harness by contributing extensions.
 
 ## Tools
 
@@ -971,6 +972,8 @@ node --conditions=source --experimental-strip-types test/examples/13-chat.ts
 | [34-submit-in-commit](test/examples/34-submit-in-commit.ts) | Admitting a visitor's steer inside the host's own commit with `submit(tx, draft)` and `whenIdle: "reject"` |
 | [35-durable-on-the-store](test/examples/35-durable-on-the-store.ts) | A Harness on `StoreStorage` in a Chord host's store, next to a Chord object's own table: one commit queue, one id allocator, one export |
 | [36-durable-views](test/examples/36-durable-views.ts) | A Chord object following a Durable view with `self.follow`: its frames and a member reading the followed value |
+| [14-system-prompt](test/examples/14-system-prompt.ts) | System prompt sections and per-conversation instructions |
+| [37-harness-registry](test/examples/37-harness-registry.ts) | A harness in Chord objects whose extensions come from a Chord registry (`registryReader`), contributing its Harness to a second registry that another object follows |
 | [00](test/examples/00-conversation.ts)–[12](test/examples/12-recovery.ts) | The layers underneath: sessions, documents, forks, watches, the Harness, agent configuration, reload, extension state, tasks, recovery |
 
 Examples that call OpenAI need `OPENAI_API_KEY`; most use the faux provider otherwise.

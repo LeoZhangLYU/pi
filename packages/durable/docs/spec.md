@@ -11,6 +11,7 @@ import type { WatchCall, WatchEnd, WatchHandle } from "@earendil-works/chord/wat
 import type {
   AssistantMessage,
   CacheRetention,
+  ClientIdentity,
   DeferredHandle,
   Message,
   Models,
@@ -24,14 +25,15 @@ import type {
   UserMessage,
 } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { TelemetryContext } from "@earendil-works/pi-telemetry";
 
 type JsonObject = { [key: string]: JsonValue };
 type TaskOutcomeError = { message: string; detail?: JsonValue };
 ```
 
 Durable targets the transcript `SystemMessage` contract from pi-ai PR
-[#9548](https://github.com/earendil-works/pi/pull/9548). `Message` includes that
-type once the PR lands.
+[#9548](https://github.com/earendil-works/pi/pull/9548); `Message` includes that
+type (`packages/ai/src/types.ts`).
 
 The core rule is:
 
@@ -412,8 +414,15 @@ type AnyTask = {
 };
 
 type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
+  /** Host-owned content-free admission and phase telemetry; propagation and metrics are optional. */
+  readonly telemetry?: TelemetryContext;
   /** The pi-ai Models interface, or a function returning the current one, called at each use. */
   readonly models: Models | (() => Models);
+  /**
+   * How model requests identify the app to providers, merged over `DEFAULT_HARNESS_IDENTITY`. `{ attribution: null }`
+   * sends no attribution headers.
+   */
+  readonly identity?: ClientIdentity;
   readonly registry: RegistryReader<Tool>; // section 7.1
   /** Run settings, or a function returning the current ones; read at each use either way. */
   readonly settings?: HarnessSettings | (() => HarnessSettings | undefined);
@@ -450,6 +459,8 @@ type HarnessOptions<Tool extends ToolRegistration = ToolRegistration> = {
    * came from (section 10.1).
    */
   readonly onReport?: (report: Report) => void;
+  /** A viewer of a session another process drives; every commit with writes rejects with `ReadOnlySession`. */
+  readonly readOnly?: boolean;
 };
 
 /** Curated pi-ai request options; absent fields use pi-ai defaults. */

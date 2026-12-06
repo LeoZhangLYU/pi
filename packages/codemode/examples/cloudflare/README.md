@@ -13,8 +13,12 @@ sandbox must be a separate Worker, and which limits apply.
 
 ## Try it locally
 
-Install `@earendil-works/pi-codemode` and `wrangler` in each directory, then start both Workers in
-one process:
+Neither directory has its own `package.json`: dependencies resolve from the repository's npm workspace, so
+`npm install --ignore-scripts` once at the repository root is enough, and `wrangler` runs through `npx`. Each directory
+holds a Worker source and its Wrangler config: `agent/src/index.ts` and `agent/wrangler.jsonc`, `sandbox/src/index.ts`
+and `sandbox/wrangler.jsonc`.
+
+Start both Workers in one process:
 
 ```sh
 npx wrangler dev -c agent/wrangler.jsonc -c sandbox/wrangler.jsonc

@@ -71,11 +71,12 @@ daemon that opened them, so requests on them fail instead of reaching the new on
 
 ## Operations
 
-`hello { protocol }` → `{ protocol, version, os, arch, home, tmpdir, cwd, driveCwds, pid, features }`. The first
+`hello { protocol }` → `{ protocol, version, os, arch, home, separator, tmpdir, cwd, driveCwds, pid, features }`. The first
 request. `version` is the npm package version the daemon shipped with; `os` and `arch` are Rust's `std::env::consts`
 values (`linux`, `android`, `macos`, `windows`; `x86_64`, `aarch64`), which the client's `nodePlatform` maps to Node's
-names; `tmpdir` follows the remote Node's `os.tmpdir()` rules; `cwd` and `driveCwds` (Windows' `=C:` variables) are
-what Node's `path.resolve` falls back to for drive-relative paths. `features` lists operations added to protocol 1
+names; `separator` is the path separator, `/` or `\` on Windows; `tmpdir` follows the remote Node's `os.tmpdir()`
+rules; `cwd` and `driveCwds` (Windows' `=C:` variables) are what Node's `path.resolve` falls back to for
+drive-relative paths. `features` lists operations added to protocol 1
 after its first release (`listFiles`, `process`); older daemons omit the field and refuse those operations as unknown, so clients
 check it first.
 

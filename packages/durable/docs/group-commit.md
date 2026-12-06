@@ -1,8 +1,6 @@
 # Group commit for the Durable Session
 
-Status: design, revision 2 (after three reviews). Branch `durable-perf` (worktree `~/pi-perf` on slayer), on top of the
-uncommitted prerequisites (record cache, conversation tails, kept context ranges advanced at publish, task-document
-index, deferred tool-slot `running` and generation attempt). Read `docs/spec.md` §1, §4, §4.1, §5, §8, §10.1 alongside.
+Status: implemented (1.5.0); this is the design record. Current rules: `spec.md` §4, §10.1.
 
 ## 1. Problem
 

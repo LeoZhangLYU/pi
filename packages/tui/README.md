@@ -18,7 +18,15 @@ Minimal terminal UI framework with differential rendering and synchronized outpu
 ## Quick Start
 
 ```typescript
-import { type TUI, Text, Editor, ProcessTerminal, TuiMainScreen, matchesKey } from "@earendil-works/pi-tui";
+import {
+  type EditorTheme,
+  type TUI,
+  Editor,
+  ProcessTerminal,
+  Text,
+  TuiMainScreen,
+  matchesKey,
+} from "@earendil-works/pi-tui";
 
 // Create terminal
 const terminal = new ProcessTerminal();
@@ -29,7 +37,17 @@ const tui: TUI = new TuiMainScreen(terminal);
 // Add components
 tui.addChild(new Text("Welcome to my app!"));
 
-import { defaultEditorTheme as editorTheme } from './test/test-themes.ts';
+// Style the editor; every theme member maps text to styled text.
+const editorTheme: EditorTheme = {
+  borderColor: (text) => `\x1b[2m${text}\x1b[0m`,
+  selectList: {
+    selectedPrefix: (text) => `\x1b[36m${text}\x1b[0m`,
+    selectedText: (text) => `\x1b[1m${text}\x1b[0m`,
+    description: (text) => text,
+    scrollInfo: (text) => `\x1b[2m${text}\x1b[0m`,
+    noMatch: (text) => `\x1b[2m${text}\x1b[0m`,
+  },
+};
 const editor = new Editor(tui, editorTheme);
 editor.onSubmit = (text) => {
   console.log("Submitted:", text);
@@ -949,3 +967,7 @@ Set `PI_TUI_WRITE_LOG` to capture the raw ANSI stream written to stdout.
 ```bash
 PI_TUI_WRITE_LOG=/tmp/tui-ansi.log node test/chat-simple.ts
 ```
+
+### Native modules
+
+Clipboard support builds a small native module per platform; run `npm run build:native:darwin`, `build:native:linux`, or `build:native:win32` from this package. Each platform's README covers its prerequisites and prebuilds: [darwin](native/darwin/README.md), [linux](native/linux/README.md), [win32](native/win32/README.md).
