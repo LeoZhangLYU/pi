@@ -1,10 +1,6 @@
 # Slice 5: routines and jobs (spec)
 
-Status: **reviewed, ready to build** (2026-10-24; reviews by Astra, Fable, Opus, Sol folded in). Guiding rule (owner): simple, fast, correct. The single source for building
-slice 5, together with `design.md` §14 (routines) and §15 (jobs), read in full with the rest of `design.md`, the
-feature map in `slices.md` (entries assigned to slice 5) and its "Carry-over" for slice 5, the decision log entries
-"Routines for slice 5", "Routines and jobs open points" (with "Jobs keep accepts" and "Job crash handling"), D4, R11,
-Q9, S8, W2b, P2, and the root `AGENTS.md` section "Chord v2 Code Style". Builds on slice 4b (`1c88b45d7`).
+Status: **built** (historical; see `slices.md` for the current plan state). This spec is the record of how the slice was specified, not a current reference.
 
 Slice 5 builds routines completely and jobs **in memory**. Persistence of jobs is slice 6 (it needs the store); the
 reload rules of both (handover, `accepts` in use, `blocked { version }`, native restarts) are slice 7 (they need

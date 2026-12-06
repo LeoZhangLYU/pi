@@ -13,7 +13,8 @@ note: |
   the decision log (`packages/chord/docs/decisions.md`, entries "The store", "S1" to "S17", "Context last"); the
   review is summarized in `apps/p2/docs/p3-reviews/store-review-summary.md`, bulk operations and migrations in
   `store-bulk-migrations.md`, the earlier discussion with measurements in `session-data-scenarios.md`. Numbers were
-  measured on slayer with Node 24.4.1 and `node:sqlite` unless marked as estimates. Nothing here is built yet. Notes
+  measured on slayer with Node 24.4.1 and `node:sqlite` unless marked as estimates. Built in slices 6a/6b
+  (`src/store/`); this book is the design record. Notes
   marked *review* are points the reviewers raised that the design answers.
 colophon: One Store · first edition · 2026-10-21 · based on the redesign decision log and the store review
 ---

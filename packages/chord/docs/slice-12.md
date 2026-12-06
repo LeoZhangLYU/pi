@@ -1,8 +1,6 @@
 # Slice 12: the plugin model (spec)
 
-Status: **approved** (owner, 2026-11-01: the plugin model's decisions, then "go ahead, just do all the things"; this
-spec written by the redesign session from them, no separate spec review). Builds on 7c's plugins component
-(`src/node/plugins/`) and slice 10's kinds and `createPluginRuntime`.
+Status: **built** (historical; see `slices.md` for the current plan state). This spec is the record of how the slice was specified, not a current reference.
 
 Read in full before writing code: this spec; `decisions.md` entries of 2026-11-01 "Contracts come from where the
 plugin's code came from", "Plugins import only the app's versioned API", "The plugin model, points 3, 4, 5 and 8,

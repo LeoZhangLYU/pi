@@ -1,12 +1,6 @@
 # Slice 9: telemetry (spec)
 
-Status: **draft for the build** (owner, 2026-11-03: "build i18n, then slice 9 (we said we want cross host spans)";
-2026-11-04: "go ahead"). Telemetry was decided on 2026-10-18 (decisions under "## Telemetry" in `decisions.md`, from
-"Context" to "Telemetry store") and is stated in design.md §29 and §30 (cost guards). Chord v2 so far records only
-metrics (cost counters such as `chord.data.validations`, `chord.link.encodes`) and stores a persisted job run's start
-carrier (slice 6b). This slice adds the spans, events and metrics of §29, carriers across links, and Chord's telemetry
-schema, so one trace follows a call from a page through the server's relay into a worker's method, Durable's phases
-and pi-ai's model request.
+Status: **built** (historical; see `slices.md` for the current plan state). This spec is the record of how the slice was specified, not a current reference.
 
 Read in full before writing code: this spec; `decisions.md` (the telemetry decisions of 2026-10-18, R5 in "R4 and R5,
 protocol header schema", and every later entry that touches telemetry, links, relays, workers or jobs); `design.md`

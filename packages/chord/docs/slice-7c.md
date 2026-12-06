@@ -1,12 +1,6 @@
 # Slice 7c: plugins (spec)
 
-Status: **ready to build** (owner, 2026-10-30: decisions "Slice 7c's points" and "Per plugin at startup and reload";
-spec reviews by Fable and Opus, `/tmp/s7c-spec-review-{fable,opus}.md`, folded in). 7c builds `chord/plugins`: the
-code that turns plugin directories into facets, loads and reloads them per plugin, and watches them. A Chord app is
-self-modifying (the owner or an agent edits a plugin while it runs), so this is core machinery, not a dev tool (no
-dev/prod split). It also changes the kernel's `load` and `reload` to per-plugin failure (§4). HTTP and workers are slice
-10, the web page host and the TUI slice 11: 7c builds scripts for every surface and evaluates them on Node; its build
-results are plain data those slices ship.
+Status: **built** (historical; see `slices.md` for the current plan state). This spec is the record of how the slice was specified, not a current reference.
 
 Read in full before writing code: this spec; `decisions.md` (2026-10-29/30: "Slice 7b's open points, as recommended",
 "A plugin's npm dependencies are bundled", "Per plugin at startup and reload", "Slice 7c's points"); `design.md` (§3

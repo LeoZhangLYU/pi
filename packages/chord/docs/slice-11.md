@@ -1,9 +1,6 @@
 # Slice 11: web and TUI surfaces (spec)
 
-Status: **approved** (owner, 2026-10-30/11-01: P1-P9 in the decisions "Slice 11's points" and "Slice 11, P3" to "P9",
-then "go ahead, just do all the things"). Built after slices 12 and 13: the surfaces are generic plumbing that the app
-kit wires in (`startApp` serves the web surface; a TUI client entry). The app keeps everything visible: HTML shell,
-CSS, components, themes, navigation, layout, keys.
+Status: **built** (historical; see `slices.md` for the current plan state). This spec is the record of how the slice was specified, not a current reference.
 
 Read in full before writing code: this spec; `decisions.md` (slice 11's entries, the plugin model, the app kit);
 `design.md` §3 (clients), §21, §23 (all, "Web and TUI" included); `slice-10.md`, `slice-12.md`, `slice-13.md`; p2's

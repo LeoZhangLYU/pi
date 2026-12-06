@@ -5,6 +5,8 @@ Status: **approved (owner, 2026-10-22)**, rewritten 2026-10-22 as the single sou
 (`packages/chord/docs/decisions.md`) has the reasons. Code style: the section "Chord v2 Code Style" of the root
 `AGENTS.md`.
 
+**Historical:** L1 is built; the current references are `src/contracts/README.md` and `src/data/README.md`.
+
 ## What L1 is
 
 Everything about **data** that the upper layers need and that does not depend on hosts, objects or links: how an

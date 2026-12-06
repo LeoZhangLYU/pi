@@ -1,8 +1,6 @@
 # Slice 7a: the dependency model (spec)
 
-Status: **ready to build** (owner, 2026-10-29: the model decided, "just build this"). Slice 7 is split: 7a builds the
-dependency model on what exists (one `load` per host, links, routes, relays); 7b builds reload and rollout on top of it
-(removal, dropped versions, installs, own-code reloads, loader D).
+Status: **built** (historical; see `slices.md` for the current plan state). This spec is the record of how the slice was specified, not a current reference.
 
 Read in full before writing code: `dependencies/model.md` (the model as decided; its section numbers are cited below as
 M§), `design.md`, `decisions.md` (the entries of 2026-10-28/29: "No client providers", "Every remote type declares its

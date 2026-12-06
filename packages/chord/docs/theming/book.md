@@ -10,8 +10,8 @@ stats:
 note: |
   A proposal by the redesign session, asked for by the owner on 2026-11-02 ("can you write a small explainer about
   what you envision"). It builds on decided rules: the app's versioned API split by host kind, plugins importing only
-  that API, registries for what plugins add (decisions of 2026-11-01 in `decisions.md`). Nothing here is built; slice
-  11 (web and TUI) and slice 13 (the app kit) are where it would land.
+  that API, registries for what plugins add (decisions of 2026-11-01 in `decisions.md`). Built in slice 11
+  (`src/surfaces/themes.ts`); this book is the design record.
 colophon: Looks and Themes · proposal · 2026-11-02
 ---
 

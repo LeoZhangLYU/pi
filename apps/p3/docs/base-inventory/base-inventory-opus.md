@@ -8,7 +8,7 @@ Sources read: `apps/p3/docs/direction-pi-roam.md`, `apps/p3/docs/decisions.md`, 
 `apps/p3/docs/map/book.md` (API and registries proposed for step 0), `packages/durable/src/harness/types.ts` (all),
 `packages/durable/src/types.ts` (task runtime, observers), `packages/durable/docs/spec.md` (hook selection),
 `packages/chord/docs/design.md` §1-§5, §14-§20, §23-§24, `packages/chord/src/node/app/README.md`,
-`packages/chord/docs/p3-features/book.md`, `packages/coding-agent/src/core/extensions/types.ts` (events, UI context),
+`apps/p3/docs/p3-features/book.md`, `packages/coding-agent/src/core/extensions/types.ts` (events, UI context),
 `apps/p2/plugins/*` (file headers), `apps/p2/docs/questions.md`, `apps/p2/docs/workflows.md`, `/tmp/armin.txt`,
 `/tmp/cristina.md`, `apps/p3/docs/coding-flow/index.html`, `apps/p3/docs/resource-model/book.md` (outline, MCP and
 Discord chapters' headings), the triagent README (`earendil-works/pi-triagent`), the dsh-context README.
@@ -617,7 +617,7 @@ file of the plugin that serves them"): not base.
   VNC view); the takeover is a question ("solve the captcha, then continue").
 - **Needs:** N-TOOLS, N-ENVS, D-TOOL (image results), X-HTTP (`sockets` for the screencast), N-HANDS (port or
   capability to reach CDP inside the env), N-QUESTIONS, N-VIEWS (a panel).
-- **Gap named:** objects carry state, not streams; 35 FPS frames need channels (`packages/chord/docs/p3-features/book.md`
+- **Gap named:** objects carry state, not streams; 35 FPS frames need channels (`apps/p3/docs/p3-features/book.md`
   "The litmus test"; design §23 "Channels", waiting for a user). A screencast at a few FPS over a socket is fine today.
 
 ### U43. Computer use on a desktop

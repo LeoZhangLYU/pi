@@ -11,7 +11,7 @@ stats:
 note: |
   A proposal written by the redesign session after a day of discussion with the owner. It collects what was decided
   and what is proposed into one model. Decided points cite their decision in `decisions.md`; proposed ones are marked.
-  Nothing here is built yet beyond slices 7c and 10.
+  Built in slice 12 (`createPlugins`, `src/node/plugins/`); this book is the design record.
 colophon: The Plugin Model · proposal · 2026-10-31
 ---
 

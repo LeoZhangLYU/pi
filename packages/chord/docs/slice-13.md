@@ -1,8 +1,6 @@
 # Slice 13: the app kit (spec)
 
-Status: **approved** (owner, 2026-11-01: decisions "The app kit, point 1" to "point 5", then "go ahead, just do all
-the things"). Builds on slices 10 (`http`, `workers`) and 12 (the plugin model). `chord/app` in
-`src/node/app/`: an opinionated layer so an app is its API, its built-in plugins and a start script.
+Status: **built** (historical; see `slices.md` for the current plan state). This spec is the record of how the slice was specified, not a current reference.
 
 Read in full before writing code: this spec; `decisions.md` entries of 2026-10-31 and 2026-11-01 (the app kit, the
 plugin model, "The app kit is opinionated", "Settings are arguments, extensions are registries", "The HTTP
