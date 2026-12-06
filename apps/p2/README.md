@@ -9,8 +9,8 @@ A self-hosted Pi Durable UI built from independent [Chord](../../packages/chord)
 shell control on that server and its workers; this is not server-side filesystem isolation. The Web UI is the only
 client.
 
-This build keeps **one session** on the server: `/` opens it, the drawer lists no other, and nothing in the product
-starts another. Its team therefore lasts as long as the session does.
+This build keeps **one session** on the server: `/` opens it; nothing in the product lists or starts another. Its
+team therefore lasts as long as the session does.
 
 ## Run
 
@@ -143,10 +143,12 @@ changes, then reload the proxy and mint a fresh owner link. Do not run competing
 
 ## Configuration
 
-Edit `<P2_DATA_DIR>/settings.json` as a file; there is no Settings editor UI. Valid changes hot-reload without a
-restart, and in-flight requests keep their configuration. Set the default model and thinking level with
-**Make default for new sessions** in the model picker. `ownerName` (1 to 40 characters, no control characters, `<`
-or `>`; default "Owner") is the name your messages carry from then on; messages already written keep theirs.
+The topbar's Settings button (gear) opens the Settings sheet: Providers, MCP, Environments, Devices, Ports, Voice,
+Logs, Weixin, Scheduled tasks, Language and Theme. `<P2_DATA_DIR>/settings.json` remains the file-level reference;
+valid edits hot-reload without a restart, and in-flight requests keep their configuration. Set the default model and
+thinking level with **Make default for new sessions** in the model picker. `ownerName` (1 to 40 characters, no control
+characters, `<` or `>`; default "Owner") is the name your messages carry from then on; messages already written keep
+theirs.
 `detail` (1 to 4, default 2) is how much of a turn the web chat shows: 1 only the answer, with the thinking, the
 agent's texts and its tool calls on one wheel per turn; 2 the texts too, thinking and calls on wheels between them;
 3 thinking too (collapsed), only runs of tool calls on wheels; 4 thinking in full and each tool call as its own row,
@@ -256,8 +258,8 @@ The member is told at its next work that its last work was stopped. Plugins can 
 work (`DelegationStopped` in `plugins/subagents/contract.worker.ts`); a deleted member's derived copies (the search
 index) are dropped through `MemberRecordsRemoved`, the same way.
 
-The sidebar lists the session; the header's team button opens the Team panel: the members, who is working, and the
-work given out with its state.
+The topbar's team and tasks buttons open the Team panel (side columns `team-sidebar`/`task-sidebar`): the members,
+who is working, and the work given out with its state.
 
 Code mode's one-shot agents (`tools.agent` in a script) are not members: they belong to the script that started them.
 
