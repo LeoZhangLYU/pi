@@ -1,6 +1,6 @@
 # link
 
-Links between hosts and the protocol on them (§3, §22, slices 3a 2b, 4a and 4b): one `Message` type checked after
+Links between hosts and the protocol on them (§3, §22, slices 3a, 3b, 4a and 4b): one `Message` type checked after
 every decode (skipped on trusted links), the codecs that turn it into bytes, opaque parts with their limits and
 compression at the origin, the handshake, the heartbeat, in-order handling of messages waiting for an asynchronous
 inflate, the IPC and WebSocket transports, values with raw byte segments, and errors on the wire.

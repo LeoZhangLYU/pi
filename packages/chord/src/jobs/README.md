@@ -1,8 +1,8 @@
 # jobs
 
-Jobs in memory (§15, slice 5): owned work a call starts that outlives the call, in Durable's sandwich: intent (a
-transaction), run (any effect), finish (a transaction on the current code). Persistence is slice 6, reload rules slice
-7.
+Jobs (§15, slice 5): owned work a call starts that outlives the call, in Durable's sandwich: intent (a
+transaction), run (any effect), finish (a transaction on the current code). A job's runs may persist (slice 6b;
+"Persisted jobs" below) and follow reloads (slice 7b).
 
 ## For apps (`index.ts`)
 
@@ -44,9 +44,10 @@ host.serve(ChatStore, (_, self) => {
 
 - `defineJob(name, { version, args, result, state?, concurrency?, accepts?, persist? })`: `args` closed (every object
   `additionalProperties: false`) and without `bytes()` (`running` carries them); `state` a singleton definition;
-  `concurrency` a positive integer; `accepts` `{ [older version]: { args, result } }`, both functions, checked now and
-  used from slice 7 on; `persist: { resume: "rerun" | "abandon" }` is refused before slice 6. Declarations fail with
-  an `Error` naming the path (`chat.shell.accepts[2]: not an older version`).
+  `concurrency` a positive integer; `accepts` `{ [older version]: { args, result } }`, both functions, checked at
+  declaration and applied to map older runs forwards; `persist: { resume: "rerun" | "abandon" }` for a persisted job
+  ("Persisted jobs" below). Declarations fail with an `Error` naming the path (`chat.shell.accepts[2]: not an older
+  version`).
 - `self.job(Job, { run, finish? })` in an object's factory (not in a facet), once per job name: a `JobHandle`.
   - `start(args, ctx, { key? })`: one transaction on the object's line; resolves with a `Run { id, outcome(ctx) }`
     after the commit. Only a live object takes starts (`not_ready` before, `released` once it ended).

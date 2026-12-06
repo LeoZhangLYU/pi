@@ -549,7 +549,7 @@ Rules:
   app logs the errors `onError` gets and drops them.
 
 Patterns for natives (documentation, nothing to build). Restarting a native with work in flight (R16): a restart
-(reload, slice 7) closes the old native, then opens the new one, one after the other. Two patterns keep in-flight work
+(reload) closes the old native, then opens the new one, one after the other. Two patterns keep in-flight work
 alive:
 
 - **Drain in the background:** `close` detaches the old resource and returns at once; the resource disposes of itself

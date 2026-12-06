@@ -75,9 +75,9 @@ await host.close(context);
 ## Documentation
 
 - [Design](docs/design.md): the target design, the one current statement of every rule; [decisions](docs/decisions.md): the decision log; [slices](docs/slices.md): the build plan and its carry-over.
-- [Plugins and hosts](docs/guide-plugins-hosts/book.md): a tutorial building a notes app with plugins, HTTP and workers; [plugin authoring](docs/plugin-authoring.md): the guide for agents writing plugins.
+- [Tutorial](docs/tutorial/book.md): `Together`, a shared todo app built with the app kit end to end, the code and output blocks checked by `test/examples/61-tutorial/tutorial.test.ts`; the older [hosts and plugins](docs/guide-plugins-hosts/book.md) guide is kept as history; [plugin authoring](docs/plugin-authoring.md): the guide for agents writing plugins.
 - [Examples](test/examples/): runnable references, one topic each. Run from `packages/chord`: `node --conditions=source --experimental-strip-types test/examples/01-objects.ts`.
-- Each layer's README in `src/*/README.md` and `src/node/*/README.md`; the [delta guide](src/delta/README.md): ownership, lifecycle, operation, and replica contracts of `@earendil-works/chord/delta`.
+- Each layer's README in `src/*/README.md` and `src/node/*/README.md` (`src/context`, `src/sqlite`, `src/sync`, `src/telemetry-sqlite`, `src/telemetry-ingest` have none yet); the [delta guide](src/delta/README.md): ownership, lifecycle, operation, and replica contracts of `@earendil-works/chord/delta`.
 
 ## Explicit Context telemetry
 
@@ -103,7 +103,7 @@ await telemetry.startSpan({ name: 'app.request' }, async (span) => {
 
 `withTelemetry(span, context)` derives a new context; it never changes its parent, cancellation, or typed values. `traceIn(options, fn, context)` creates a callback-managed child span, and `fn` receives its derived context. Every context already supports `telemetry.addEvent()` and `telemetry.addLink()`. Values, cancellation, callback results, and rejection identities are preserved. Concurrent calls keep independent parents; there is no ambient current span. `value()`, `ContextKey`, and `withContextValue()` remain supported.
 
-These helpers operate on the standalone `Context` API. They do not yet instrument Chord hosts, methods, or network frames.
+These helpers operate on the standalone `Context` API. Hosts, methods, relays and calls are instrumented (`chord.call`, `chord.method`, `chord.relay` in `src/telemetry.ts`; `HostOptions.telemetry` in `src/host/host.ts`).
 
 ## SQLite telemetry
 

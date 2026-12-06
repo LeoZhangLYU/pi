@@ -76,8 +76,9 @@ within each link's limits, compression at the origin, activation chains and revo
     once, or `[["r", value]]` after an overflow), waiting bindings as one `bound` with every waiting hold; when both
     wait they take turns, state first, so neither a hold that keeps changing nor a stream of new holds starves the
     other.
-  - A live object stays live until it ends, so a hold waiting for its slot never goes back to pending; slice 7's
-    reload adds that.
+  - A live object stays live until it ends, so a hold waiting for its slot never goes back to pending; a bound hold
+    (or one whose `bound` waits for a slot) does when its object no longer shows it live (a reload, a live failure;
+    slice 7b §6), rebinding once the object is live again.
 - **At a relay** nothing is folded, dropped or reset: each upstream `bound`/`state` for an origin is forwarded at once
   and acknowledged upstream when the downstream acknowledges it. A slow tab fills only its own origin's window at each
   worker, whose pending queues fold its commits; other tabs are other origins. A tab served by W workers may have 2W

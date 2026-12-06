@@ -231,6 +231,10 @@ deleted (the slice's spec and code are the record). Moved here from `carry-over.
 
 ### The sync layer (not a slice; when Radius sync is built)
 
+Most of this shipped in 1.5.1 as the experimental `/sync` exports (`src/sync/client.ts`: `uploadSession` with
+ack-then-trim, `pullSession` with one `applyBatch` transaction per chunk (S5), `foldSession`); the session split (S7)
+remains open.
+
 - Upload, acknowledgement and `store.outbox.trim`, epochs, pull-back, the split (S5, S7); a store opened with an
   outbox (decision "The outbox is optional, internal and versioned") starts its sync from an archive.
 - Snapshot reads for large exports on a second SQLite connection (S4), if exports get large.
