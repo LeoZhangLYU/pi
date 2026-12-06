@@ -75,7 +75,7 @@ await host.close(context);
 ## Documentation
 
 - [Design](docs/design.md): the target design, the one current statement of every rule; [decisions](docs/decisions.md): the decision log; [slices](docs/slices.md): the build plan and its carry-over.
-- [Tutorial](docs/tutorial/book.md): `Together`, a shared todo app built with the app kit end to end, the code and output blocks checked by `test/examples/61-tutorial/tutorial.test.ts`; the older [hosts and plugins](docs/guide-plugins-hosts/book.md) guide is kept as history; [plugin authoring](docs/plugin-authoring.md): the guide for agents writing plugins.
+- [Tutorial](docs/tutorial/book.md): `Together`, a shared todo app built with the app kit end to end, the TypeScript, JSON, CSS and output blocks checked by `test/examples/61-tutorial/tutorial.test.ts`; the older [hosts and plugins](docs/guide-plugins-hosts/book.md) guide is kept as history; [plugin authoring](docs/plugin-authoring.md): the guide for agents writing plugins.
 - [Examples](test/examples/): runnable references, one topic each. Run from `packages/chord`: `node --conditions=source --experimental-strip-types test/examples/01-objects.ts`.
 - Each layer's README in `src/*/README.md` and `src/node/*/README.md` (`src/context`, `src/sqlite`, `src/sync`, `src/telemetry-sqlite`, `src/telemetry-ingest` have none yet); the [delta guide](src/delta/README.md): ownership, lifecycle, operation, and replica contracts of `@earendil-works/chord/delta`.
 

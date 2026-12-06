@@ -9,11 +9,11 @@ stats:
   - 1 | worker process per list
   - 0 | restarts for a new theme, a language or an edit
 note: |
-  The app is `packages/chord/test/examples/61-tutorial/`, runnable with the line in its `main.ts`. Every code block
-  below is quoted from its files, and every console output from what its steps print:
+  The app is `packages/chord/test/examples/61-tutorial/`, runnable with the line in its `main.ts`. Every TypeScript,
+  JSON and CSS block below is quoted from its files, and every console output from what its steps print:
   `test/examples/61-tutorial/tutorial.test.ts` fails when a quote or an output drifts. The design is
   `packages/chord/docs/design.md`; where this tutorial says "the rule", design.md has the full statement. The last
-  chapter is about p2, whose code lives outside this repository.
+  chapter is about p2: its blocks quote p2's sources, which live outside this repository and outside that check.
 colophon: Together · first edition · 2026-11-03 · Chord v2 slices 1-13, the app kit, example 61
 ---
 
