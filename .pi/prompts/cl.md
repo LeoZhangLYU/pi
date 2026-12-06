@@ -15,10 +15,8 @@ Audit changelog entries for all commits since the last release.
    git log <tag>..HEAD --oneline
    ```
 
-3. **Read each package's [Unreleased] section:**
-   - packages/ai/CHANGELOG.md
-   - packages/tui/CHANGELOG.md
-   - packages/coding-agent/CHANGELOG.md
+3. **Read each package's [Unreleased] section** in every `packages/*/CHANGELOG.md` that exists (ai, tui,
+   coding-agent, agent, chord, durable, codemode, mcp, schema, telemetry, env).
 
 4. **For each commit, check:**
    - Skip: changelog updates, doc-only changes, release housekeeping

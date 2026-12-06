@@ -113,6 +113,6 @@ base web bundle (`src/web`, `src/api`), contracts and workspace packages need a 
 - Touch: `call("Emulation.setTouchEmulationEnabled", { enabled: true })` and `Input.dispatchTouchEvent`. CDP touch
   emulation has limits: no real long press or OS text selection, no soft keyboard; test those paths by their
   handlers (timers, `pointerdown`).
-- Run them on slayer (`CHROMIUM_BIN=/home/badlogic/.local/bin/chromium-docker`, Node 24) in a scratch clone, never in
-  `~/pi` or `~/p2-live`. Screenshots: `call("Page.captureScreenshot")` at 390×844.
+- Run them on slayer (`CHROMIUM_BIN=/home/badlogic/.local/bin/chromium-docker`) in a scratch clone (not the running
+  checkout). Screenshots: `call("Page.captureScreenshot")` at 390×844.
 - Before reporting: `npm run check` in `apps/p2` (tsc clean, Biome 0 diagnostics).

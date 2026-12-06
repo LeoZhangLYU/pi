@@ -17,8 +17,8 @@ Before anything else, load the local files:
    ```bash
    source apps/p2/release.local.env
    ```
-   It sets `P2_RELEASE_HOST`, `P2_RELEASE_ROOT` and `P2_DOMAIN`. The script has **no defaults**; missing variables are an
-   error, not something to guess.
+   It sets `P2_RELEASE_HOST` and `P2_RELEASE_ROOT` (both required, the script has no defaults for them);
+   `P2_RELEASE_KEEP` defaults to 5. `P2_DOMAIN` is not read by the script.
 
 If either file is missing, stop and ask the owner for them. Never write the host's address, the domain or the data
 directory into a committed file, a commit message or a PR description. The repo is public.
