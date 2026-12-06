@@ -495,7 +495,7 @@ validation and copies the v2 kernel added around Delta.
   jobs; registries; reload and rollout; telemetry). Per layer: a one-page spec with data flow, cost per hop, a line
   budget, footguns and what is reused, approved by the owner; a minimal build with counting and GC tests; a cleanup
   loop with fresh reviewers and the owner until he is happy; only then the next layer. Target: 6–7k lines without
-  tests. The handoff for continuing after a compaction is `apps/p2/docs/p3-handoff.md`.
+  tests. The handoff for continuing after a compaction is `apps/p3/docs/handoff.md`.
 
 ## Review round 2: decided items
 
