@@ -37,6 +37,7 @@ import { getModel } from "@earendil-works/pi-ai";
 import {
   createAgentSession,
   DefaultResourceLoader,
+  getAgentDir,
   ModelRuntime,
   SessionManager,
   SettingsManager,
@@ -53,6 +54,8 @@ const { session } = await createAgentSession({ model, thinkingLevel: "high", mod
 
 // Modify prompt
 const loader = new DefaultResourceLoader({
+  cwd: process.cwd(),
+  agentDir: getAgentDir(),
   systemPromptOverride: (base) => `${base}\n\nBe concise.`,
 });
 await loader.reload();
@@ -75,6 +78,8 @@ const customRuntime = await ModelRuntime.create({
 await customRuntime.setRuntimeApiKey("anthropic", process.env.MY_KEY!);
 
 const resourceLoader = new DefaultResourceLoader({
+  cwd: process.cwd(),
+  agentDir: "/tmp/my-agent",
   systemPromptOverride: () => "You are helpful.",
   extensionFactories: [myExtension],
   skillsOverride: () => ({ skills: [], diagnostics: [] }),
@@ -110,7 +115,7 @@ await session.prompt("Hello");
 | `cwd` | `process.cwd()` | Working directory |
 | `agentDir` | `~/.pi/agent` | Config directory |
 | `model` | From settings/first available | Model to use |
-| `thinkingLevel` | From settings/"off" | off, low, medium, high |
+| `thinkingLevel` | From settings/"medium" | off, minimal, low, medium, high, xhigh, max |
 | `tools` | `["read", "bash", "edit", "write"]` built-ins | Allowlist tool names across built-in, extension, and custom tools |
 | `customTools` | `[]` | Additional tool definitions |
 | `resourceLoader` | DefaultResourceLoader | Resource loader for extensions, skills, prompts, themes, and context files |

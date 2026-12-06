@@ -42,6 +42,7 @@ For isolation setup and limitations, see [Run Pi in an isolated environment](../
 | `minimal-mode.ts` | Override built-in tool rendering for minimal display (only tool calls, no output in collapsed mode) |
 | `truncated-tool.ts` | Wraps ripgrep with proper output truncation (50KB/2000 lines) |
 | `ssh.ts` | Delegate all tools to a remote machine via SSH using pluggable operations |
+| `bash-spawn-hook.ts` | Adjusts command, cwd, and env before bash runs via a `spawnHook` on a custom bash tool |
 | `subagent/` | Delegate tasks to specialized subagents with isolated context windows |
 
 ### Commands & UI
@@ -51,6 +52,7 @@ For isolation setup and limitations, see [Run Pi in an isolated environment](../
 | `preset.ts` | Named presets for model, thinking level, tools, and instructions via `--preset` flag and `/preset` command |
 | `plan-mode/` | Claude Code-style plan mode for read-only exploration with `/plan` command and step tracking |
 | `tools.ts` | Interactive `/tools` command to enable/disable tools with session persistence |
+| `commands.ts` | Lists the available slash commands via `pi.getCommands()` with a `/commands` command and source filter |
 | `handoff.ts` | Transfer context to a new focused session via `/handoff <goal>` |
 | `qna.ts` | Extracts questions from last response into editor via `ctx.ui.setEditorText()` |
 | `status-line.ts` | Shows turn progress in footer via `ctx.ui.setStatus()` with themed colors |
@@ -58,14 +60,17 @@ For isolation setup and limitations, see [Run Pi in an isolated environment](../
 | `widget-placement.ts` | Shows widgets above and below the editor via `ctx.ui.setWidget()` placement |
 | `hidden-thinking-label.ts` | Customizes the collapsed thinking label via `ctx.ui.setHiddenThinkingLabel()` |
 | `working-indicator.ts` | Customizes the streaming working indicator via `ctx.ui.setWorkingIndicator()` |
+| `working-message-test.ts` | Sets a custom working message and indicator on session start to verify they persist across loader recreations |
 | `model-status.ts` | Shows model changes in status bar via `model_select` hook |
 | `snake.ts` | Snake game with custom UI, keyboard handling, and session persistence |
+| `space-invaders.ts` | Space Invaders game over `/invaders`, using the Kitty keyboard protocol for smooth movement |
 | `tic-tac-toe.ts` | Tic-tac-toe vs the agent with `executionMode: "sequential"` tools to prevent race conditions on shared cursor state |
 | `send-user-message.ts` | Demonstrates `pi.sendUserMessage()` for sending user messages from extensions |
 | `timed-confirm.ts` | Demonstrates AbortSignal for auto-dismissing `ctx.ui.confirm()` and `ctx.ui.select()` dialogs |
 | `rpc-demo.ts` | Exercises all RPC-supported extension UI methods; pair with [`examples/rpc-extension-ui.ts`](../rpc-extension-ui.ts) |
 | `modal-editor.ts` | Custom vim-like modal editor via `ctx.ui.setEditorComponent()` |
 | `rainbow-editor.ts` | Animated rainbow text effect via custom editor |
+| `border-status-editor.ts` | Custom editor drawing a bordered status line with model, thinking level, context usage, cwd, and git branch |
 | `notify.ts` | Desktop notifications via OSC 777 when agent finishes (Ghostty, iTerm2, WezTerm) |
 | `titlebar-spinner.ts` | Braille spinner animation in terminal title while the agent is working |
 | `summarize.ts` | Summarize conversation with GPT-5.2 and show in transient UI |
@@ -79,6 +84,7 @@ For isolation setup and limitations, see [Run Pi in an isolated environment](../
 | `interactive-shell.ts` | Run interactive commands (vim, htop) with full terminal via `user_bash` hook |
 | `inline-bash.ts` | Expands `!{command}` patterns in prompts via `input` event transformation |
 | `input-transform-streaming.ts` | Skips expensive input preprocessing for mid-stream steering via `streamingBehavior` |
+| `input-transform.ts` | Intercepts user input via the `input` event with prefix shortcuts (e.g. `?quick`) |
 
 ### Git Integration
 
@@ -86,12 +92,15 @@ For isolation setup and limitations, see [Run Pi in an isolated environment](../
 |-----------|-------------|
 | `git-checkpoint.ts` | Creates git stash checkpoints at each turn for code restoration on fork |
 | `auto-commit-on-exit.ts` | Auto-commits on exit using last assistant message for commit message |
+| `git-merge-and-resolve.ts` | Fetches and merges after each turn; on conflicts, hands the agent the conflict blocks to resolve |
 
 ### System Prompt & Compaction
 
 | Extension | Description |
 |-----------|-------------|
 | `pirate.ts` | Demonstrates `systemPromptAppend` to dynamically modify system prompt |
+| `prompt-customizer.ts` | Adds context-aware prompt sections via `systemPromptOptions` without replacing the rendered prompt |
+| `system-prompt-header.ts` | Shows the system prompt length in a status widget via `ctx.getSystemPrompt()` |
 | `claude-rules.ts` | Scans `.claude/rules/` folder and lists rules in system prompt |
 | `custom-compaction.ts` | Custom compaction that summarizes entire conversation |
 | `trigger-compact.ts` | Triggers compaction when context usage exceeds 100k tokens and adds `/trigger-compact` command |
@@ -115,6 +124,7 @@ For isolation setup and limitations, see [Run Pi in an isolated environment](../
 | `message-renderer.ts` | Custom message rendering with colors and expandable details via `registerMessageRenderer` |
 | `entry-renderer.ts` | TUI-only session entry rendering via `appendEntry` and `registerEntryRenderer` |
 | `debug-provider.ts` | Toggle raw provider stream capture with `/debug-provider` and inspect each assistant message in a TUI-only session entry |
+| `provider-payload.ts` | Logs or replaces the provider payload via the `before_provider_request` hook |
 | `event-bus.ts` | Inter-extension communication via `pi.events` |
 
 ### Session Metadata

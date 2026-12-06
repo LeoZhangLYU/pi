@@ -4,6 +4,8 @@ Type `/` in Pi's terminal editor to search the commands available in the current
 
 Extensions, prompt templates, and skills can add commands. The command menu in Pi is therefore the exact reference for the resources loaded in your session.
 
+`/llama` and `/mcp` come from built-in extensions (`llama.cpp` and `mcp`). They are absent when built-in extensions are disabled with `-ne`/`--no-extensions` or by disabling them in `pi config`; `--no-builtin-tools` does not affect them. The `mcp` built-in is replaceable: an extension that registers `/mcp` takes over instead of running alongside it.
+
 ## Models and settings
 
 | Command | Description |
@@ -48,6 +50,7 @@ Review a session before exporting or sharing it. Sessions can contain prompts, t
 | `/trust` | Save a project trust decision for future Pi processes |
 | `/mcp` | Manage MCP servers: sign in, reconnect, enable or disable, and change exposure |
 | `/reload` | Reload keybindings, extensions, skills, templates, themes, and context files |
+| `/debug` | Write the rendered terminal lines and current session messages to `pi-debug.log` in the agent directory |
 | `/hotkeys` | Show active keyboard shortcuts |
 | `/changelog` | Show changelog entries |
 | `/quit` | Quit Pi |
