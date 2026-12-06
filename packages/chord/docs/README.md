@@ -1,6 +1,6 @@
 # Chord docs
 
-Documents for `@earendil-works/chord`; the package starts at [the README](../../README.md). This directory holds the
+Documents for `@earendil-works/chord`; the package starts at [the README](../README.md). This directory holds the
 current references and, kept as history, the specs, proposals and explainers that led to them.
 
 ## Current references
