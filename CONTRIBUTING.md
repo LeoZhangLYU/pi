@@ -68,11 +68,11 @@ Both must pass.
 
 Do not edit `CHANGELOG.md`. Changelog entries are added by maintainers.
 
-If you are adding a new provider to `packages/ai`, see `AGENTS.md` for required tests.
+If you are adding a new provider to `packages/ai`, see `.pi/skills/add-llm-provider.md` for required tests.
 
 ## Questions?
 
-Ask on [Discord](https://discord.com/invite/nKXTsAcmbT).
+Ask on [Discord](https://discord.com/invite/3cU7Bz4UPx).
 
 ## FAQ
 

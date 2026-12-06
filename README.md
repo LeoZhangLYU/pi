@@ -82,6 +82,10 @@ This monorepo contains the Pi CLI and its supporting libraries.
 | **[@earendil-works/pi-agent-core](packages/agent)** | Agent runtime with tool calling and state management |
 | **[@earendil-works/pi-coding-agent](packages/coding-agent)** | Interactive coding agent CLI |
 | **[@earendil-works/pi-tui](packages/tui)** | Terminal UI library with differential rendering |
+| **[@earendil-works/pi-schema](packages/schema)** | JSON Schema validation without `eval`: drafts 2020-12 and 7, compiled into plain closures |
+| **[@earendil-works/pi-codemode](packages/codemode)** | Sandboxed JavaScript execution where the only capability is calling injected tools |
+| **[@earendil-works/pi-mcp](packages/mcp)** | Standalone Model Context Protocol client for pi and other applications |
+| **[@earendil-works/pi-env](packages/env)** | Remote execution environments for Pi Durable: a small daemon deployed over SSH and its ExecutionEnv client |
 
 `apps/p2` is not published: it is an experimental, self-hosted web UI for a Durable agent, built from Chord plugins.
 Its agent works with a persistent team (an HR manager that hires managers and executors, with delegations, stops,
@@ -174,7 +178,7 @@ The archive includes release model data and native prebuilds. `--offline-model-d
 
 We treat npm dependency changes as reviewed code changes.
 
-- Direct external dependencies are pinned to exact versions. Internal workspace packages remain version-ranged.
+- Direct dependencies are pinned to exact versions, internal workspace packages included.
 - `.npmrc` sets `save-exact=true` and `min-release-age=2` to avoid same-day dependency releases during npm resolution.
 - `package-lock.json` is the dependency ground truth. Pre-commit blocks accidental lockfile commits unless `PI_ALLOW_LOCKFILE_CHANGE=1` is set.
 - `npm run check` verifies pinned direct deps, native TypeScript import compatibility, and the generated coding-agent install lock.
