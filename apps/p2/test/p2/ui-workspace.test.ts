@@ -39,8 +39,9 @@ describe("workspace and terminal structural parity", { skip: !browserTests }, ()
 	async function open(width: number, height: number) {
 		await browser.metrics(width, height);
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${id}`);
+		// The session's topbar shows its location (the title went with the sidebar): the workspace is that session's.
 		await browser.wait(
-			`document.querySelector('.topbar h1')?.textContent==='Workspace parity' && !document.querySelector('.offline')`,
+			`document.querySelector('.title-cwd')?.textContent.trim()===${JSON.stringify(fixture.workspace)} && !document.querySelector('.offline')`,
 		);
 		if (await browser.evaluate<boolean>(`Boolean(document.querySelector('.workspace'))`))
 			await browser.click('button[aria-label="Close workspace"]');
@@ -76,7 +77,6 @@ describe("workspace and terminal structural parity", { skip: !browserTests }, ()
 			`[...document.querySelectorAll('.workspace-name')].some(e=>e.textContent==='new-visible.txt')`,
 		);
 		await browser.metrics(1600, 900);
-		await browser.click('button[aria-label="Collapse sidebar"]');
 		await browser.evaluate(
 			`[...document.querySelectorAll('.workspace-row')].find(e=>e.querySelector('.workspace-name')?.textContent==='guide.md').classList.add('test-desktop-file')`,
 		);
@@ -109,24 +109,27 @@ describe("workspace and terminal structural parity", { skip: !browserTests }, ()
 		await browser.metrics(390, 844);
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${id}`);
 		await browser.wait(
-			`document.querySelector('.topbar h1')?.textContent==='Workspace parity' && !document.querySelector('.offline')`,
+			`document.querySelector('.title-cwd')?.textContent.trim()===${JSON.stringify(fixture.workspace)} && !document.querySelector('.offline')`,
 		);
 		if (await browser.evaluate<boolean>(`Boolean(document.querySelector('.workspace'))`))
 			await browser.click('button[aria-label="Close workspace"]');
 		await browser.click(".topbar button[aria-label=Terminal]");
 		await browser.wait(`document.querySelector('.workspace .terminal')`);
 		assert.equal(await browser.evaluate<number>(`document.querySelectorAll('.terminal-input').length`), 1);
+		// The side terminal's strip carries the hide control too (`TerminalView`'s `onHide`).
 		assert.equal(
 			await browser.evaluate<number>(
 				`document.querySelectorAll('.terminal-tabs button[aria-label="Hide terminal"]').length`,
 			),
-			0,
+			1,
 		);
 		await browser.click('button[aria-label="Extra keys"]');
 		await browser.wait(`document.querySelector('.terminal-keys')`);
 		await browser.click('button[aria-label="Move terminal to the bottom"]');
 		await browser.wait(`document.querySelector('.terminal-panel .terminal')`);
 		await browser.click('button[aria-label="Hide terminal"]');
-		await browser.wait(`!document.querySelector('.terminal-panel')`);
+		await browser.wait(
+			`!document.querySelector('.terminal-panel') && !document.querySelector('.workspace .terminal')`,
+		);
 	});
 });

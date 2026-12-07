@@ -66,11 +66,15 @@ describe("sheet parity", { skip: !browserTests }, () => {
 		await wait(selector);
 		await evaluate(`${selector}.click()`);
 	};
+	const openSettings = async () => {
+		// The topbar's Settings button opens the sheet; after a Back that closed only the sheet above it, it is already there.
+		if (!(await evaluate<boolean>(`Boolean(document.querySelector('[role=dialog][aria-label=Settings]'))`))) {
+			await evaluate(`document.querySelector('button[aria-label=Settings]').click()`);
+			await wait(`document.querySelector('[role=dialog][aria-label=Settings]')`);
+		}
+	};
 	const openProviders = async () => {
-		await evaluate(`document.querySelector('button[aria-label=Sessions]').click()`);
-		await wait(`[...document.querySelectorAll('button')].some(e=>e.textContent==='Settings')`);
-		await evaluate(`[...document.querySelectorAll('button')].find(e=>e.textContent==='Settings').click()`);
-		await wait(`document.querySelector('[role=dialog][aria-label=Settings]')`);
+		await openSettings();
 		await evaluate(`[...document.querySelectorAll('button')].find(e=>e.textContent==='Providers').click()`);
 		await wait(`document.querySelector('[role=dialog][aria-label=Providers] .row-button')`);
 		await evaluate(`document.querySelector('[role=dialog][aria-label=Providers] .row-button').click()`);
@@ -157,8 +161,7 @@ describe("sheet parity", { skip: !browserTests }, () => {
 			// Mobile): one more Back closes the sheet instead of showing an identical list.
 			await evaluate("history.back()");
 			await wait(`!document.querySelector('[role=dialog][aria-label=Providers]')`);
-			await evaluate(`document.querySelector('button[aria-label=Sessions]').click()`);
-			await wait(`[...document.querySelectorAll('button')].some(e=>e.textContent==='Providers')`);
+			await openSettings();
 			await evaluate(`[...document.querySelectorAll('button')].find(e=>e.textContent==='Providers').click()`);
 			await wait(`document.querySelector('[role=dialog][aria-label=Providers] .row-button')`);
 			await evaluate(`document.querySelector('[role=dialog] .row-button').click()`);
@@ -185,10 +188,7 @@ describe("sheet parity", { skip: !browserTests }, () => {
 			deviceScaleFactor: 1,
 			mobile: false,
 		});
-		await evaluate(`document.querySelector('button[aria-label=Sessions]').click()`);
-		await wait(`[...document.querySelectorAll('button')].some(e=>e.textContent==='Settings')`);
-		await evaluate(`[...document.querySelectorAll('button')].find(e=>e.textContent==='Settings').click()`);
-		await wait(`document.querySelector('[role=dialog][aria-label=Settings]')`);
+		await openSettings();
 		await evaluate(`[...document.querySelectorAll('button')].find(e=>e.textContent==='Environments').click()`);
 		await wait(`document.querySelector('[role=dialog][aria-label=Environments] .empty-note')`);
 		await click("Add environment");

@@ -1,8 +1,8 @@
-// Phone gestures with touch, before and after a live plugin reload (dev mode, as the owner's phone runs p2): the drawer
-// opens with a swipe on the chat and closes with one on the drawer (drawer-swipe.ts), a drag on a settled wheel rolls
-// it through its steps (elanor-extra/ticker.tsx, drum.ts), and the activity sheet closes when its top edge is swiped
-// down (sheet-swipe.ts). A reload replaces the objects the page holds, or the page itself when web code changed; a
-// reloaded page may restore a route whose open sheet its new code no longer shows. Every gesture must work after each.
+// Phone gestures with touch, before and after a live plugin reload (dev mode, as the owner's phone runs p2): a drag on
+// a settled wheel rolls it through its steps (elanor-extra/ticker.tsx, drum.ts), and the activity sheet closes when its
+// top edge is swiped down (sheet-swipe.ts). (The drawer's swipe, drawer-swipe.ts, went with the drawer in 5b9342470.)
+// A reload replaces the objects the page holds, or the page itself when web code changed; a reloaded page may restore a
+// route whose open sheet its new code no longer shows. Every gesture must work after each.
 
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -73,28 +73,6 @@ describe("phone gestures across a live plugin reload", { skip: !browserTests }, 
 			"document.querySelector('[data-testid=activity][data-state=done]') && !document.querySelector('.offline')",
 		);
 		await sleep(300);
-		// The drawer: a swipe toward the inline end on the chat opens it, one back on the drawer closes it.
-		// Start where the chat itself is under the finger: the activity wheel owns horizontal drags.
-		const start = await browser.evaluate<{ x: number; y: number } | null>(
-			`(() => {
-				const main = document.querySelector('main');
-				for (let y = 100; y < innerHeight - 120; y += 16) {
-					const e = document.elementFromPoint(60, y);
-					if (e && main.contains(e) && !e.closest('.activity-ticker') && !e.closest('input, textarea, select, [contenteditable]'))
-						return { x: 60, y };
-				}
-				return null;
-			})()`,
-		);
-		assert.ok(start, `${when}: a chat spot for the drawer swipe`);
-		await drag(start.x, start.y, start.x + 270, start.y);
-		await browser
-			.wait("document.querySelector('.app.drawer-open') && !document.querySelector('.drawer').style.transform")
-			.catch(() => assert.fail(`${when}: the swipe opens the drawer`));
-		await drag(300, 400, 20, 400);
-		await browser
-			.wait("!document.querySelector('.app.drawer-open') && !document.querySelector('.drawer').style.transform")
-			.catch(() => assert.fail(`${when}: the swipe closes the drawer`));
 		// The wheel: a drag down on a settled wheel rolls it back toward its first step, a drag up toward its summary.
 		const face = "document.querySelector('[data-testid=activity] .el-ticker-item[data-current]')?.textContent";
 		const first = await browser.evaluate<boolean>(
@@ -166,7 +144,7 @@ describe("phone gestures across a live plugin reload", { skip: !browserTests }, 
 		writeFileSync(settings, JSON.stringify(base));
 		await browser.evaluate("location.reload()");
 		await browser.wait("document.querySelector('[data-testid=activity][data-state=done]')");
-		// Nothing shows the layer: the drawer does not wait for it, and it leaves the route (Back stays one step).
+		// Nothing shows the layer: the page does not wait for it, and it leaves the route (Back stays one step).
 		assert.equal(await browser.evaluate<boolean>(`!${sheet}`), true);
 		await gestures("after a reload that dropped the open sheet's row");
 		await browser.wait("history.state?.route?.layers?.length === 0");

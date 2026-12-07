@@ -167,13 +167,9 @@ describe("Pi Mobile UI regressions", { skip: !browserTests }, () => {
 		if (profile) rmSync(profile, { recursive: true, force: true });
 	});
 
-	it("opens Providers in the viewport after closing the translated phone drawer", async () => {
+	it("opens Providers in the viewport after closing Settings on a phone", async () => {
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/`);
-		await browser.evaluate('document.querySelector("button[aria-label=Sessions]").click()');
-		await browser.wait('[...document.querySelectorAll("button")].some(button => button.textContent === "Settings")');
-		await browser.evaluate(
-			'[...document.querySelectorAll("button")].find(button => button.textContent === "Settings").click()',
-		);
+		await browser.evaluate('document.querySelector("button[aria-label=Settings]").click()');
 		await browser.wait('Boolean(document.querySelector("[role=dialog][aria-label=Settings]"))');
 		await browser.wait('[...document.querySelectorAll("button")].some(button => button.textContent === "Providers")');
 		await browser.evaluate(
@@ -185,9 +181,9 @@ describe("Pi Mobile UI regressions", { skip: !browserTests }, () => {
 			'[...document.querySelector("[role=dialog][aria-label=Providers]").getAnimations()].every(animation => animation.playState === "finished")',
 		);
 		const visible = await browser.evaluate<boolean>(
-			'(() => { const sheet = document.querySelector("[role=dialog][aria-label=Providers]"); const rect = sheet.getBoundingClientRect(); return !sheet.closest(".drawer") && rect.left >= 0 && rect.right <= 390 && rect.bottom <= 844; })()',
+			'(() => { const sheet = document.querySelector("[role=dialog][aria-label=Providers]"); const rect = sheet.getBoundingClientRect(); return rect.left >= 0 && rect.right <= 390 && rect.bottom <= 844; })()',
 		);
-		assert(visible, "the Providers dialog must not be inside the off-screen drawer");
+		assert(visible, "the Providers dialog must fit the phone viewport");
 		await browser.evaluate(
 			'document.querySelector("[role=dialog][aria-label=Providers] button[aria-label=Close]").click()',
 		);
@@ -195,11 +191,7 @@ describe("Pi Mobile UI regressions", { skip: !browserTests }, () => {
 
 	it("opens Devices with sign-out only, and no token for another machine", async () => {
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/`);
-		await browser.evaluate('document.querySelector("button[aria-label=Sessions]").click()');
-		await browser.wait('[...document.querySelectorAll("button")].some(button => button.textContent === "Settings")');
-		await browser.evaluate(
-			'[...document.querySelectorAll("button")].find(button => button.textContent === "Settings").click()',
-		);
+		await browser.evaluate('document.querySelector("button[aria-label=Settings]").click()');
 		await browser.wait('Boolean(document.querySelector("[role=dialog][aria-label=Settings]"))');
 		await browser.wait('[...document.querySelectorAll("button")].some(button => button.textContent === "Devices")');
 		await browser.evaluate(
@@ -393,8 +385,8 @@ describe("Pi Mobile UI regressions", { skip: !browserTests }, () => {
 		);
 		for (let attempt = 0; attempt < 2; attempt++) {
 			await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${session.id}`);
-			await browser.wait(`Boolean(document.querySelector('button[aria-label="Workspace files and changes"]'))`);
-			await browser.evaluate(`document.querySelector('button[aria-label="Workspace files and changes"]').click()`);
+			await browser.wait(`Boolean(document.querySelector('button[aria-label="Workspace"]'))`);
+			await browser.evaluate(`document.querySelector('button[aria-label="Workspace"]').click()`);
 			await browser.wait(
 				`[...document.querySelectorAll('.workspace-row')].some(button => button.querySelector('.workspace-name')?.textContent === 'visible.txt')`,
 			);
@@ -434,11 +426,7 @@ describe("Pi Mobile UI regressions", { skip: !browserTests }, () => {
 			).status,
 			403,
 		);
-		await browser.evaluate('document.querySelector("button[aria-label=Sessions]").click()');
-		await browser.wait('[...document.querySelectorAll("button")].some(button => button.textContent === "Settings")');
-		await browser.evaluate(
-			'[...document.querySelectorAll("button")].find(button => button.textContent === "Settings").click()',
-		);
+		await browser.evaluate('document.querySelector("button[aria-label=Settings]").click()');
 		await browser.wait('Boolean(document.querySelector("[role=dialog][aria-label=Settings]"))');
 		await browser.wait('[...document.querySelectorAll("button")].some(button => button.textContent === "Devices")');
 		await browser.evaluate(
