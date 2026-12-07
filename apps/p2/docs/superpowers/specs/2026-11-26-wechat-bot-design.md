@@ -1,7 +1,8 @@
 # p2 微信 Bot 接入设计
 
 日期：2026-11-26
-状态：设计已确认，待实现
+Status: implemented (`06c1764e3` series; `plugins/wechat`).
+状态：已实现
 
 ## 意图
 

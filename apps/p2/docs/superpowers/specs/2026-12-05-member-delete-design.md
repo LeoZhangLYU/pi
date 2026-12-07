@@ -1,6 +1,7 @@
 # 删除团队成员(staff 的 delete action,连会话记录一起删)
 
-日期:2026-12-05 · 状态:待批准
+Status: implemented (`b122b5e8b`, `0a70612b5`); this supersedes `状态:待批准`.
+日期:2026-12-05 · 状态:已实现
 
 ## 意图与为什么
 

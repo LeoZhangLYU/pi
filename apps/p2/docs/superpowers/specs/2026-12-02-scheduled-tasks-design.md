@@ -1,6 +1,7 @@
 # 定时任务（scheduled tasks）设计
 
-日期：2026-12-02 · 状态：已批准（用户确认“理解是对的，现在继续”）
+Status: implemented (`b28da583f` series; `plugins/schedule`).
+日期：2026-12-02 · 状态：已实现（设计已批准，用户确认“理解是对的，现在继续”）
 
 ## 意图与为什么
 
