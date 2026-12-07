@@ -1,6 +1,6 @@
-// A long conversation in the browser: opening it receives only the newest entries (plugins/chat/window.ts), scrolling
-// up pages in the rest, and switching to another session and back keeps the held view and its pages (a lingering
-// hold, src/runtime/linger.ts): nothing is sent again.
+// A long conversation in the browser: opening it receives only the newest entries (plugins/chat/window.ts) and scrolling
+// up pages in the rest; switching to another session and back keeps the held view and its pages (a lingering hold,
+// src/runtime/linger.ts): nothing is sent again.
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
@@ -63,15 +63,15 @@ describe("long conversation in the browser", { skip: !browserTests }, () => {
 			scroller.dispatchEvent(new Event('scroll'));
 			return document.querySelector('.messages').textContent.includes('module 1 and fix') && !document.querySelector('.earlier');
 		})()`);
-		// Another session and back: the held view and its pages are still there, nothing is sent again. The drawer
-		// lists only the single session, so the switch is the in-app navigation a direct link makes.
+		// Another session and back: the held view and its pages are still there, nothing is sent again. The switch is the
+		// in-app navigation a direct link makes: the sidebar that listed sessions, and the topbar title it set, are gone.
 		const before = await browser.evaluate<number>("window.__received");
 		const go = (id: string) =>
 			`(() => { history.pushState(null, "", "/s/${id}"); window.dispatchEvent(new PopStateEvent("popstate")); })()`;
 		await browser.evaluate(go(other));
-		await browser.wait(`document.querySelector('.topbar h1')?.textContent === 'Other one'`);
+		await browser.wait(`location.pathname==='/s/${other}' && !document.querySelector('.offline')`);
 		await browser.evaluate(go(long));
-		await browser.wait(`document.querySelector('.topbar h1')?.textContent === 'Long one'`);
+		await browser.wait(`location.pathname==='/s/${long}' && document.querySelector('.composer textarea')`);
 		// It opens at the bottom (only the rows near the viewport are rendered); its start is a scroll away.
 		await browser.wait(`(() => {
 			const scroller = document.querySelector('.scroller');
@@ -81,22 +81,5 @@ describe("long conversation in the browser", { skip: !browserTests }, () => {
 		const switched = (await browser.evaluate<number>("window.__received")) - before;
 		assert.ok(switched < 100_000, `switching back received ${switched} characters`);
 		assert.ok(other);
-	});
-
-	it("a search hit opens the conversation at an old message, paging back to it", async () => {
-		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${other}`);
-		await browser.wait(`document.querySelector('.topbar h1')?.textContent === 'Other one'`);
-		await browser.evaluate(
-			`(()=>{const e=document.querySelector('input[type=search]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'module 2 and fix');e.dispatchEvent(new Event('input',{bubbles:true}));})()`,
-		);
-		await browser.wait(
-			`[...document.querySelectorAll('.hit')].some((hit) => hit.textContent.includes('module 2 and fix'))`,
-		);
-		await browser.evaluate(
-			`[...document.querySelectorAll('.hit')].find((hit) => hit.textContent.includes('module 2 and fix')).click()`,
-		);
-		await browser.wait(
-			`[...document.querySelectorAll('[data-entry].flash')].some((element) => element.textContent.includes('module 2 and fix'))`,
-		);
 	});
 });

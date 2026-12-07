@@ -1019,7 +1019,7 @@ Settings sheet's entry list.
   picking an artifact pushes a viewer above the list.
   HTML/SVG use a sandboxed iframe, Markdown/text render safely,
   sent files use the conservative file preview. Nothing opens from a server update. `test/p2/artifacts.test.ts`
-  covers fake-provider publication, versions, independent index, reload/restart, CSP, HEAD and byte limits; `ui-viewers-search.test.ts` the picker and viewers.
+  covers fake-provider publication, versions, independent index, reload/restart, CSP, HEAD and byte limits; `ui-viewers.test.ts` the picker and viewers.
 - **Inline artifacts** (`artifact` tool, `inline: true`): the call's version also renders in the chat, below its
   card in the turn's results, so agents can show diagrams (e.g. SVG sequence diagrams) and small visual results in the chat
   instead of ASCII. `inline` travels only in the result's details (`ArtifactDetails`, `{ ...info, inline: true }`);

@@ -1,6 +1,6 @@
 // Browser: a code mode script's one-shot agent opens from its card's row (read-only view); the team's members are no
 // conversation entries (the main agent is the only one), and the main agent staffs them through the HR manager, their
-// state shown in the Team panel. Fake provider, disposable data.
+// state shown in the team sidebar. Fake provider, disposable data.
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
@@ -15,6 +15,12 @@ import { Browser, browserTests } from "./browser.ts";
 import { type Fixture, holdIn, startFixture, until } from "./helpers.ts";
 
 const SCRIPT = `return await tools.agent({ prompt: 'json {"ok":true}', label: "Check ok", schema: { type: "object" }, tools: [] });`;
+/** The top bar's Team Members button, which toggles the team sidebar (the test IDs are the plugin's own). */
+const TEAM_BUTTON = "[aria-label^='Team Members']";
+/** The team sidebar: a column of its own beside the chat from 1280px, fixed over it below, a sheet-like aside on phones. */
+const TEAM_PANEL = "[data-testid=team-members-panel]";
+/** The Tasks button and its sidebar: the work given out. */
+const TASKS_BUTTON = "[aria-label^='Tasks']";
 const live = (view: ConversationView | null | undefined) => view?.docs["pi.live"] as LiveState | undefined;
 const text = (selector: string) => `document.querySelector(${JSON.stringify(selector)})?.textContent`;
 
@@ -149,19 +155,21 @@ describe("one-shot agents and subagent archiving in the browser", { skip: !brows
 			list.children,
 			(value) => value?.[session]?.find((child) => child.name === "helper")?.archived === true,
 		);
-		// The Team panel shows the state; it is not an entry either.
-		await browser.click("[data-testid=team-button]");
-		await browser.wait(`document.querySelector('#side-dock [data-testid=team-panel]')`);
+		// The team sidebar shows the state; it is not an entry either. The helper is archived, so it waits behind
+		// Show Archived.
+		await browser.click(TEAM_BUTTON);
+		await browser.wait(`document.querySelector(${JSON.stringify(TEAM_PANEL)})`);
+		await browser.click(".show-archived-button");
 		assert.match(
 			String(
 				await browser.evaluate(
-					`[...document.querySelectorAll('[data-testid=team-member]')].find(e=>e.querySelector('strong').textContent==='helper').textContent`,
+					`[...document.querySelectorAll('[data-testid=team-member-archived]')].find(e=>e.querySelector('strong').textContent==='helper').textContent`,
 				),
 			),
 			/Archived/,
 		);
 		await browser.evaluate(
-			`[...document.querySelectorAll('[data-testid=team-member]')].find(e=>e.querySelector('strong').textContent==='helper').click()`,
+			`[...document.querySelectorAll('[data-testid=team-member-archived]')].find(e=>e.querySelector('strong').textContent==='helper').click()`,
 		);
 		assert.equal(await browser.evaluate(`location.pathname`), `/s/${session}`, "a member row goes nowhere");
 		// The HR manager's report of the archive starts a turn of the main agent: the restore must not join it.
@@ -174,8 +182,9 @@ describe("one-shot agents and subagent archiving in the browser", { skip: !brows
 		);
 		await chat.send({ text: "subagent-restore", requestId: "restore-ui" }, BACKGROUND_CONTEXT);
 		await until(list.children, (value) => !value?.[session]?.find((child) => child.name === "helper")?.archived);
+		// Restored, it leaves the archived list for the members'.
 		await browser.wait(
-			`![...document.querySelectorAll('[data-testid=team-member]')].find(e=>e.querySelector('strong').textContent==='helper').textContent.includes('Archived')`,
+			`![...document.querySelectorAll('[data-testid=team-member-archived]')].some(e=>e.querySelector('strong').textContent==='helper') && [...document.querySelectorAll('[data-testid=team-member] strong')].some(e=>e.textContent==='helper')`,
 		);
 		// The HR manager's report of the restore starts a turn of the main agent: it ends before the next test sends.
 		await until(
@@ -188,37 +197,29 @@ describe("one-shot agents and subagent archiving in the browser", { skip: !brows
 		chat.release();
 	});
 
-	it("opens the Team panel docked on wide screens and as a sheet on phones; no row is an entry", async () => {
+	it("opens the team sidebar beside the chat on wide screens and as a sheet on phones; no row is an entry", async () => {
 		await browser.metrics(1280, 900);
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${session}`);
-		await browser.wait(`document.querySelector('[data-testid=team-button]')`);
-		// The panel may have been left open: the button would close it.
-		if (await browser.evaluate(`document.querySelector('[data-testid=team-panel]')!==null`)) {
-			await browser.click("[data-testid=team-button]");
-			await browser.wait(`document.querySelector('[data-testid=team-panel]')===null`);
+		await browser.wait(`document.querySelector(${JSON.stringify(TEAM_BUTTON)})`);
+		// The sidebar may have been left open: the button would close it.
+		if (await browser.evaluate(`document.querySelector(${JSON.stringify(TEAM_PANEL)})!==null`)) {
+			await browser.click(TEAM_BUTTON);
+			await browser.wait(`document.querySelector(${JSON.stringify(TEAM_PANEL)})===null`);
 		}
 		// The team: the HR manager and helper; the scripts' one-shot agents are not members.
-		await browser.wait(`document.querySelector('[data-testid=team-button] span')?.textContent==='2'`);
-		await browser.click("[data-testid=team-button]");
-		await browser.wait(`document.querySelector('#side-dock [data-testid=team-panel]')`);
+		await browser.click(TEAM_BUTTON);
+		// From 1280px it is a grid column of its own, not the side dock.
+		await browser.wait(
+			`document.querySelector(${JSON.stringify(TEAM_PANEL)}) && !document.querySelector('#side-dock ${TEAM_PANEL}')`,
+		);
 		const members = await browser.evaluate<string[]>(
 			`[...document.querySelectorAll('[data-testid=team-member] strong')].map(e=>e.textContent)`,
 		);
 		assert.equal(members[0], "hr", "the HR manager first");
 		assert.deepEqual(members.toSorted(), ["helper", "hr"]);
-		// The work given out, newest first: the HR manager's requests and the members' work, each ended.
-		await browser.wait(`document.querySelector('[data-testid=team-work]')`);
-		const work = await browser.evaluate<{ text: string; status: string }[]>(
-			`[...document.querySelectorAll('[data-testid=team-work]')].map(e=>({text:e.querySelector('strong').textContent,status:e.dataset.status}))`,
-		);
-		assert.ok(work.length > 0);
-		assert.ok(work.some((each) => / main → hr$/.test(each.text)));
-		assert.ok(work.some((each) => / main → helper$/.test(each.text) && each.status === "done"));
-		// Read only: no buttons inside but Close (and the resize handle).
+		// Read only: no buttons inside but Close.
 		assert.equal(
-			await browser.evaluate(
-				`document.querySelectorAll('[data-testid=team-panel] button:not(.side-panel-resize)').length`,
-			),
+			await browser.evaluate(`document.querySelectorAll('${TEAM_PANEL} button:not(.side-panel-resize)').length`),
 			1,
 		);
 		assert.equal(
@@ -227,16 +228,32 @@ describe("one-shot agents and subagent archiving in the browser", { skip: !brows
 			),
 			true,
 		);
-		// On a phone the panel is a sheet (closed first: an open dock would become the sheet over the header).
-		await browser.click(".side-panel button[aria-label=Close]");
-		await browser.wait(`document.querySelector('[data-testid=team-panel]')===null`);
-		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${session}`);
-		await browser.metrics(390, 844);
-		await browser.wait(`document.querySelector('[data-testid=team-button]')`);
-		await browser.click("[data-testid=team-button]");
-		await browser.wait(
-			`document.querySelector('[data-testid=team-panel]') && !document.querySelector('#side-dock [data-testid=team-panel]')`,
+		// The work given out is the Tasks sidebar's: the HR manager's requests and the members' work, newest first.
+		await browser.click(TASKS_BUTTON);
+		await browser.wait(`document.querySelector('[data-testid=team-tasks-panel]')`);
+		const work = await browser.evaluate<{ text: string; status: string }[]>(
+			`[...document.querySelectorAll('[data-testid=team-work]')].map(e=>({text:e.querySelector('strong').textContent,status:e.dataset.status}))`,
 		);
+		assert.ok(work.some((each) => / main → hr$/.test(each.text)));
+		assert.ok(work.some((each) => / main → helper$/.test(each.text) && each.status === "done"));
+		assert.equal(
+			await browser.evaluate(`document.querySelectorAll('.team-members-panel [data-testid=team-work]').length`),
+			0,
+		);
+		await browser.click(".team-tasks-panel button[aria-label=Close]");
+		await browser.wait(`document.querySelector('[data-testid=team-tasks-panel]')===null`);
+		// On a phone it covers the chat like a sheet (fixed over the viewport; no dialog role, it is the plugin's own
+		// aside). Closed first: a 1280px panel is no sheet.
+		await browser.click(".team-members-panel button[aria-label=Close]");
+		await browser.wait(`document.querySelector(${JSON.stringify(TEAM_PANEL)})===null`);
+		await browser.metrics(390, 844);
+		await browser.wait(`document.querySelector(${JSON.stringify(TEAM_BUTTON)})`);
+		await browser.click(TEAM_BUTTON);
+		await browser.wait(
+			`document.querySelector(${JSON.stringify(TEAM_PANEL)}) && getComputedStyle(document.querySelector(${JSON.stringify(TEAM_PANEL)})).position==='fixed'`,
+		);
+		await browser.click(".team-members-panel button[aria-label=Close]");
+		await browser.wait(`document.querySelector(${JSON.stringify(TEAM_PANEL)})===null`);
 		await browser.metrics(1280, 900);
 	});
 });

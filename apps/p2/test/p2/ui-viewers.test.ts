@@ -1,4 +1,4 @@
-// Search hits, explicit versioned previews and sent files use only disposable fake-provider sessions.
+// Explicit versioned previews and sent files use only disposable fake-provider sessions.
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,9 +11,7 @@ import { Sessions } from "../../plugins/sessions/contract.ts";
 import { Browser, browserTests } from "./browser.ts";
 import { type Fixture, holdIn, poll, startFixture, until } from "./helpers.ts";
 
-const input = (selector: string, value: string) =>
-	`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`;
-describe("search, viewers and artifacts", { skip: !browserTests }, () => {
+describe("viewers and artifacts", { skip: !browserTests }, () => {
 	let fixture: Fixture, browser: Browser, id: string;
 	before(async () => {
 		fixture = await startFixture({ web: true });
@@ -29,32 +27,6 @@ describe("search, viewers and artifacts", { skip: !browserTests }, () => {
 	after(async () => {
 		await browser?.close();
 		await fixture?.close();
-	});
-	it("searches titles and messages and opens a message's session", async () => {
-		const owner = fixture.browser(),
-			sessions = await holdIn(owner, Sessions, {}, "owner");
-		const session = await sessions.create({ cwd: fixture.workspace, title: "Search fixture" }, BACKGROUND_CONTEXT),
-			chat = await holdIn(owner, Chat, { session: session.id, conversation: 1 }, "participant");
-		await chat.send({ text: "Unique search needle", requestId: "needle" }, BACKGROUND_CONTEXT);
-		await until(chat.view, (view) => JSON.stringify(view?.entries).includes("Echo: Unique search needle"));
-		await browser.metrics(1280, 900);
-		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${id}`);
-		await browser.wait(
-			`document.querySelector('input[aria-label="Search sessions and messages"]')&&!document.querySelector('.offline')`,
-		);
-		await browser.evaluate(input('input[aria-label="Search sessions and messages"]', "Search fixture"));
-		await browser.wait(`[...document.querySelectorAll('.session-title')].some(e=>e.textContent==='Search fixture')`);
-		await browser.evaluate(input('input[aria-label="Search sessions and messages"]', "Unique search needle"));
-		// A session hit may come first; the message hits follow it.
-		await browser.wait(
-			`[...document.querySelectorAll('.hit')].some((hit)=>hit.textContent.includes('Unique search needle'))`,
-		);
-		await browser.evaluate(
-			`[...document.querySelectorAll('.hit')].find((hit)=>hit.textContent.includes('Unique search needle')).click()`,
-		);
-		await browser.wait(`location.pathname==='/s/${session.id}'`);
-		await browser.evaluate(input('input[aria-label="Search sessions and messages"]', ""));
-		chat.release();
 	});
 	it("lists every immutable artifact version newest first, opens only on a click and returns with Back", async () => {
 		const owner = fixture.browser(),
