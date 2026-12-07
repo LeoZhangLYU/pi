@@ -73,10 +73,11 @@ model choice in `plugins/chat/web.tsx`, the provider login state in `plugins/log
   actions, the login sheet's spinner until the provider's first prompt arrives.
 - **Long work** is a job on the server; the page shows that it runs and how it ended, never a guessed result.
   Session lifecycle operations (`Sessions.operations`: a move, a clone, a fork, an archive) run as jobs; the top bar
-  says "Moving…" from the tap until the move is done, a failed move shows in the toast (a move the busy worker refused
-  too), and its failed operation stays on the session's record with its error and Dismiss (`dismissOperation`).
-  Retry shows "Retrying…" until the worker runs, or its error; "Rebuild search index" (`Search.rebuilds`) shows it
-  running until done or failed; "Save and test" shows "Working…"; `/compact` shows the compaction indicator at once.
+  says "Moving…" from the tap until the move is done, and a failed move shows in the toast (a move the busy worker
+  refused too). Nothing in the web lists the operations or offers `dismissOperation` yet; the failed operation stays
+  on the session's record until a client does. Retry shows "Retrying…" until the worker runs, or its error; "Rebuild
+  search index" (`Search.rebuilds`) shows it running until done or failed; "Save and test" shows "Working…"; a
+  running compaction (automatic or requested) shows its notice at once (`Chat`'s `compactions` state).
 - **Sending** is optimistic: the web's outbox (`plugins/chat/outbox.ts`) shows the message at once (in the queue while
   a run is busy, in the pending area while the conversation connects) and clears the editor; a refused one comes back
   to the editor with its error. A retry after a lost answer reuses the request ID, so it is admitted once.

@@ -18,7 +18,7 @@ been paused since 2026-11-09** (last commit `130ce6dc7`). This directory holds t
 | Path | Role | Date |
 | --- | --- | --- |
 | [docs/status-2026-11-09.md](docs/status-2026-11-09.md) | Latest state of the design; start here | 2026-11-09 |
-| [docs/decisions.md](docs/decisions.md) | The owner's decisions for p3 | 2026-11-01..09 (annotated 2026-12-06) |
+| [docs/decisions.md](docs/decisions.md) | The owner's decisions for p3 | 2026-11-06..09 (annotated 2026-12-06) |
 | [docs/direction-pi-roam.md](docs/direction-pi-roam.md) | Pi Roam direction notes, undecided | 2026-11-09 |
 | [docs/handoff.md](docs/handoff.md) | The 2026-11-06 handoff; superseded by the status | 2026-11-06 |
 | [docs/step-0/](docs/step-0/) | The step-0 skeleton spec (built, with step 0a) | 2026-11-06 |
@@ -35,5 +35,5 @@ been paused since 2026-11-09** (last commit `130ce6dc7`). This directory holds t
 | [docs/coding-flow/](docs/coding-flow/) | A coding-flow walkthrough artifact | 2026-11-08 |
 | [docs/p3-features/](docs/p3-features/) | Meeting prep for p3, moved here from Chord's docs | 2026-11-03 |
 
-`docs/step-0/` and `docs/step-0a/` are linked by path from `packages/chord/docs/slices.md` and
-`packages/chord/docs/decisions.md` — do not move them.
+`docs/step-0a/` is linked by path from `packages/chord/docs/slices.md` and
+`packages/chord/docs/decisions.md` — do not move it.

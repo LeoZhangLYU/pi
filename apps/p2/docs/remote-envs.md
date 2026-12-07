@@ -22,7 +22,7 @@ to local execution when configuration, trust or a connection is unavailable.
 Session groups and the top bar display `gpu:/path`. The catalog stores the raw cwd and a separate `env` field.
 Every conversation works at a location `{ env, cwd }`: the main conversation at the session's; a subagent spawned
 without a cwd follows it; a subagent spawned with a cwd keeps its own, on the environment of the conversation that
-spawned it (its row in the Team panel, bar, workspace header and terminal tabs show `env:/path`). Deleting an environment
+spawned it (the workspace header, the topbar's location button and the terminal tab titles show `env:/path`). Deleting an environment
 lists the sessions using it (working there or with a subagent there, archived ones included) and asks for a
 confirmation while there are any: their history stays, and their tools refuse to run until they move to another
 location (they never fall back to this device). An SSH environment with sandboxes on it is deleted only after them. Editing a valid

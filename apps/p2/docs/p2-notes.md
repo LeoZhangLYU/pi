@@ -346,36 +346,25 @@ The stack and per-area scroll positions persist in this tab's sessionStorage; UR
 - `push`: one step at the tap; `replace`: lateral changes and server/startup corrections. A correction can pass
   its captured route as `replace(next, expected)` so it cannot overwrite a later queued destination.
 - `close`: whole-modal ×/scrim/Escape, or a sheet/file parent; `reset`: workspace tabs, dropping visited files/commits.
-- `closeThenPush`: drawer destinations; `backOrPush`: a child's parent link. Never use browser history directly in
-  plugins. `navigate({ session, conversation })` applies conversation carryover and drawer-close semantics.
-- `openLayer({ kind: "sheet" | "viewer", name, locator? })` pushes plugin screens; footer destinations use
-  `{ fromDrawer: true }`. `closeLayers()` closes their whole stack. Shared sheets and viewers use `useScrollMemory`;
+- `closeThenPush`: destination changes that close open modals (a pick inside a sheet); `backOrPush`: a child's parent
+  link. Never use browser history directly in plugins. `navigate({ session, conversation })` closes the modal layers
+  and carries the open workspace/terminal panels.
+- `openLayer({ kind: "sheet" | "viewer", name, locator? })` pushes plugin screens; `closeLayers()` closes their whole
+  stack. Shared sheets and viewers use `useScrollMemory`;
   custom changing scroll areas should do so too, with a key for the content they display.
 - Android Chromium uses one CloseWatcher while there is a step to undo, without adding history entries or browser
   page-back animation. Other browsers use history entries. With no internal step, system Back leaves the app.
 - Conversation destinations retain the workspace tab and terminal placement, but reset file/commit/search locations
   and never carry the request to start a terminal. Server events never push.
-- **Drawer swipe** (`src/web/drawer-swipe.ts`, phone layout only): with no modal open, a drag toward the inline end
-  (rightward; leftward in RTL) anywhere on the chat column (`main`) drags the drawer open; a drag toward the inline
-  start on the open drawer or scrim drags it closed. Not on the workspace panel, which is full screen above the
-  drawer on phones. A touch is a scroll or a swipe, never both: the browser sends one cancelable `touchmove` after
-  its touch slop and scrolls unless it is cancelled, so the axis is decided on that move (within 35 degrees of
-  horizontal and toward the destination: the drawer owns the touch and cancels every move; otherwise the page keeps
-  it). This needs a non-passive `touchmove` listener; pointer events cannot cancel a scroll. A touch that interrupts
-  a fling has no cancelable moves (Chromium); `touch-action: pan-y pinch-zoom` on `.app`, `.scroller` and
-  `.session-scroll` keeps the browser from panning a flat drag then, and a scroll under such a drag ends it. The
-  drawer follows the finger 1:1; release settles by velocity over the last 100 ms (> 0.3 px/ms), else by half its
-  width, with an ease-out whose duration continues the finger's speed (120 to 320 ms). Inline styles stay until the
-  route has rendered the matching `drawer-open` class. Captured moves do not propagate, so the transcript does not
-  see them. Text fields, `touch-action: none` elements (the terminal, resize handles), horizontal scrollers that can
-  still scroll in the drag's direction, and drags extending a text selection keep their touches. Modeled on Ionic's
-  menu gesture, Framework7's swipe panels and MUI's SwipeableDrawer (no code taken).
+- The route type keeps a `"drawer"` layer kind (`src/web/navigation.ts`) for the removed phone drawer; nothing pushes
+  it. The drawer swipe (`src/web/drawer-swipe.ts`) and the drawer itself were deleted with the sidebar in
+  `5b9342470`; navigation's modal handling still skips any non-sheet/viewer layer.
 
 ## Diagnostics
 
 Failed worker starts now publish `WorkerState.error` through `SessionStatus`, including failures before a process
 could be spawned and fatal bootstrap failures after control readiness. The session view replaces its spinner with
-the error, **Retry** and owner-only **Show logs**; the sidebar marks it **Worker failed**. A failed start stays
+the error, **Retry** and owner-only **Show logs**. A failed start stays
 cached so background references cannot continually respawn it. Owner-only `WorkerControl.restart` (Retry) stops the
 old instance, clears the failure and notice, starts a worker (holding `WorkerBoundary` itself when nothing else holds
 the session) and answers with the outcome: once the worker runs, or rejecting `worker_failed` with why it could not
@@ -390,7 +379,7 @@ so restoring an archive still works without an extra Retry. Archiving stops the 
 suspended until a restore (`resume`) or their release, instead of starting a worker the archive refuses. Workers
 may not read or dismiss notices, or invoke the worker retry control. Dev controls additionally publish their own reload/restart results.
 
-The owner-only `logs` plugin adds **Logs** to `sidebar-foot:logs`. Its sheet selects Server, session workers,
+The owner-only `logs` plugin adds **Logs** to the Settings sheet (slot `sidebar-foot:logs`, a name kept from the removed sidebar). Its sheet selects Server, session workers,
 Terminal host or Dev supervisor, filters text, follows the tail and copies only the visible lines. A `logs` sheet
 locator is the source ID (`session:<id>` for a failed worker); opening it never starts or holds a worker. Source
 changes replace the route, so Back/reload retain the selected worker. A worker cannot acquire `Logs`: the contract
@@ -420,8 +409,8 @@ detached snapshots survive a server restart. The terminal log preload runs befor
 syntax/startup errors are retained too. Focused tests: `logs.test.ts`, `ui-logs.test.ts` and status cases in
 `test-host.test.ts`; the browser regression exercises the original `Unknown p2 plugin: settings` failure, sticky
 startup fencing, the list marker, owner notice, worker-filtered Show logs and recovery through Retry.
-Footer actions wrap so the additional Logs button cannot overflow the
-translated phone drawer and intercept chat taps.
+Footer actions wrap so the additional Logs entry cannot overflow the
+Settings sheet's entry list.
 
 ## Decisions
 
@@ -446,13 +435,16 @@ translated phone drawer and intercept chat taps.
     session's composer, `@` after a token boundary opens a list of the session directory's files and folders (the
     `file-index` plugin, ranked like pi's `@`), and Tab on a path-like token completes it from that directory. While the
     list is open, Enter/Tab apply, the arrows move and Escape closes it, ahead of send and stop; closed, the composer
-    behaves as before. IME composition never opens it. `@pi` (chat mode's mention) is never completed as a file; in chat
-    mode "@pi — mention Pi" comes first. `~`, absolute and `..` paths complete nothing (the hint says so). The
-    new-session composer has none (the session does not exist yet). Pi Mobile has no composer completion; this is the
-    behavior of p2's web UI. Test: `ui-file-completion.test.ts`.
-  - **`enabledModels`** in settings.json: the scoped model cycling Pi Mobile has no key for; the web picker reads it.
-  - **Chat version 3:** `compact`, `abortCompaction`, `reset` (owner), `dequeueOwn` and the `model` state, used by the
-    web chat.
+    behaves as before. IME composition never opens it. (The chat-mode mention helper — `isMentionToken`/
+    `mentionItems` in `src/runtime/completion.ts`, and the "@pi — mention Pi" row — went with chat mode in
+    `ba5a45a10`; the exports remain with no callers.) `~`, absolute and `..` paths complete nothing (the hint says so).
+    The new-session composer has none (the session does not exist yet). Pi Mobile has no composer completion; this is
+    the behavior of p2's web UI. Test: `ui-file-completion.test.ts`.
+  - **`enabledModels`** in settings.json: the scoped model cycling Pi Mobile has no key for. The `Models` contract
+    exposes `enabledModels`/`scopedModels`; no browser code reads them yet (the picker lists every model).
+  - **Chat version 3:** `compact`, `abortCompaction`, `reset` (owner), `dequeueOwn` and the `model` state. The web
+    chat reads the `model` state and renders `compactions` notices; `compact`/`reset`/`dequeueOwn` are currently
+    called by contract tests only.
 
 - **Durable names are p2's.** Documents `p2.subagents`, `p2.agent-run`, `p2.artifacts`; tasks
   `p2.subagent-anchor`, `p2.subagent-reporter`, `p2.team-settle`, `p2.team-stop`, `p2.team-delete`;
@@ -533,12 +525,11 @@ translated phone drawer and intercept chat taps.
   live with the environment the server recorded (worker init value `subagentLocations`, from `ChildStore`), else the
   session's spawn environment (version 1 refused to move a session to another machine while it had them).
   `ChildStore` (state version 2) turns stored rows with an own `cwd` into `location` with the catalog session's
-  environment at its first read and saves them so. UI: the subagent bar ("· in gpu:/path" or "· follows the
-  session"), the sidebar row (own location), the spawn card, the workspace header and terminal tabs (title) show
-  `env:/path`. Envs: deletion is refused and config edits restart
-  workers while any session or subagent location uses the environment (`sessionsUsing`). Sharing: read/write links
-  need the remote confirmation when any of the session's conversations works on a remote environment
-  (`remoteEnvironments`; `Sharing.env` lists them).
+  environment at its first read and saves them so. UI: the subagent's transcript activity card, the workspace header,
+  the topbar's location button and the terminal tab titles show `env:/path`. Envs: deletion is refused and config
+  edits restart workers while any session or subagent location uses the environment (`sessionsUsing`). (Sharing's
+  remote-environment confirmation and `remoteEnvironments` went with sharing, removed in `6c602ac4f`; the owner's
+  tools run with the server's SSH identity wherever a conversation works.)
 - **Session lifecycle operations** (`SessionOperations`, server, a host-lifetime `local` object of the sessions plugin;
   its job runs persist in the server's Chord store `<data>/server/store.sqlite` and run again after a crash, each run
   idempotent): `relocate`, `clone`, `fork` and `archive` answer once their visible effect committed on the server and
@@ -552,8 +543,9 @@ translated phone drawer and intercept chat taps.
   `dismissOperation`: a busy worker refusing a move or a clone, a failed copy (its row archived again, its files
   removed). The agent's `location_move` goes through `SessionMoves.relocate`, which waits for the job and answers the
   refusal (not recorded). Tests: `session-operations.test.ts`, `fork-clone.test.ts`, `relocate.test.ts`. The UI:
-  the web's new session, clone and fork choose the ID and open the session at once; the sidebar rows show running
-  operations and failed ones with Dismiss, the top bar "Moving…" during a move (`docs/optimistic-ui.md`).
+  the web's new session, clone and fork choose the ID and open the session at once, and the top bar says "Moving…"
+  during a move (`docs/optimistic-ui.md`). Nothing in the web renders the operations list or its Dismiss; a failed
+  move shows in the toast, and `dismissOperation` is called by tests only.
 - **Relocation (in place):** `Sessions.relocate` (web Relocate) does not restart a running worker.
   - **Server** (the relocate job; `SessionWorkers.relocate`, serialized with starts, stops and pauses): fences the worker with
     `WorkerBoundary.prepare` (refused while anything runs: "Stop the current run before changing directory", a named
@@ -668,8 +660,8 @@ translated phone drawer and intercept chat taps.
 - **Sheet swipe** (`src/web/sheet-swipe.ts`, phones only, below 700px where sheets are bottom sheets): a downward
   drag on a sheet's top edge (a grip above its header, and the header; both `touch-action: none`) always moves
   it with the finger and fades its scrim; release closes it on a downward fling (> 0.3 px/ms) or past 30% of its
-  height, else it settles back; the route closes when the slide out ends. Owner decision (as iOS's sheets and Elanor's
-  drawer): a drag down in the content pulls the sheet too when the content is at its top; scrolled, it scrolls the
+  height, else it settles back; the route closes when the slide out ends. Owner decision (as iOS's sheets do,
+  and as the since-removed phone drawer did): a drag down in the content pulls the sheet too when the content is at its top; scrolled, it scrolls the
   content, and once that reaches its top the same finger pulls the sheet on (`resume` in drag-gesture.ts: a touch left
   to the page offered again at each move). Fields and `touch-action: none` elements keep their touches; the content
   has no rubber band at its top (`overscroll-behavior-y: none`). Upward pulls give 20%. Both swipes share the drag
@@ -933,10 +925,10 @@ translated phone drawer and intercept chat taps.
   range (idempotent by entry ID). It runs at start and after every commit adding entries (Durable
   `observeCommits`), and retries after an error (server unreachable, reload) from a fresh cursor. The speaker and
   peer-sender blocks are not indexed. Owner-only `Search.rebuildIndex({ session })` (Pi Mobile's) starts a persisted job on `SearchIndex` (stop the worker, reset its entries, scan from a fresh worker; an archived session's starts without resuming its work and stops again) and answers once it started; `Search.rebuilds` shows it running and why it failed (`rebuild-index.test.ts`). Owner-only `Search.search({ query, archived })`: sessions whose title or cwd
-  contains the query (sidebar order) and up to 41 message hits (literal terms, all required) in the archive scope.
+  contains the query and up to 41 message hits (literal terms, all required) in the archive scope.
   Search hits include conversation IDs, and a hit opens that conversation (a subagent's too); default titles derive from the first root user message, explicit titles
-  survive reindexing, and `updatedAt` advances monotonically with indexed activity. The sidebar search box (owner) filters sessions and
-  lists message hits. A deleted team member's rows go through the feed's `forget` (worker variant; the server takes the
+  survive reindexing, and `updatedAt` advances monotonically with indexed activity. No web UI renders search since the
+  sidebar was removed in `5b9342470`; `Search.search` is exercised by tests only. A deleted team member's rows go through the feed's `forget` (worker variant; the server takes the
   session from the principal), and the conversation stays in `search.sqlite`'s `forgotten` table: a page its worker had
   in flight at the delete writes nothing (`SearchDb.index` checks it), and a reset keeps the tombstone (a rebuild scans
   live history, which no longer has the conversation). `search-forget.test.ts` covers both.
@@ -991,7 +983,7 @@ translated phone drawer and intercept chat taps.
   api-key and OAuth flows), which keeps the flow's `login` state (status, the pending prompt, notices; never
   credentials or answers); the service follows it, so `start`, `answer`, `dismiss` and `cancel` (which waits for the
   flow to end) answer with their change shown. `ProviderLogin` admits every owner (local, device-associated,
-  or Radius) and adds the provider list. Web: Providers in the sidebar footer for every
+  or Radius) and adds the provider list. Web: Providers in the Settings sheet's entry list for every
   owner, regardless of browser hostname. Remote flows automatically choose device-code when the provider offers
   it; account selectors remain interactive. Browser-callback flows keep the provider's registered callback URL:
   complete sign-in in the provider tab, then paste the authorization code or final redirect URL. Anthropic shows a
@@ -1020,7 +1012,7 @@ translated phone drawer and intercept chat taps.
   file/artifact viewers; a top-bar counter toggles a list of every version, newest first, in the side panel
   (`SidePanel`, `Route.panel` "artifacts": docked on the right from 700px like a run's activity, which it replaces and
   which replaces it; a sheet on phones). Dragging a docked side panel's left edge resizes it; every side panel shares
-  that width, kept per browser (`p2-side-panel-width`; `useDragSize` in `src/web/drag-size.ts`, which the sidebar,
+  that width, kept per browser (`p2-side-panel-width`; `useDragSize` in `src/web/drag-size.ts`, which the
   workspace and terminal use too). The viewer is a named `Route.layers` entry (Back and sessionStorage restoration);
   picking an artifact pushes a viewer above the list.
   HTML/SVG use a sandboxed iframe, Markdown/text render safely,
@@ -1075,7 +1067,8 @@ translated phone drawer and intercept chat taps.
   facet (an object of lifetime "host") contributes it to `Extensions` and catches up child metadata after relevant commits, retrying
   acknowledged reports on errors/reload. Server `ChildStore` persists the list in `subagents.sqlite`; worker
   generation fences late reports. Owner `Subagents` readers see every session. Reading
-  the list does not start/hold a worker. The sidebar expands children (latest entry first), with working dots;
+  the list does not start/hold a worker. The Team panel lists the team's members (latest activity first), with working
+  dots; one-shot agents are not team members and open from their script's row instead;
   `/s/<id>/c/<conversation>` opens an independent chat, draft and model control. A parent link returns to the root.
   Browser configuration synchronizes the subagent registry via `ConversationConfigured`. Main Stop leaves child
   work running; direct child prompts do not report to the parent. **Tools** (`resolveChoice`/`resolveTools` in
@@ -1095,7 +1088,7 @@ translated phone drawer and intercept chat taps.
   (`ConversationConfigured` records the agent's choosable tools after a browser change). Requirements are looked up
   by name in the worker's `Extensions` (`toolsByName`). `test/p2/subagents.test.ts` covers bad models, configured
   spawn, one report, answer retrieval, configuration, independent history, reload during child work, idle restart,
-  reads, sidebar persistence across server restart, and tools: validation against the caller's tools, the
+  reads, child-list persistence across server restart, and tools: validation against the caller's tools, the
   default with code mode on and off, a script calling a coding tool, `agent` (also with code mode) and MCP tools
   installed after the spawn; `tool-access.test.ts` the resolution rules; `terminal-tool.test.ts` a subagent's script
   opening a window at its own location.
@@ -1256,9 +1249,9 @@ translated phone drawer and intercept chat taps.
   also writes the agent into the `p2.subagents` doc's `oneShots`, keyed by its nested call ID
   (`<script call ID>/c<n>`); the subagents worker reports them as `Child` rows with `kind: "agent"`, `callId`, the
   label as name and `lastEntryId: 0`. Their entries do not wake the report task (no ChildStore write per commit; only
-  the sidebar orders by activity). Read-only: the subagents plugin contributes `ReadOnlyConversations`
+  the Team panel orders by activity). Read-only: the subagents plugin contributes `ReadOnlyConversations`
   (`src/runtime/worker.ts`), which `Chat.send`/`dequeue`/`configure` consult (`forbidden`, "One-shot agents are
-  read-only"); `stop` stays allowed, and `SubagentControl.archive` refuses them. Web: the sidebar skips them; the code
+  read-only"); `stop` stays allowed, and `SubagentControl.archive` refuses them. Web: the Team panel skips them; the code
   mode card's nested `agent` row is a button opening the conversation (`OneShotAgents` context, `src/web/Chat.tsx`);
   the child view shows the `agent` tag and a subagent bar ("One-shot agent of a script · read-only · Tools: …") with
   Stop while it works, the scroll-to-bottom button (otherwise carried by the composer), and no composer or model
@@ -1268,18 +1261,20 @@ translated phone drawer and intercept chat taps.
 - **Subagent archiving:** `archived` on a `p2.subagents` agent, set by the tool's `archive`/`restore` or the
   browser through the worker's `SubagentControl({ session }).archive({ conversation, archived })` (owner). Archiving aborts the conversation first (`setArchived`, shared by both); `send` clears the flag; spawning an
   archived name says so. `status` omits archived agents unless named and adds "N archived (status with a name shows
-  one)." `Child.archived` reaches the sidebar (`ChildStore`), pushed by the worker before `SubagentControl.archive` answers (the tool's changes after their commit): archived
-  children sit behind an **N archived** row per session, open while viewing one. The subagent view now has mobile's
-  bar (Tools, Archive/Restore). Deleting is HR-only (`staff delete`, no browser control); while it runs the member
+  one)." `Child.archived` reaches the Team panel (`ChildStore`), pushed by the worker before `SubagentControl.archive` answers (the tool's changes after their commit): archived
+  children sit behind an **N archived** button per session, shown while viewing them. No UI renders an archive or
+  restore control (the tool is the only production caller; `subagents.test.ts` calls `SubagentControl.archive`
+  directly as an owner client). Deleting is HR-only (`staff delete`, no browser control); while it runs the member
   stays on the roster with " · being deleted" (`roster`, `status`), and its registry entry — so the child list — goes
   only in the delete's terminal commit, the browser seeing it disappear like any removed child.
-  `subagents.test.ts` covers tool archive, status, browser restore/archive-with-abort and send restoring; `ui-agents.test.ts` the bar and the sidebar row.
+  `subagents.test.ts` covers tool archive, status, browser restore/archive-with-abort and send restoring; `ui-agents.test.ts` the Team panel rows and the archived view.
 - **Subagent cwd** (port of Pi Mobile 24e3fccdd; see **Agent locations**): `spawn` takes `cwd` (description and errors
   verbatim), an existing directory resolved relative to the caller's cwd through the caller's environment
   (`absolutePath`, `canonicalPath`, `fileInfo` must be a directory; else "cwd X is not an existing directory."),
   configured as the child's `pi.agent` cwd and stored as `location: { env: the caller's environment, cwd }` on its
   `p2.subagents` agent (fixed; any other action with a cwd: "Only spawn takes a cwd."). Spawn details carry `cwd`
-  and, on a remote environment, `env`; `status` shows "· in env:/path"; `Child.location` reaches the sidebar list
+  and, on a remote environment, `env`; `status` shows "· in env:/path"; `Child.location` reaches the Team panel's
+  child list
   (`ChildStore`). The Harness (`src/runtime/worker.ts`) gives Durable each conversation's environment at its location
   (`Harness.environments`: one machine per environment, one environment per directory, all cleaned up with the
   session's). `WorkspaceBackend` opens at the viewed conversation's location, and uploads write through
@@ -1293,15 +1288,15 @@ translated phone drawer and intercept chat taps.
   argument). No timing assumption: the worker passes `serveHarness` a promise resolved once `host.load` has
   installed every plugin, the Harness awaits it, then gets the provider and awaits its activation; an unserved type
   (`unknown_type`) then means no followers and no own locations. Nothing resolves against the process cwd. Web: the
-  subagent bar adds " · in <location>", the spawn card "cwd <relative>" (`env:/path` remotely), and the transcript's
-  paths and the workspace panel use the child's cwd.
+  subagent tool's activity card shows the spawn's `cwd <relative>` (`env:/path` remotely), and the workspace panel
+  uses the viewed conversation's cwd. (The `inLocation`/`followsSession` message keys have no rendering component.)
   Tests: `subagents.test.ts` (missing/file/relative cwd, listing, status, bash pwd, per-conversation workspace list
   and upload), `relocate.test.ts` (following vs own after a move), `subagent-cwd.test.ts` (a stale foreign cwd fixed
   on restart), `harness-cwd.test.ts` (a provider installed late and activating slowly still moves followers before
   the Harness is live; version 1 own cwds placed; without a provider only the root moves), `envs.test.ts` (real sshd:
   a cwd-less subagent's bash in the remote cwd, after moving local and back; an own local location kept),
-  `workspace-environment.test.ts` (linked worktree index watch), `ui-agents.test.ts` (bar, card, sidebar row,
-  workspace panel).
+  `workspace-environment.test.ts` (linked worktree index watch), `ui-agents.test.ts` (the Team panel rows, the
+  one-shot agent view, the workspace panel).
 - **Code mode setting (owner decision, differs from Pi Mobile):** `settings.json` accepts Pi Mobile's `codemode`
   boolean, but p2 defaults it to on (mobile: off). `false` uninstalls the `codemode` extension live in every worker
   without unloading the plugin: the worker's `WorkerModels` exposes its current settings, and the codemode facet
@@ -1419,9 +1414,10 @@ translated phone drawer and intercept chat taps.
   asks again after a page that grew the loaded history (`history.size`, the transcript's item count), not only after
   one that added rows. Before, a long turn could leave only its row under "Earlier messages", with nothing to scroll.
   `ui-mobile-fixes.test.ts` covers it.
-- **Security limits (as Pi Mobile):** for static UI requests, the installable app's `public/` files, the bundle
-  manifest and files of the current or briefly retained bundle generations are public (`src/hosts/web.ts`); other
-  web-host paths need the owner. Authorized plugin routes keep their own checks.
+- **Security limits (as Pi Mobile):** for static UI requests, only the installable app's `public/` files (manifest,
+  icons, `sw.js`: `PUBLIC_FILES` in `src/hosts/web.ts`) are served without signing in, and not to another site's
+  page; the bundle manifest and bundle files and every other web-host path need the owner (`src/hosts/server.ts`).
+  Authorized plugin routes keep their own checks.
   Raw filesystem source paths are never served directly; bundle source maps are available as bundle files. `/chord`
   sockets (`src/hosts/socket-limits.ts`): frames up to 1 MiB (Chord's part limit too), no limit on calls in progress (owner decision:
   Chord v2 has none), more than 4 MiB unsent output beyond the frame being sent
@@ -1431,7 +1427,8 @@ translated phone drawer and intercept chat taps.
 - **Reuse** of apps/mobile: none. Adapted implementations live beside their plugins; shared backend helpers live
   in `src/runtime`, shared browser code in `src/web`. p2 is an independent npm workspace with pinned dependencies.
   `src/web/style.css` is a copy of mobile's stylesheet; terminal and environment styles live beside their plugins.
-  Web tests verify public bundle files and rejection of raw backend, mobile and private-data paths.
+  Web tests verify the installable app's public files and the refusal of everything else (the page, the bundle,
+  raw backend, mobile and private-data paths) without signing in.
 - **Pi Mobile UI parity:** the web UI copies Pi Mobile's components, markup and styles; native Chord
   locators/references, leases, permission checks and byte channels replace mobile's transport (no mobile imports, no
   protocol compatibility client). Not exercised against live services: real terminal programs/SSH without a

@@ -24,7 +24,7 @@ p2 lives in `earendil-works/pi` at `apps/p2` and keeps the name p2.
 
 | Where | What | Port | Data |
 | --- | --- | --- | --- |
-| Phone (Termux, Node 26) | p2, the daily driver; Pi Mobile's sessions were imported when it replaced Pi Mobile | 8787 | `~/.pi/p2` |
+| Phone (Termux) | p2, the daily driver; Pi Mobile's sessions were imported when it replaced Pi Mobile | 8787 | `~/.pi/p2` |
 | slayer (`slayer.marioslab.io`) | p2 in dev mode, public at https://p2.mariozechner.at | 8788 | `~/.pi/p2` (test data) |
 
 Done: everything Pi Mobile did (checked by a four-part audit; what differs on purpose is under Decisions in
