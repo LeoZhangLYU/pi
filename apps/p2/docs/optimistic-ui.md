@@ -77,7 +77,8 @@ model choice in `plugins/chat/web.tsx`, the provider login state in `plugins/log
   refused too). Nothing in the web lists the operations or offers `dismissOperation` yet; the failed operation stays
   on the session's record until a client does. Retry shows "Retrying…" until the worker runs, or its error; "Rebuild
   search index" (`Search.rebuilds`) shows it running until done or failed; "Save and test" shows "Working…"; a
-  running compaction (automatic or requested) shows its notice at once (`Chat`'s `compactions` state).
+  running compaction (automatic or requested) shows its notice at once (the transcript's `compactions`, rendered by
+  `src/web/Chat.tsx`).
 - **Sending** is optimistic: the web's outbox (`plugins/chat/outbox.ts`) shows the message at once (in the queue while
   a run is busy, in the pending area while the conversation connects) and clears the editor; a refused one comes back
   to the editor with its error. A retry after a lost answer reuses the request ID, so it is admitted once.

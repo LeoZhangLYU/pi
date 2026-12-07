@@ -443,8 +443,9 @@ Settings sheet's entry list.
   - **`enabledModels`** in settings.json: the scoped model cycling Pi Mobile has no key for. The `Models` contract
     exposes `enabledModels`/`scopedModels`; no browser code reads them yet (the picker lists every model).
   - **Chat version 3:** `compact`, `abortCompaction`, `reset` (owner), `dequeueOwn` and the `model` state. The web
-    chat reads the `model` state and renders `compactions` notices; `compact`/`reset`/`dequeueOwn` are currently
-    called by contract tests only.
+    chat reads the `view` and `stats` states (the model chip shows `view.docs["pi.agent"]`) and renders the
+    transcript's `compactions` notices; `compact`/`abortCompaction`/`reset`/`dequeueOwn` and the `model` state are
+    currently called by contract tests only (the model chip shows the agent's model from the view, not `Chat.model`).
 
 - **Durable names are p2's.** Documents `p2.subagents`, `p2.agent-run`, `p2.artifacts`; tasks
   `p2.subagent-anchor`, `p2.subagent-reporter`, `p2.team-settle`, `p2.team-stop`, `p2.team-delete`;
@@ -543,9 +544,10 @@ Settings sheet's entry list.
   `dismissOperation`: a busy worker refusing a move or a clone, a failed copy (its row archived again, its files
   removed). The agent's `location_move` goes through `SessionMoves.relocate`, which waits for the job and answers the
   refusal (not recorded). Tests: `session-operations.test.ts`, `fork-clone.test.ts`, `relocate.test.ts`. The UI:
-  the web's new session, clone and fork choose the ID and open the session at once, and the top bar says "Moving…"
-  during a move (`docs/optimistic-ui.md`). Nothing in the web renders the operations list or its Dismiss; a failed
-  move shows in the toast, and `dismissOperation` is called by tests only.
+  the web's new session chooses the ID and opens the session at once, and the top bar says "Moving…"
+  during a move (`docs/optimistic-ui.md`). Nothing in the web renders the operations list or its Dismiss, and the
+  web has no clone or fork control (`Sessions.clone`/`fork` are called by tests only); a failed move shows in the
+  toast, and `dismissOperation` is called by tests only.
 - **Relocation (in place):** `Sessions.relocate` (web Relocate) does not restart a running worker.
   - **Server** (the relocate job; `SessionWorkers.relocate`, serialized with starts, stops and pauses): fences the worker with
     `WorkerBoundary.prepare` (refused while anything runs: "Stop the current run before changing directory", a named
@@ -1296,7 +1298,7 @@ Settings sheet's entry list.
   the Harness is live; version 1 own cwds placed; without a provider only the root moves), `envs.test.ts` (real sshd:
   a cwd-less subagent's bash in the remote cwd, after moving local and back; an own local location kept),
   `workspace-environment.test.ts` (linked worktree index watch), `ui-agents.test.ts` (the Team panel rows, the
-  one-shot agent view, the workspace panel).
+  one-shot agent view), `ui-workspace.test.ts` (the workspace panel).
 - **Code mode setting (owner decision, differs from Pi Mobile):** `settings.json` accepts Pi Mobile's `codemode`
   boolean, but p2 defaults it to on (mobile: off). `false` uninstalls the `codemode` extension live in every worker
   without unloading the plugin: the worker's `WorkerModels` exposes its current settings, and the codemode facet
@@ -1427,8 +1429,8 @@ Settings sheet's entry list.
 - **Reuse** of apps/mobile: none. Adapted implementations live beside their plugins; shared backend helpers live
   in `src/runtime`, shared browser code in `src/web`. p2 is an independent npm workspace with pinned dependencies.
   `src/web/style.css` is a copy of mobile's stylesheet; terminal and environment styles live beside their plugins.
-  Web tests verify the installable app's public files and the refusal of everything else (the page, the bundle,
-  raw backend, mobile and private-data paths) without signing in.
+  Web tests verify the installable app's public files and the refusal of everything else without signing in (the
+  page, `/__p2_web` and bundle files, downloads, workspace files and artifacts; `proxy-marker.test.ts`).
 - **Pi Mobile UI parity:** the web UI copies Pi Mobile's components, markup and styles; native Chord
   locators/references, leases, permission checks and byte channels replace mobile's transport (no mobile imports, no
   protocol compatibility client). Not exercised against live services: real terminal programs/SSH without a
