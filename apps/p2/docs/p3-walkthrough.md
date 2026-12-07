@@ -1,6 +1,10 @@
 # p3 / Chord v2: the whole target design as a walkthrough
 
-A reading aid for checking completeness, not a new source. Sources: `redesign-decisions.md` (wins on conflict),
+**Historical:** Superseded by `chord-next-walkthrough.md` for Chord v2; p3 status:
+`../../p3/docs/status-2026-11-09.md` and the entry point `../../p3/README.md`. Kept as the design record; not a current
+reference.
+
+A reading aid for checking completeness, not a new source. Sources: `packages/chord/docs/decisions.md` (wins on conflict),
 `target-design.md`, `questions.md`, `plugin-loading.md`, `p3-functions/`, `changes.md`. Marks: **[D]** decided,
 **[B]** built in today's Chord, **[S]** superseded by a later decision, **[O]** open, **[P]** proposed, not decided.
 Section 17 lists conflicts between the documents found while writing this.

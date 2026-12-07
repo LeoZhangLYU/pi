@@ -1,5 +1,8 @@
 # MCP for Durable and p2: work plan
 
+**Historical:** WP1-8 shipped; WP9 (code mode namespaces, progress, first-turn admission) stays open. The TUI parts of
+WP8 were removed with the TUI in `c388fd259`; the plan reads as the build record, not as current instructions.
+
 This file is the brief for agents implementing MCP (Model Context Protocol) support for p2, the Durable-based app in
 `apps/p2`. Every work package (WP) below is self-contained: it says where the work happens, what to build, how to test
 it, and when it is done. Read sections 1 to 4 before any work package, then only the package you are given.

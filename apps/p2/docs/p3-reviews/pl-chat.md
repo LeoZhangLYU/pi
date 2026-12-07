@@ -1,5 +1,9 @@
 # pl-chat: target design, reload, Chord v2 and p3 reviews
 
+> **Historical:** A review of the design as of `5abe3f6d6`. Where it names `redesign-decisions.md`, that log was
+> `apps/p2/docs/redesign-decisions.md` and now lives at `packages/chord/docs/decisions.md`; the design is
+> `packages/chord/docs/design.md`. Kept as the review record; not a current reference.
+
 This records the reviews, findings, questions and recommendations produced in this conversation, excluding the functionality map. The two review reports below are preserved verbatim apart from their heading levels. They are historical reports, not a claim that every proposal still applies. Additional review points from the discussion follow them.
 
 ## Decision and open-status index

@@ -1,8 +1,11 @@
 # p3 functionality map
 
-What the app must do, independent of p2's plugin layout. Step 1 of deriving p3's objects (`../redesign-decisions.md`).
-The detailed tables per area are in this directory: `conversations.md`, `sessions-access.md`,
-`environments-workspace.md`, `models-prompt-shells.md`, `core.md`. This page condenses them.
+**Historical:** Functionality snapshot of the pre-Chord-v2 p2 (`origin/private 5abe3f6d6`); partly outdated. Kept as
+the design record; not a current reference.
+
+What the app must do, independent of p2's plugin layout. Step 1 of deriving p3's objects
+(`packages/chord/docs/decisions.md`). The detailed tables per area are in this directory: `conversations.md`,
+`sessions-access.md`, `environments-workspace.md`, `models-prompt-shells.md`, `core.md`. This page condenses them.
 
 ## Domains
 

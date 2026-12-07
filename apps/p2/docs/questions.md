@@ -1,5 +1,8 @@
 # Questions: input into running work
 
+**Historical:** Design record from the Chord v1 era; the current rules are in
+`packages/chord/docs/design.md` and the decision log `packages/chord/docs/decisions.md`. Not a current reference.
+
 Status: design (target). A p2 service, not a Chord or Durable feature. Referenced from `target-design.md` §17a.
 
 ## Problem

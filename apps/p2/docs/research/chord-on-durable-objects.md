@@ -23,7 +23,7 @@ Do not implement a DO target or a new durable-job system now.
 - **[Inference]** means a suggested mapping, not a decision.
 - Sketches below illustrate boundaries, not implemented v2 APIs.
 
-Read `redesign-decisions.md`, `chord-next-walkthrough.md`,
+Read `packages/chord/docs/decisions.md`, `chord-next-walkthrough.md`,
 `p3-walkthrough.md` and `plugin-loading.md` §§1–7, 14.
 The decision log wins: `local` has no principals or natives;
 registries use `compose`; rollback is per host; v2 lives in
@@ -847,15 +847,12 @@ not whether plugins can be composed without hot reload.
 
 ### Repository anchors
 
-- [Authoritative decisions](../redesign-decisions.md).
+- [Authoritative decisions](../../../../packages/chord/docs/decisions.md).
 - [Concept walkthrough](../chord-next-walkthrough.md).
 - [Complete walkthrough](../p3-walkthrough.md).
 - [Loader model](../plugin-loading.md), §§1–7, 14.
-- [Chord links](../../../../packages/chord/src/old/link.ts),
-  [wire](../../../../packages/chord/src/old/wire.ts),
-  [connections](../../../../packages/chord/src/old/connection.ts),
-  [hosts](../../../../packages/chord/src/old/host.ts),
-  [Node manager](../../../../packages/chord/src/old/manager.ts).
+- The inspected Chord v1 sources (`packages/chord/src/old/link.ts`, `wire.ts`, `connection.ts`, `host.ts`,
+  `manager.ts`; the directory is deleted since).
 - [Durable Cloudflare storage][repo-storage];
   [storage usage](../../../../packages/durable/README.md#storage).
 - [Cloudflare codemode](../../../../packages/codemode/src/cloudflare.ts),

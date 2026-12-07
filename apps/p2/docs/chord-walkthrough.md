@@ -1,5 +1,8 @@
 # Chord and p2: a guided walkthrough
 
+**Historical:** Teaches the superseded target design; the current design is `packages/chord/docs/design.md` and the
+decision log `packages/chord/docs/decisions.md`. Kept as the design record; not a current reference.
+
 A step-by-step introduction to how p2 plugins work on top of Chord, for someone who knows nothing about either. It
 describes the design (`target-design.md`), not the state of the implementation.
 

@@ -1,5 +1,9 @@
 # pl-agent — models, prompt, code mode, agent, logs, developer tools, PowerShell, web and TUI design review
 
+> **Historical:** A review of the design as of `5abe3f6d6`. It reads the decision log as it was then
+> (`apps/p2/docs/redesign-decisions.md`); that log now lives at `packages/chord/docs/decisions.md` and the design at
+> `packages/chord/docs/design.md`. Kept as the review record; not a current reference.
+
 Status labels in this document:
 
 - **DECIDED**: explicitly decided by the owner in `redesign-decisions.md` or its porting guidelines.

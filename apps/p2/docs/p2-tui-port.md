@@ -1,5 +1,8 @@
 # Porting pi's interactive TUI to p2
 
+**Historical:** The TUI was removed in `c388fd259` (2026-11-12); the web is the only client. This is the design record
+of the port; not a current reference.
+
 Goal: when an existing pi user opens p2's TUI (`npm run tui`), it should look and behave like pi's coding agent
 (`packages/coding-agent`, interactive mode), wherever that makes sense for a server-backed, multi-user, sandboxed app.
 This is not a feature-parity checklist. The guide lists every user-facing feature of pi's TUI, says how p2 gets each

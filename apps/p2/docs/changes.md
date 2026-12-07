@@ -1,5 +1,8 @@
 # Chord and p2: decided changes
 
+**Historical:** Design record from the Chord v1 era; the current rules are in
+`packages/chord/docs/design.md` and the decision log `packages/chord/docs/decisions.md`. Not a current reference.
+
 Changes decided while walking through Chord's concepts. Each entry says what changes, why, and what it touches. The
 loader and reload work is in `plugin-loading.md` (12.1, 14); the open redesign of resources, listeners and lifecycles is
 still being discussed and is not listed here until decided.

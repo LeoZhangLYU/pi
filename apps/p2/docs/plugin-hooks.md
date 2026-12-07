@@ -2,14 +2,16 @@
 
 **Outdated: describes p2 on Chord v1** (before the move to Chord v2; Chord v1 is deleted, so its APIs such as
 `self.register` and objects of lifetime "host", and the `packages/chord/src/old` paths cited below, no longer exist).
-The registries and hooks are largely the same on v2; how p2 uses Chord v2: `p2-notes.md` **Chord v2**.
+The registries and hooks are largely the same on v2; how p2 uses Chord v2: `p2-notes.md` **Chord v2**. The TUI,
+session sharing/guests and chat mode this document mentions were removed (`c388fd259`, `6c602ac4f`, `ba5a45a10`); tool
+cards come from the `ToolActivities` registry now. Kept as the design record; not a current reference.
 
 Reference of everything a p2 plugin could hook into, per facet. Paths are relative to `apps/p2/` unless they
 start with `packages/`. "Owner/guest" says which principals reach a hook's effects; facet code itself is trusted code
 that the server or the visitor's process runs.
 
 How plugins are loaded (and the planned single pipeline) is in [plugin-loading.md](plugin-loading.md). How to write
-one, step by step: Chord's [tutorial](../../../packages/chord/docs/tutorial/). TUI design: [p2-tui-port.md](p2-tui-port.md) §6-7.
+one, step by step: Chord's [tutorial](../../../packages/chord/docs/tutorial/).
 
 ## 1. Cross-cutting
 

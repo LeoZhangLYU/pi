@@ -6,10 +6,10 @@ to local execution when configuration, trust or a connection is unavailable.
 
 ## Add and use one
 
-1. Sidebar → **Envs** → **Add environment**. Give it a lowercase name (e.g. `gpu`), an SSH host or
+1. Topbar → Settings → **Envs** → **Add environment**. Give it a lowercase name (e.g. `gpu`), an SSH host or
    `~/.ssh/config` alias, and optional user, port, identity file, shell, login-shell setting and `KEY=value` overrides.
 2. **Upload private key** is available to every owner, locally or remotely (associated cookie-authenticated device or Radius),
-   never guests; so is **Generate key**. Both store a passphrase-less key in the server's private data
+   never other users; so is **Generate key**. Both store a passphrase-less key in the server's private data
    directory. Add its public key to the host's `~/.ssh/authorized_keys`. Existing identity files/agent keys work;
    passwords do not. Private keys are never returned to the browser. Uploads pass through your tunnel/relay, so use
    a trusted transport.
@@ -22,7 +22,7 @@ to local execution when configuration, trust or a connection is unavailable.
 Session groups and the top bar display `gpu:/path`. The catalog stores the raw cwd and a separate `env` field.
 Every conversation works at a location `{ env, cwd }`: the main conversation at the session's; a subagent spawned
 without a cwd follows it; a subagent spawned with a cwd keeps its own, on the environment of the conversation that
-spawned it (its sidebar row, bar, workspace header and terminal tabs show `env:/path`). Deleting an environment
+spawned it (its row in the Team panel, bar, workspace header and terminal tabs show `env:/path`). Deleting an environment
 lists the sessions using it (working there or with a subagent there, archived ones included) and asks for a
 confirmation while there are any: their history stays, and their tools refuse to run until they move to another
 location (they never fall back to this device). An SSH environment with sandboxes on it is deleted only after them. Editing a valid
@@ -132,7 +132,7 @@ observed state and expose `Envs.failure`. Management writes are locked. Example:
 
 Trusted keys use `<data>/ssh/known_hosts` and alias `pi-env-<name>`. Managed keys use `<data>/ssh/keys/<name>`;
 keep this directory private. Upload requires a server-assigned owner principal, not a client hostname or display
-name. Generation and fetching an existing public key are owner-only too (every owner, as in Pi Mobile); never guests.
+name. Generation and fetching an existing public key are owner-only too (every owner, as in Pi Mobile); never other users.
 
 The env worker contributes a lazy machine per environment through `HarnessEnvironments` (one connection, a
 `RemoteExecutionEnv` per directory), shared by every conversation of the worker working there; the native Harness
@@ -153,9 +153,9 @@ and its subagent list) with the same SSH configuration/known-hosts file. The for
 `terminal-sessions.json` mapping is no longer read. Detached terminals still outlive server/worker restarts;
 Windows PTYs remain unsupported.
 
-Read/write remote sharing requires explicit confirmation in the UI and `remoteConfirmed: true` at link creation
-or reset, whenever the session or one of its subagents works on a remote environment. Guests with send access can
-run commands on those hosts. Sharing is not filesystem isolation.
+Read/write remote access is not filesystem isolation: the owner's tools run with the server's SSH identity wherever a
+conversation works. (The former read/write sharing confirmation and `remoteConfirmed` argument went with session
+sharing, removed in `6c602ac4f`.)
 
 ## Tests
 

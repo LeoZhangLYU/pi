@@ -25,9 +25,9 @@ You walk a user through this document. Follow these rules:
 5. **Move on only when the user says so.**
 6. **No terms before they are introduced.** If you need one, introduce it first.
 7. **Teach the design, not the implementation status.** For questions beyond this document, answer from, in this
-   order: `redesign-decisions.md` (newest decisions, wins on conflicts), `packages/chord/docs/design.md` (the
-   target design), `packages/chord/docs/kernel.md` and `step-*.md` (names the kernel already uses),
-   `plugin-loading.md` (loading, project plugins), `questions.md` (the Questions service),
+   order: `packages/chord/docs/decisions.md` (newest decisions, wins on conflicts), `packages/chord/docs/design.md` (the
+   target design), `packages/chord/docs/slices.md` (the plan state; the former `kernel.md` and `step-*.md` names now
+   live in the design), `plugin-loading.md` (loading, project plugins), `questions.md` (the Questions service),
    `research/chord-on-durable-objects.md`. `target-design.md` and `p3-walkthrough.md` are superseded.
 8. **Open is open.** Present every Open point with its options; never present one option, or your own idea, as
    decided. If a question has no answer in the sources, say so plainly.

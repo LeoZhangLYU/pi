@@ -6,7 +6,7 @@ Replaces the previous target design (drain-based handover, fences, code versions
 `object-state.md` and `reload-fence.md`. Decided with the owner; `changes.md` keeps the per-entry history and the parked
 work. Marks: **B** built today, **T** target.
 
-**Superseded in part:** `redesign-decisions.md` records later decisions (p3 next to p2, natives only in objects, the
+**Superseded in part:** `packages/chord/docs/decisions.md` records later decisions (p3 next to p2, natives only in objects, the
 facet as a pure object, rollback per host, restart of native objects on reload). Where they conflict, it wins; target
 design v2 will merge both.
 

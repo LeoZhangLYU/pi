@@ -14,6 +14,10 @@ and worker facets with Chord's plugins component (`createPlugins`, `src/hosts/pl
 directly, and the web and TUI bundles load their facets with `host.load`. Global, package and project plugins
 (sections 3 to 13) remain a design.
 
+**Historical, in part:** the TUI/Vite parts below predate the Chord v2 plugin component and p2's web-only present (the
+TUI was removed in `c388fd259`; the load pipeline it describes is implemented in `src/hosts/plugins.ts`, and the web
+bundle is one esbuild bundle served from memory). Kept as the design record; not a current reference.
+
 Today p2 loads one plugin root, `apps/p2/plugins/`, differently per surface: server and worker facets through
 Chord's `nodeLoader` (dynamic `import()`, a new module copy per reload that is never evicted), TUI facets through a
 server-built esbuild bundle, web facets from a hard-coded list in `src/hosts/web/main.tsx` served by Vite. An
