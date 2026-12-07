@@ -18,6 +18,9 @@ colophon: Chord startup telemetry · spec, first edition · 2026-11-06 · source
 
 # Before we begin {.preface}
 
+> **Historical:** Never built; the spans it proposes do not exist in Chord's telemetry (`packages/chord/src/telemetry.ts`
+> carries only what the package records). Kept as the design record; not a current reference.
+
 p3 starts on the phone in some number of seconds; a session's worker in some other number; an Apply takes a while.
 Nobody knows how those split: the worker base build, the page's base bundle, twenty plugin builds, discovery, the
 load, the fork, evaluating scripts. Design §29 has spans for the work objects do, recorded into the kit's telemetry

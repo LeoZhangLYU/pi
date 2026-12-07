@@ -19,6 +19,9 @@ colophon: p3 resources in code · sketch, first edition · 2026-11-08
 
 # Before we begin {.preface}
 
+> **Historical:** Superseded by `resource-model/book.md` (its third revision drops resource kinds). Kept as the design
+> record; not a current reference.
+
 A resource is something a session can use: a model provider, an MCP server, a machine, a search API, a mailbox. Every
 kind is a plugin, and every plugin has the same three parts:
 

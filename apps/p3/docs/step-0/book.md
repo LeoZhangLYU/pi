@@ -10,14 +10,17 @@ stats:
   - 1 | kit change to decide (the reload control)
 note: |
   The spec of p3's first step, for the owner and two reviewers before anything is built. p3 is built tabula rasa on
-  the Chord v2 app kit, on branch `p3` in `apps/p3/`. The owner asked for baby steps and for reloads first: this step
-  builds almost nothing but the base every later step stands on, and the test that keeps reloads smooth. Names marked
-  "decision" do not exist yet. The whole skeleton drafted before (sessions, harness, chat) is in `docs/map/` as a map,
-  not a spec.
+  the Chord v2 app kit, on `main` since 2026-11-07 (`b89b2232c`; written when the work was on branch `p3`) in
+  `apps/p3/`. The owner asked for baby steps and for reloads first: this step builds almost nothing but the base every
+  later step stands on, and the test that keeps reloads smooth. Names marked "decision" do not exist yet. The whole
+  skeleton drafted before (sessions, harness, chat) is in `docs/map/` as a map, not a spec.
 colophon: p3 step 0 · spec, first edition · 2026-11-06 · sources: Chord design.md §3, §16-§18, §21, §23; decisions 2026-11-01..06; the app kit and example 61
 ---
 
 # Before we begin {.preface}
+
+> **Historical:** The spec of p3's first step; step 0 and step 0a were built locally and the reload fixes in step 0a
+> landed in Chord (`c32730f46`). p3 is paused since 2026-11-09 (`status-2026-11-09.md`). Not a current reference.
 
 On his phone, next to p2, Mario starts p3: `node apps/p3/start.ts` prints an owner link for port 8789. He opens it and
 signs in. The page says "Hello from p3" and shows a counter with a button; he taps it three times. On slayer an agent

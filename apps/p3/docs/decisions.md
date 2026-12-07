@@ -1,11 +1,13 @@
 # p3 decisions
 
 The owner's decisions for p3, newest last. Chord decisions are in `packages/chord/docs/decisions.md`; the state of p3
-and its working rules are in `handoff.md`.
+and its working rules are in `handoff.md` (historical) and `status-2026-11-09.md`; the entry point is
+`../README.md`.
 
 - **Work on branch `p3` in `/home/badlogic/pi`, no worktrees (owner, 2026-11-06: "no worktree. work in a branch in the
-  pi folder"):** the shared checkout is switched to `p3`; p3 work, and Chord changes p3 needs, are committed there and
-  pushed to `origin/p3`; Chord changes are brought to main afterwards. Build subagents work in the same checkout.
+  pi folder"):** *Superseded 2026-11-07: work on `main` (`b89b2232c`).* The shared checkout is switched to `p3`; p3
+  work, and Chord changes p3 needs, are committed there and pushed to `origin/p3`; Chord changes are brought to main
+  afterwards. Build subagents work in the same checkout.
 - **Reloads first (owner, 2026-11-06: "first order is actually the whole reload shit. that needs to be smooth and
   perfect ... keep [server restarts] to its absolute minimum"):** base code is vocabulary (the API re-exports Chord's
   plugin surface once; the principal, `defineFacet`, host kinds; the start script, the worker entry, a web entry
@@ -26,6 +28,7 @@ and its working rules are in `handoff.md`.
 - **Keep the app kit, change it where it does not fit (owner, 2026-11-06: "ok"):** p3 starts with `startServer` and
   `startWorker`; gaps found (the owner principal; later a plugin's access to its host's store and root scope,
   keep-alive counts from plugins, an "apply changes" object) are fixed in the kit, each a Chord decision.
+  *Direction changed 2026-11-09: reuse of the app kit is in question (`status-2026-11-09.md`).*
 - **UI is contributed from a plugin's facet (owner, 2026-11-06: "A"):** a page or terminal plugin contributes its
   components from its facet's setup; objects in a page supply data (held with `useHold`), never the UI itself. Reason:
   a facet's contribution is swapped in one update on a reload, always styled; an object's UI stays old until its
@@ -77,7 +80,8 @@ and its working rules are in `handoff.md`.
   Configured resources cover fine-grained cases (conversation access to one session with chosen actions, expiring list
   entries). Rendering: renderers per contract and form (row, card, detail, ...) from any plugin, detail views assembled
   from panels several plugins contribute. No stringly-typed APIs.
-- **Session metadata store on the server (owner, 2026-11-09, voice):** a session's data lives in one of two places, and
+- **Session metadata store on the server (owner, 2026-11-09, voice):** *Superseded by the host-keyed session-data
+  decision below (2026-11-09).* A session's data lives in one of two places, and
   a plugin picks one per fact. (1) The **session metadata store** on the server, provided by the base: everything about
   a session that is needed while its worker is not running (title, pin, archive, location, a Discord channel binding, a
   plugin's labels or settings for that session). Any plugin writes to it under its own typed key per session (a token

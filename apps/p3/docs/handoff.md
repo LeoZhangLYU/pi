@@ -1,5 +1,8 @@
 # p3 handoff: everything needed to continue
 
+> **Historical:** Written 2026-11-06; superseded by `status-2026-11-09.md` (its "nothing is specced yet" is outdated:
+> step-0 and step-0a were specced and built). Kept as the handoff record; not a current reference.
+
 Written 2026-11-06 by the Chord v2 / p3 session (conversation 8b6ab5cc-8f95-421b-989a-de109636ff5a), at the owner's
 request before a context handoff. Read this file first, in full, then the reading list below, in full.
 

@@ -9,13 +9,16 @@ stats:
   - 0 | dev modes: the phone runs the same loop
   - 3 | rough edges fixed in step 0a, 1 accepted
 note: |
-  Written for the owner from the Chord code on branch `p3` (`packages/chord/src/node/plugins/`, `node/surfaces/`,
-  `node/workers/`, `node/app/`, `src/web/`) and design §21. The p3 file names are step 0's. The last chapter lists what
-  the step-0 reviewers found rough, and what step 0a did about each.
+  Written for the owner from the Chord code (`packages/chord/src/node/plugins/`, `node/surfaces/`, `node/workers/`,
+  `node/app/`, `src/web/`), then on branch `p3`, on `main` since 2026-11-07 (`b89b2232c`), and design §21. The p3 file
+  names are step 0's. The last chapter lists what the step-0 reviewers found rough, and what step 0a did about each.
 colophon: p3 reload loop · first edition · 2026-11-06 · sources: Chord design §21, §23; the plugins, surfaces, workers and app kit code
 ---
 
 # Before we begin {.preface}
+
+> **Historical:** An explainer of the reload model as p3 was being built; the current rules are
+> `packages/chord/docs/design.md`. Kept as the design record; not a current reference.
 
 An agent on slayer edits `apps/p3/plugins/hello/server.ts` while Mario uses p3 on his phone. Nothing happens yet: the
 file is saved, a bar in Mario's page says "1 plugin changed". He taps **Apply**. A tenth of a second later the server

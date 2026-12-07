@@ -1,7 +1,7 @@
 ---
 title: p3 step 0: the skeleton
 cover: p3 / Skeleton
-kicker: A spec · p3 step 0 · 2026-11-06
+kicker: A map · where the p3 steps lead · 2026-11-06
 subtitle: The smallest p3 that is already p3: sign in, start a session, send a message, watch the reply stream in, and keep all of it through a page reload, a plugin reload and a server restart
 stats:
   - 4 | built-in plugins (harness, fake model, sessions, chat)
@@ -9,18 +9,23 @@ stats:
   - 3 | registries the API declares for the worker, 2 for the page
   - 1 | Chord kit addition needed (decision 1)
 note: |
-  The spec of p3's first step, written for the owner and two reviewers before anything is built. p3 is built tabula
-  rasa on the Chord v2 app kit (`packages/chord/src/node/app/`), on branch `p3` in `apps/p3/`. Every Chord name used
-  here exists in the code on the branch, except what decision 1 proposes (marked). Decisions the owner has not taken
-  are marked **Decision needed** and listed in the last chapter; review notes mark points found while checking the
-  sources.
+  **This is a map, not a spec** (`decisions.md`, 2026-11-06): it shows where the p3 steps lead, written for the owner
+  and two reviewers before anything is built. p3 is built tabula rasa on the Chord v2 app kit
+  (`packages/chord/src/node/app/`), on `main` since 2026-11-07 (`b89b2232c`; written when the work was on branch `p3`)
+  in `apps/p3/`. Every Chord name used here exists in the code, except what decision 1 proposes (marked). Decisions the
+  owner has not taken are marked **Decision needed** and listed in the last chapter; review notes mark points found
+  while checking the sources. In the historical text below, "the branch" means `main` since 2026-11-07 (`b89b2232c`).
 colophon: p3 step 0 · spec, first edition · 2026-11-06 · sources: Chord design.md §3-§24, decisions 2026-11-01..06, the app kit and example 61, pi-durable spec §2.2, §7.1, §9.3
 ---
 
 # Before we begin {.preface}
 
+> **Historical:** This is a map, not a spec (`decisions.md`, 2026-11-06) — where the p3 steps lead, as sketched before
+> anything was built. p3 never got past its first steps and is paused since 2026-11-09 (`status-2026-11-09.md`). Kept
+> as the design record; not a current reference.
+
 Mario is on the bus with his phone. p2 is running on it as always, on port 8788. Next to it, from the same checkout's
-`p3` branch, `node apps/p3/start.ts` prints an owner link for port 8789. He opens it, the page signs him in and shows an
+`main` (written as the `p3` branch; `b89b2232c`), `node apps/p3/start.ts` prints an owner link for port 8789. He opens it, the page signs him in and shows an
 empty session list. He taps **New session**: a row appears at once and the chat opens. He types "hello" and sends; the
 message is in the transcript before the worker has even started, and a moment later "You said: hello" streams in, word
 by word, from a fake model. He pulls to reload the page: everything is there. On slayer an agent edits the chat plugin
@@ -816,7 +821,7 @@ the workers' lifecycle in step 2 (hands), together with Armin's worker-start pro
 
 # Tests and Done {#done lede="What the build delivers and how each claim is checked."}
 
-The build subagent works in its own worktree off branch `p3`, in the Chord code style (one concept per file, a doc line
+The build subagent works in its own worktree off `main`, in the Chord code style (one concept per file, a doc line
 per export, tagged unions, no defensive checks of typed values), and delivers:
 
 1. **Decision 1 in the kit** (if approved as A): `packages/chord/src/node/app/runtime.ts`, tests in
