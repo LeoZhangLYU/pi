@@ -90,7 +90,12 @@ This monorepo contains the Pi CLI and its supporting libraries.
 `apps/p2` is not published: it is an experimental, self-hosted web UI for a Durable agent, built from Chord plugins.
 Its agent works with a persistent team (an HR manager that hires managers and executors, with delegations, stops,
 archiving and deletion that erases a member's records), and it serves a browser client with chat, a workspace browser,
-terminals, search and remote environments. See [apps/p2/README.md](apps/p2/README.md).
+terminals, search and remote environments. See [apps/p2/README.md](apps/p2/README.md) and its
+[docs index](apps/p2/docs/README.md). `apps/p3` is a paused design exploration on top of Chord v2; see
+[apps/p3/README.md](apps/p3/README.md).
+
+Chord's docs start at [packages/chord/docs/README.md](packages/chord/docs/README.md) (current references and historical
+records).
 
 For Slack/chat automation and workflows see [earendil-works/pi-chat](https://github.com/earendil-works/pi-chat).
 
