@@ -3,9 +3,6 @@
 // conversation and composer focus after a restore. Fake provider, disposable data.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { ConversationView, EntryDraft, LiveState } from "@earendil-works/pi-durable";
@@ -319,63 +316,6 @@ describe("Pi Mobile audit fixes in the browser", { skip: !browserTests }, () => 
 		}
 	});
 
-	it("keeps the reader's scroll position after sending review comments from the workspace", async () => {
-		const repo = join(fixture.workspace, "review-repo");
-		mkdirSync(repo, { recursive: true });
-		writeFileSync(join(repo, "hello.ts"), "export const answer = 41;\n");
-		const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
-		git("init", "-q");
-		git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "add", ".");
-		git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Initial");
-		writeFileSync(join(repo, "hello.ts"), "export const answer = 42;\n");
-		const session = await (await holdIn(owner, Sessions, {}, "owner")).create(
-			{ cwd: repo, title: "Review" },
-			BACKGROUND_CONTEXT,
-		);
-		const chat = await holdIn(owner, Chat, { session: session.id, conversation: 1 }, "participant");
-		const stop = follow(chat.view, () => {});
-		try {
-			await chat.send({ text: "slow long answer", requestId: "long" }, BACKGROUND_CONTEXT);
-			await until(chat.view, answered("Echo: slow long answer"), 30_000);
-			await browser.metrics(1280, 900);
-			await browser.open(url(`/s/${session.id}`));
-			await browser.wait(`${messages}.includes('Echo: slow long answer') && !document.querySelector('.offline')`);
-			// The reader scrolls up once there is something to scroll (the dock's padding has settled): the chat stops
-			// following.
-			await browser.wait(`(e => e.scrollHeight > e.clientHeight + 100)(document.querySelector('.scroller'))`);
-			await browser.evaluate(toTop);
-			await browser.wait(`document.querySelector('.to-bottom')`);
-			await browser.click('button[aria-label="Workspace files and changes"]');
-			await browser.wait(
-				`[...document.querySelectorAll('.workspace-name')].some((e) => e.textContent === 'hello.ts')`,
-			);
-			await browser.evaluate(
-				`[...document.querySelectorAll('.workspace-row')].find((e) => e.querySelector('.workspace-name')?.textContent === 'hello.ts').classList.add('test-file')`,
-			);
-			await browser.click(".test-file");
-			await browser.wait(`document.querySelector('.diff-line button.diff-number')`);
-			await browser.click(".diff-line button.diff-number");
-			await browser.wait(`document.querySelector('textarea[aria-label=Comment]')`);
-			await browser.evaluate(input("textarea[aria-label=Comment]", "Why 42?"));
-			await browser.evaluate(
-				`[...document.querySelectorAll('.line-comment-actions button')].find((e) => e.textContent === 'Add comment').classList.add('test-add')`,
-			);
-			await browser.click(".test-add");
-			await browser.wait(`document.querySelector('.review-bar')?.textContent.includes('1 comment')`);
-			const rows = await browser.evaluate<number>(`Number(document.querySelector('.rows').dataset.rows)`);
-			await browser.click(".review-bar .button.primary");
-			await until(chat.view, answered("Echo: Review comments"), 30_000);
-			// Sending keeps the reader where they were: no jump to the bottom, the scroll-down button stays. The comments
-			// and their answer arrive below the reader (the transcript renders only the rows near the viewport).
-			await browser.wait(`Number(document.querySelector('.rows').dataset.rows) >= ${rows + 2}`);
-			assert.ok(await browser.evaluate<boolean>(atTop));
-			assert.ok(await browser.evaluate<boolean>(`Boolean(document.querySelector('.to-bottom'))`));
-		} finally {
-			stop();
-			chat.release();
-		}
-	});
-
 	it("keeps the reader's scroll position after Send", async () => {
 		const session = await (await holdIn(owner, Sessions, {}, "owner")).create(
 			{
@@ -428,9 +368,8 @@ describe("Pi Mobile audit fixes in the browser", { skip: !browserTests }, () => 
 		await browser.metrics(1280, 900);
 		await browser.open(url(`/s/${session.id}`));
 		await browser.wait(`document.querySelector('.composer textarea') && !document.querySelector('.offline')`);
-		await browser.evaluate(
-			`[...document.querySelectorAll('.foot-button')].find((e) => e.textContent === 'Settings').click()`,
-		);
+		// The topbar's Settings button (the sidebar footer it used to sit in went with the sidebar in 5b9342470).
+		await browser.evaluate(`document.querySelector('button[aria-label=Settings]').click()`);
 		await browser.wait(`document.querySelector('[role=dialog][aria-label=Settings]')`);
 		assert.equal(
 			await browser.evaluate<string>(

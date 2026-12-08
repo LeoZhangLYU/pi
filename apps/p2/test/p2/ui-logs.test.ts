@@ -32,10 +32,9 @@ test(
 		await browser.call("Runtime.enable");
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/`);
 		try {
-			await browser.wait(`[...document.querySelectorAll('.foot-button')].some(e=>e.textContent==='Settings')`);
-			await browser.evaluate(
-				`[...document.querySelectorAll('.foot-button')].find(e=>e.textContent==='Settings').click()`,
-			);
+			// The topbar's Settings button (the sidebar footer went with the sidebar in 5b9342470).
+			await browser.wait(`document.querySelector('button[aria-label=Settings]')`);
+			await browser.evaluate(`document.querySelector('button[aria-label=Settings]').click()`);
 			await browser.wait(`document.querySelector('[role=dialog][aria-label=Settings]')`);
 			await browser.wait(`[...document.querySelectorAll('.foot-button')].some(e=>e.textContent==='Logs')`);
 		} catch (error) {
@@ -100,7 +99,8 @@ test(
 		processLogs.append("session:another-worker", "event", "other-worker-only-marker");
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${session.id}`);
 		await browser.wait("document.querySelector('.worker-start-error')?.textContent.includes('not configured')");
-		await browser.wait("document.querySelector('.session-worker-error')?.textContent==='Worker failed'");
+		// The failed session's error showed in the sidebar row's dot before it went with the sidebar (5b9342470); the
+		// transcript's worker-start error and the owner notice carry it now.
 		await browser.wait("document.querySelector('.owner-notice')?.textContent.includes('not configured')");
 		const failed = await until(status.statuses, (value) => Boolean(value?.[session.id]?.error));
 		assert.equal(failed?.[session.id]?.running, false);
@@ -130,7 +130,6 @@ test(
 			status.statuses,
 			(value) => value?.[session.id]?.running === true && value[session.id].error === undefined,
 		);
-		await browser.wait("!document.querySelector('.session-worker-error')");
 		assert(workers.generation(session.id) > generation);
 	},
 );

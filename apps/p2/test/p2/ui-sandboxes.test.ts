@@ -45,7 +45,8 @@ describe("sandbox UI", { skip: !browserTests }, () => {
 	it("lists a sandbox under its host and edits its folders and allowed hosts", async () => {
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/`);
 		await browser.wait(`document.querySelector('textarea') && !document.querySelector('.offline')`);
-		await browser.evaluate(`[...document.querySelectorAll('button')].find(e=>e.textContent==='Settings').click()`);
+		// The topbar's Settings button (the sidebar footer went with the sidebar in 5b9342470).
+		await browser.evaluate(`document.querySelector('button[aria-label=Settings]').click()`);
 		await browser.wait(`document.querySelector('[role=dialog][aria-label=Settings]')`);
 		await browser.evaluate(
 			`[...document.querySelectorAll('button')].find(e=>e.textContent==='Environments').click()`,
@@ -126,8 +127,9 @@ describe("sandbox UI", { skip: !browserTests }, () => {
 		);
 		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${session.id}`);
 		await browser.wait(`document.querySelector('.title-cwd .title-lock')`);
+		// The location lives in the topbar's location button (the sidebar's grouped header went with 5b9342470).
 		await browser.wait(
-			`[...document.querySelectorAll('.group h3')].some(h=>h.querySelector('.group-lock') && h.textContent.includes('box1:/workspace'))`,
+			`document.querySelector('.title-cwd')?.textContent.includes('box1:/workspace') && document.querySelector('.title-cwd .title-lock')`,
 		);
 		await browser.evaluate(`document.querySelector('.title-cwd').click()`);
 		await browser.wait(`document.querySelector('[role=dialog][aria-label="Working directory"] select')`);

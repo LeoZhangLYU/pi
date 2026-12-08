@@ -90,7 +90,7 @@ describe("activity panel in the app", { skip: !browserTests }, () => {
 		await browser.click("[data-testid=step] > button");
 		await browser.wait("document.querySelector('[data-testid=detail-command]')");
 		// Opening the workspace replaces the activity view; Back restores its selected block and expansion.
-		await browser.click('button[aria-label="Workspace files and changes"]');
+		await browser.click('button[aria-label="Workspace"]');
 		await browser.wait(`document.querySelector('.workspace') && !${panel}`);
 		await browser.evaluate("history.back()");
 		await browser.wait("document.querySelector('#side-dock [data-testid=detail-command]')");

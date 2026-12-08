@@ -1,6 +1,8 @@
-// P7c of p2-tui-port.md: `@` and Tab file completion in the web composer (a p2 addition; Pi Mobile has none), with
-// real key events: the popover's Enter/Escape win over send/stop, IME composition never opens it, `@pi` is never a
-// file, Tab completes a path-like token.
+// `@` completion in the web composer completes team members in the main conversation (since the team, 2026-11-16:
+// the main agent is the team's only entry, so `@` names its manager/hr members instead of files), with real key
+// events: the popover's Enter applies instead of sending, Escape closes. Tab completes a path-like token from the
+// session's FileIndex, and IME composition never opens the popover. File completion itself (prefix extraction, quoting,
+// insertion) stays covered by completion.test.ts.
 
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -8,8 +10,9 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@p2/app/v1";
 import { Sessions } from "../../plugins/sessions/contract.ts";
+import { Subagents } from "../../plugins/subagents/contract.ts";
 import { Browser, browserTests } from "./browser.ts";
-import { type Fixture, holdIn, startFixture } from "./helpers.ts";
+import { type Fixture, holdIn, startFixture, until } from "./helpers.ts";
 
 const key = (browser: Browser, name: string, code: number) =>
 	(async () => {
@@ -42,11 +45,10 @@ const enter = (browser: Browser) =>
 			windowsVirtualKeyCode: 13,
 		});
 	})();
-const value = (browser: Browser) => browser.evaluate<string>(`document.querySelector('.composer textarea').value`);
 const popover = (browser: Browser) =>
 	browser.evaluate<string>(`document.querySelector('.file-completion')?.textContent ?? ''`);
 
-describe("web composer file completion", { skip: !browserTests }, () => {
+describe("web composer completion", { skip: !browserTests }, () => {
 	let fixture: Fixture;
 	let browser: Browser;
 	let id: string;
@@ -75,57 +77,53 @@ describe("web composer file completion", { skip: !browserTests }, () => {
 		browser.evaluate(
 			`(()=>{const e=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'');e.dispatchEvent(new Event('input',{bubbles:true}));})()`,
 		);
+	/** The session's HR manager, made at the worker's first start (member-tools.ts `ensureHrManager`). */
+	const member = async () => {
+		const agents = await holdIn(fixture.browser(), Subagents, {}, "reader");
+		try {
+			const children = await until(agents.children, (list) =>
+				Boolean(list?.[id]?.some((child) => child.role === "hr")),
+			);
+			return children![id]!.find((child) => child.role === "hr")!.name;
+		} finally {
+			agents.release();
+		}
+	};
 
-	it("opens on @, applies with Enter instead of sending, closes with Escape", async () => {
-		await browser.call("Input.insertText", { text: "fix @pars" });
-		await browser.wait(`document.querySelector('.file-completion')?.textContent.includes('src/parser.ts')`);
+	it("opens on @ for the team's members, applies with Enter instead of sending, closes with Escape", async () => {
+		const name = await member();
+		await browser.call("Input.insertText", { text: `ask @${name.slice(0, 1)}` });
+		await browser.wait(
+			`document.querySelector('.file-completion')?.textContent.includes(${JSON.stringify(`@${name}`)})`,
+		);
 		await enter(browser);
-		await browser.wait(`document.querySelector('.composer textarea').value==='fix @src/parser.ts '`);
+		// Completed in place: the member's name plus a space, and the popover's own apply adds another for `@` items.
+		await browser.wait(`document.querySelector('.composer textarea').value===${JSON.stringify(`ask @${name}  `)}`);
 		assert.equal(await popover(browser), "");
 		assert.equal(
 			await browser.evaluate<number>(`document.querySelectorAll('.messages .user').length`),
 			0,
 			"Enter applied the completion, it did not send",
 		);
-		await browser.call("Input.insertText", { text: "@READ" });
-		await browser.wait(`document.querySelector('.file-completion')?.textContent.includes('README.md')`);
-		await key(browser, "Escape", 27);
-		await browser.wait(`!document.querySelector('.file-completion')`);
-		assert.equal(await value(browser), "fix @src/parser.ts @READ");
+		await browser.call("Input.insertText", { text: "@x" });
+		await browser.wait("!document.querySelector('.file-completion')");
 		await clear();
 	});
 
-	it("never completes @pi as a file; out-of-scope prefixes show the hint", async () => {
-		await browser.call("Input.insertText", { text: "ask @pi" });
-		await new Promise((resolve) => setTimeout(resolve, 400));
-		assert(!(await popover(browser)).includes("pipe.ts"), "@pi is the agent mention, not pipe.ts");
-		await clear();
-		await browser.call("Input.insertText", { text: "see @../x" });
-		await browser.wait(`document.querySelector('.file-completion-hint')?.textContent.includes('session directory')`);
-		await key(browser, "Escape", 27);
-		await clear();
-	});
-
-	it("Tab completes a path-like token; IME composition never opens the popover", async () => {
+	it("Tab completes a path-like token; out-of-scope prefixes show the hint; IME never opens the popover", async () => {
 		await browser.call("Input.insertText", { text: "open src/pa" });
-		await browser.call("Input.dispatchKeyEvent", {
-			type: "rawKeyDown",
-			key: "Tab",
-			code: "Tab",
-			windowsVirtualKeyCode: 9,
-		});
-		await browser.call("Input.dispatchKeyEvent", {
-			type: "keyUp",
-			key: "Tab",
-			code: "Tab",
-			windowsVirtualKeyCode: 9,
-		});
+		await key(browser, "Tab", 9);
 		await browser.wait(`document.querySelector('.composer textarea').value==='open src/parser.ts'`);
 		assert.equal(
 			await browser.evaluate<boolean>(`document.activeElement===document.querySelector('.composer textarea')`),
 			true,
 			"Tab stayed in the composer",
 		);
+		await clear();
+		await browser.call("Input.insertText", { text: "see ../x" });
+		await key(browser, "Tab", 9);
+		await browser.wait(`document.querySelector('.file-completion-hint')?.textContent.includes('session directory')`);
+		await key(browser, "Escape", 27);
 		await clear();
 		await browser.call("Input.imeSetComposition", { text: "@pa", selectionStart: 3, selectionEnd: 3 });
 		await new Promise((resolve) => setTimeout(resolve, 400));

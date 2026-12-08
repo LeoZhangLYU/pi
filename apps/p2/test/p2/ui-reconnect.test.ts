@@ -69,8 +69,10 @@ describe("an open Chromium tab reconnects after backend downtime", { skip: !brow
 				await browser.evaluate<string>("document.querySelector('.messages').textContent"),
 				/Echo: restart fixture/,
 			);
-			await browser.click('button[aria-label="Session options"]');
-			await browser.wait(`document.querySelector('[role=dialog][aria-label=Session]')`);
+			// The topbar's Settings button is the owner control surface (the sidebar's session options sheet went with
+			// the sidebar in 5b9342470).
+			await browser.click('button[aria-label="Settings"]');
+			await browser.wait(`document.querySelector('[role=dialog][aria-label=Settings]')`);
 			await browser.click("[role=dialog] button[aria-label=Close]");
 			await browser.click("button[aria-label=Send]");
 			await browser.wait(
@@ -180,11 +182,13 @@ export default defineFacet((host) => host.serve(Delay, (_params, self) => {
 			30_000,
 			"restarted backend ready",
 		);
+		// The restart's result reaches the open tab as a new owner notice (it auto-dismisses after 5s, so check it
+		// before the slower interaction below).
+		await browser.wait(`document.querySelector('.owner-notice.success')?.textContent.includes('Restarted server')`);
 		await recovered("unsent supervisor draft");
 		assert.equal(await browser.evaluate<number>("window.reconnectOpens"), 2);
 	});
 	it("does not replay a real restart on page load, and remembers a refused reload dismissal", async () => {
-		await browser.wait(`document.querySelector('.owner-notice.success')?.textContent.includes('Restarted server')`);
 		const event = await browser.evaluate<{ noticeId: string; noticeTime: number }>(
 			`fetch('/__p2_dev').then(r=>r.json())`,
 		);
@@ -239,10 +243,11 @@ export default defineFacet((host) => host.serve(Delay, (_params, self) => {
 		await stop();
 		await browser.wait(`document.querySelector('.offline')`);
 		await delay(30_000);
-		// The sidebar keeps the rows as last seen while the server is down.
+		// The open transcript keeps the rows as last seen while the server is down (the sidebar rows went with the
+		// sidebar in 5b9342470; the transcript and the topbar's location stay).
 		assert.match(
-			await browser.evaluate<string>("document.querySelector('.session-scroll')?.textContent ?? ''"),
-			/Reconnect fixture/,
+			await browser.evaluate<string>("document.querySelector('.messages')?.textContent ?? ''"),
+			/Echo: restart fixture/,
 		);
 		await start();
 		await recovered("unsent outage draft");

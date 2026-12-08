@@ -201,13 +201,10 @@ describe("clients through a public-origin proxy", { skip: !browserTests }, () =>
 		await browser.metrics(1280, 900);
 		await browser.open(origin);
 		await browser.wait('document.querySelector(".composer textarea") && !document.querySelector(".offline")');
-		// Remote owners (not only the device) may sign in to model providers.
-		await browser.wait(
-			'[...document.querySelectorAll("button")].some((button) => button.textContent === "Settings")',
-		);
-		await browser.evaluate(
-			'[...document.querySelectorAll("button")].find((button) => button.textContent === "Settings").click()',
-		);
+		// Remote owners (not only the device) may sign in to model providers. The topbar's Settings button is an icon
+		// (the text "Settings" entry went with the sidebar in 5b9342470).
+		await browser.wait('Boolean(document.querySelector("button[aria-label=Settings]"))');
+		await browser.evaluate('document.querySelector("button[aria-label=Settings]").click()');
 		await browser.wait(
 			'[...document.querySelectorAll("button")].some((button) => button.textContent === "Providers")',
 		);
