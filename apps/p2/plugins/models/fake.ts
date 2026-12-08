@@ -1,6 +1,6 @@
 // The fake provider of demo and test mode (P2_FAKE, `startServer({ fake: true })`): prompts that make the faux model
 // call a tool (SCRIPTED and the `<tool> <json>` forms), a fired scheduled task handed to its manager, one-shot agents'
-// sample answers, and echoes otherwise.
+// sample answers, compaction summaries, and echoes otherwise.
 import { appendFileSync } from "node:fs";
 import type { Message } from "@earendil-works/pi-ai";
 import { type CreateModelsOptions, createModels } from "@earendil-works/pi-ai/models";
@@ -190,6 +190,32 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 			}
 			faux.appendResponses([
 				(transcript) => {
+					// A compaction's summarization request reads a transcript in its user message: answer with a short
+					// structured summary. Echoing the request back would stream the whole serialized conversation (minutes
+					// at the faux rate) while a blocking threshold compaction holds the run.
+					const summarize = transcript.messages.some(
+						(message) =>
+							message.role === "system" &&
+							(typeof message.content === "string" ? message.content : "").startsWith(
+								"You are a context summarization assistant",
+							),
+					);
+					if (summarize)
+						return fauxAssistantMessage([
+							fauxText(
+								[
+									"## Goal",
+									"Continue the conversation; earlier history was summarized.",
+									"",
+									"## Progress",
+									"### Done",
+									"- [x] Everything before this point.",
+									"",
+									"## Next Steps",
+									"1. Continue from the newest messages.",
+								].join("\n"),
+							),
+						]);
 					const text = userText(transcript.messages.findLast((message) => message.role === "user"));
 					// A one-shot agent answers a small value matching its schema, unless its task is a `json …` or `slow…`
 					// test prompt (exact answers, retries with non-JSON echoes, a long stream to stop).

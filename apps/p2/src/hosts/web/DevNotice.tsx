@@ -24,7 +24,7 @@ export function useDevNotices(owner: boolean, connected: boolean): OwnerNotice[]
 		const read = async (): Promise<void> => {
 			try {
 				const response = await fetch("/__p2_dev");
-				const value: unknown = response.ok ? await response.json() : null;
+				const value: unknown = response.ok ? await response.json() : undefined;
 				if (!closed && value && typeof value === "object" && "phase" in value) {
 					const next = value as DevStatus;
 					initial.current ??= { id: next.noticeId, time: next.noticeTime ?? 0 };
@@ -34,6 +34,8 @@ export function useDevNotices(owner: boolean, connected: boolean): OwnerNotice[]
 						next.message && next.noticeId !== current?.previousNoticeId ? undefined : current,
 					);
 				}
+				// A 200 `null` means dev mode is off here, so there is nothing to poll for; a failed request (a
+				// restarting backend answers 500 until its plugins load) keeps the loop going.
 				if (value === null) return;
 			} catch {
 				/* An explicit backend restart reconnects; keep the captured notice until then. */
