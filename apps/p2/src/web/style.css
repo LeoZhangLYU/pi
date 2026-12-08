@@ -1683,14 +1683,7 @@ audio.file-media {
 .workspace-markdown {
 	padding: var(--s2) var(--s2);
 }
-/* Line numbers are tap targets for comments; a selected range is tinted. */
-button.diff-number {
-	font: inherit;
-	cursor: pointer;
-}
-button.diff-number:hover {
-	color: var(--text);
-}
+/* A selected range is tinted. */
 .diff-line.selected {
 	box-shadow: inset 2px 0 var(--text);
 	background: var(--hover);

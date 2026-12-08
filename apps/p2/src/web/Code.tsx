@@ -123,16 +123,14 @@ export function textLines(text: string): CodeLine[] {
 
 /**
  * Lines with one compact gutter, sized to the largest number. Each row is a grid, so
- * wrapped code keeps its indent instead of flowing back under the gutter. With
- * `onLine`, numbers are buttons (for selecting lines); `after` renders content
- * below a line, such as review comments.
+ * wrapped code keeps its indent instead of flowing back under the gutter. `after`
+ * renders content below a line, such as review comments.
  */
 export function LinesBlock({
 	lines,
 	language,
 	selected,
 	marked,
-	onLine,
 	onHunk,
 	after,
 }: {
@@ -143,7 +141,6 @@ export function LinesBlock({
 	/** Hunk separators become buttons that load more context. */
 	onHunk?: () => void;
 	selected?: (index: number) => boolean;
-	onLine?: (index: number) => void;
 	after?: (index: number) => ReactNode;
 }) {
 	const { t } = useMessages(webMessages);
@@ -167,18 +164,7 @@ export function LinesBlock({
 						<span
 							className={`diff-line ${line.kind} ${selected?.(index) ? "selected" : ""} ${marked === index ? "marked" : ""}`}
 						>
-							{onLine && line.number !== undefined ? (
-								<button
-									type="button"
-									className="diff-number"
-									onClick={() => onLine(index)}
-									aria-label={t("lineNumber", line.number)}
-								>
-									{line.number}
-								</button>
-							) : (
-								<span className="diff-number">{line.number}</span>
-							)}
+							<span className="diff-number">{line.number}</span>
 							{line.kind === "hunk" && onHunk ? (
 								<button type="button" className="diff-code" onClick={onHunk} title={t("showMoreContext")}>
 									{highlighted[index]} ⋯
