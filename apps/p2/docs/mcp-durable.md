@@ -246,7 +246,8 @@ export class RemoteProcess {
   without p2's sign-in there (a cookie not sent) gets a page saying to paste its address.
 - **Model:** the `mcp_servers` section marks servers waiting for a sign-in; a call of one says to sign in from the MCP
   panel or at `/mcp/sign-in/<server>`. Plain text: p2's Markdown renders relative links as text.
-- **UI:** web `plugins/mcp/web.tsx` (sidebar footer "MCP": instances, restart, sign in, sign out, paste, cancel); TUI
+- **UI:** web `plugins/mcp/web.tsx` (the topbar Settings sheet's "MCP" entry: instances, restart, sign in, sign out,
+  paste, cancel; it sat in the sidebar footer until the sidebar removal, `5b9342470`); TUI
   `/mcp` (Ctrl+R restart, Ctrl+S sign in through the launcher's `openUrl`, Ctrl+O sign out) and `/mcp paste <url>`.
 - **Not verified by hand:** whether Radius sends its cookie on the redirect back to the cortex origin (section 14).
 

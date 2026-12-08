@@ -3,7 +3,9 @@
 **Outdated: describes p2 on Chord v1** (before the move to Chord v2; Chord v1 is deleted, so its APIs such as
 `self.register` and objects of lifetime "host", and the `packages/chord/src/old` paths cited below, no longer exist).
 The registries and hooks are largely the same on v2; how p2 uses Chord v2: `p2-notes.md` **Chord v2**. The TUI,
-session sharing/guests and chat mode this document mentions were removed (`c388fd259`, `6c602ac4f`, `ba5a45a10`); tool
+session sharing/guests and chat mode this document mentions were removed (`c388fd259`, `6c602ac4f`, `ba5a45a10`); the
+`sidebar` slot, `sidebar-foot:*` names and the phone drawer it lists below as rendering sites went with the sidebar in
+`5b9342470` (the settings entries now fill a Settings sheet in the topbar); tool
 cards come from the `ToolActivities` registry now. Kept as the design record; not a current reference.
 
 Reference of everything a p2 plugin could hook into, per facet. Paths are relative to `apps/p2/` unless they
