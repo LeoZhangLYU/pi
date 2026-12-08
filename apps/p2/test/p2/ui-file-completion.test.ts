@@ -92,7 +92,8 @@ describe("web composer completion", { skip: !browserTests }, () => {
 
 	it("opens on @ for the team's members, applies with Enter instead of sending, closes with Escape", async () => {
 		const name = await member();
-		await browser.call("Input.insertText", { text: `ask @${name.slice(0, 1)}` });
+		const prefix = name.slice(0, 1);
+		await browser.call("Input.insertText", { text: `ask @${prefix}` });
 		await browser.wait(
 			`document.querySelector('.file-completion')?.textContent.includes(${JSON.stringify(`@${name}`)})`,
 		);
@@ -105,8 +106,15 @@ describe("web composer completion", { skip: !browserTests }, () => {
 			0,
 			"Enter applied the completion, it did not send",
 		);
-		await browser.call("Input.insertText", { text: "@x" });
+		// Escape closes the popover and keeps the draft as typed.
+		await browser.call("Input.insertText", { text: `@${prefix}` });
+		await browser.wait("document.querySelector('.file-completion')");
+		await key(browser, "Escape", 27);
 		await browser.wait("!document.querySelector('.file-completion')");
+		assert.equal(
+			await browser.evaluate<string>(`document.querySelector('.composer textarea').value`),
+			`ask @${name}  @${prefix}`,
+		);
 		await clear();
 	});
 
