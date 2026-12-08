@@ -638,7 +638,13 @@ describe("voice mode's switch and voice", () => {
 	it("keeps the owner's switch and voice", async (t) => {
 		const fixture = await startFixture();
 		t.after(() => fixture.close());
-		const where = { session: "s1", conversation: 1 };
+		// A real session: VoiceMode lives in its worker (a made-up id has no worker to bind to).
+		const session = (
+			await (
+				await holdIn(fixture.browser(), Sessions, {}, "owner")
+			).create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT)
+		).id;
+		const where = { session, conversation: 1 };
 		const owner = await holdIn(fixture.browser(), VoiceMode, where, "owner");
 		await owner.set({ enabled: true }, BACKGROUND_CONTEXT);
 		// The answer follows its state: the owner's switch and voice are on the page when each call resolves.
