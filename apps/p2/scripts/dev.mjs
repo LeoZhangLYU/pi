@@ -108,7 +108,8 @@ async function stop() {
 	const current = child;
 	if (current) {
 		await new Promise((done) => {
-			const force = setTimeout(() => current.kill("SIGKILL"), 10_000);
+			// The server's own close deadline (its CLOSE_DEADLINE_MS) exits it well before this.
+			const force = setTimeout(() => current.kill("SIGKILL"), 20_000);
 			current.once("close", () => {
 				clearTimeout(force);
 				done();

@@ -79,6 +79,8 @@ export type ServerOptions = {
 	readonly idleMs?: number;
 	/** How long a running worker may take to follow a relocation before it is restarted instead (default 60 s). */
 	readonly moveTimeoutMs?: number;
+	/** A session worker's V8 old-space cap in MiB (default `P2_WORKER_HEAP_MB` or 512): an overgrown worker crashes instead of the host. */
+	readonly workerHeapMb?: number;
 	/** Extra environment for workers. */
 	readonly workerEnv?: Readonly<Record<string, string>>;
 	/** HTTPS tunnel hosts besides loopback (default `P2_ALLOWED_HOSTS`, comma-separated). */
@@ -94,6 +96,9 @@ const WEB_BUNDLE_GRACE_MS = 60_000;
 
 /** How long a worker start waits for the sessions plugin's `session` contribution before refusing it. */
 const WORKER_VALUES_WAIT_MS = 10_000;
+
+/** A session worker's V8 old-space cap when neither the options nor `P2_WORKER_HEAP_MB` say: an overgrown worker dies recoverably. */
+const DEFAULT_WORKER_HEAP_MB = 512;
 
 export type P2Server = {
 	readonly host: Host;
@@ -185,6 +190,11 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			.catch(() => socket.destroy());
 	});
 	const port = options.port ?? (process.env.PORT ? Number(process.env.PORT) : 8788);
+	/** The heap cap every session worker forks with (`--max-old-space-size`); a value that is no positive number uses the default. */
+	const workerHeapMb = (): number => {
+		const chosen = options.workerHeapMb ?? Number(process.env.P2_WORKER_HEAP_MB);
+		return Number.isFinite(chosen) && chosen > 0 ? Math.floor(chosen) : DEFAULT_WORKER_HEAP_MB;
+	};
 	await new Promise<void>((resolve, reject) => {
 		http.once("error", reject);
 		http.listen(port, "127.0.0.1", () => {
@@ -203,7 +213,11 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			dataDir,
 			fake,
 			entry: fileURLToPath(new URL("./worker.ts", import.meta.url)),
-			execArgv: ["--import", new URL("../source.ts", import.meta.url).href],
+			execArgv: [
+				"--import",
+				new URL("../source.ts", import.meta.url).href,
+				`--max-old-space-size=${workerHeapMb()}`,
+			],
 			env: {
 				...options.workerEnv,
 				...(dev ? { P2_DEV: "1", P2_DEV_MODULE_DIR: join(dataDir, "dev-modules") } : {}),
@@ -699,8 +713,12 @@ function isOwnerNotice(error: HostError): boolean {
 	return !isChordError(failure, "released") && !isChordError(failure, "forbidden");
 }
 
-/** How long a signalled server may take to close before it exits anyway (below `scripts/dev.mjs`'s 10 s SIGKILL). */
-const CLOSE_DEADLINE_MS = 8000;
+/**
+ * How long a signalled server may take to close before it exits anyway. Below `scripts/dev.mjs`'s 10 s SIGKILL it
+ * cannot fire there; on the deployment host it sits below systemd's `TimeoutStopSec=15s`, with room over the 5 s worker
+ * grace plus the 3 s forced exit a heavy close spends, so load does not turn a clean stop into a FAILURE.
+ */
+const CLOSE_DEADLINE_MS = 12_000;
 
 /** What the sign-in page shows: the first registered state provider (the devices plugin owns the owner account). */
 const signInStateFor = (states: ReadonlyMap<string, () => SignInState>): SignInState | undefined =>
