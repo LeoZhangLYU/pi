@@ -10,6 +10,7 @@ import {
 	ModelRefSchema,
 	method,
 	param,
+	record,
 	remote,
 	serverHost,
 	sessionHost,
@@ -229,3 +230,23 @@ export type PricedCatalogModel = {
 	id: string;
 	cost?: { input?: number; output?: number };
 };
+
+/**
+ * The status store (`p2.status-store`, owned by the status plugin): copied verbatim, so both facets bind one object.
+ * The bot's answer watch reads whether its session has foreground work — the only time its worker is worth holding:
+ * a hold restarts the worker's idle clock, so holding an idle one would keep it from ever stopping.
+ */
+const StatusSchema = obj({
+	running: bool(),
+	error: opt(str()),
+	tasks: num(),
+	busy: arr(num()),
+});
+export const StatusStore = local("p2.status-store", {
+	version: 2,
+	params: {},
+	members: {
+		statuses: record(StatusSchema),
+		report: method(obj({ tasks: num(), busy: arr(num()), session: str(), generation: num() })),
+	},
+});

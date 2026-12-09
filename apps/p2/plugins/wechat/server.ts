@@ -19,6 +19,7 @@ import {
 	Catalog,
 	ModelResources,
 	PeerConversation,
+	StatusStore,
 	Weixin,
 	WeixinService,
 	type WeixinState,
@@ -34,6 +35,8 @@ const POLL_TIMEOUT_MS = 35_000;
 const MAX_TICKET_REFRESH = 3;
 /** How often the bot checks its session for a new completed answer to forward. */
 const ANSWER_WATCH_MS = 1_500;
+/** After a message is admitted, how long the watch keeps reading for its answer (a longer task keeps the worker busy). */
+const ANSWER_WAIT_MS = 120_000;
 /** Send attempts for one answer before the bot gives up on it and moves on. */
 const SEND_ATTEMPTS = 5;
 
@@ -73,8 +76,9 @@ export default defineFacet((host) => {
 		Weixin,
 		(_params, self) => {
 			const server = self.get(Server, {});
-			/** Which session workers run: the watch holds the bot's only while it runs. */
+			/** Which session workers run, and (from the status store) which have foreground work. */
 			const hosts = self.get(Hosts, {});
+			const statuses = self.get(StatusStore, {});
 			const natives = serverOf(self);
 			const state = self.state(State);
 			/** The catalogue of signed-in models: a registry handle, valid only here in the factory; `.value` reads live. */
@@ -96,6 +100,10 @@ export default defineFacet((host) => {
 			const handled = new Set<number>();
 			/** The context token of the latest inbound batch: the conversation an answer is sent into. */
 			let latestContext: string | undefined;
+			/** A message the watch is waiting for an answer to: it keeps reading the worker while this holds. */
+			let awaitingAnswer = false;
+			/** When that message was admitted; past `ANSWER_WAIT_MS` the watch stops reading even without an answer. */
+			let sentAt = 0;
 
 			/** The bot's own conversation, made once and reused: a fixed ID keeps it stable across restarts. */
 			// A fixed UUID-shaped ID so the bot's conversation is the same one across restarts.
@@ -366,6 +374,9 @@ export default defineFacet((host) => {
 						peerCtx,
 					);
 				});
+				// Its answer is not in the conversation yet: the watch keeps reading the worker until it is.
+				awaitingAnswer = true;
+				sentAt = Date.now();
 			};
 
 			/**
@@ -378,20 +389,27 @@ export default defineFacet((host) => {
 			const watchAnswers = async (controller: AbortController, ctx: Ctx): Promise<void> => {
 				let baseline = false;
 				let lastSent: number | undefined;
-				/** Whether the session row existed when the watch first looked, decided once the catalog is readable. */
+				/** Whether the session had foreground work in the previous round: the round that sees it settle still reads. */
+				let wasBusy = false;
+				/** When this watch began: a session created before it may hold answers forwarded in an earlier run. */
+				const watchingSince = Date.now();
+				/** Whether such a session existed, decided the first time its row is decidable (see `firstLook`). */
 				let existed = false;
+				/** Decided once: before that, the catalog may still be loading and the row invisible for reasons unrelated to age. */
 				let firstLook = true;
 				/** Failed sends per answer: after a few, the answer is skipped so it cannot hold the later ones back. */
 				const failures = new Map<number, number>();
 				const stopped = () => controller.signal.aborted || signalOf(ctx).aborted;
+				/** A status change since the last round's read: foreground work can start and settle inside one round. */
+				let statusMoved = false;
+				const statusWatch = await statuses.statuses.watch(ctx);
+				statusWatch.start(async () => {
+					statusMoved = true;
+				});
 				while (!stopped()) {
 					try {
 						const account = await storeRef.value.read();
 						const row = catalog.sessions.value.find((candidate) => candidate.id === WECHAT_SESSION_ID);
-						if (firstLook) {
-							firstLook = false;
-							existed = row !== undefined;
-						}
 						// The watcher binds an existing, unarchived session only, and only once its model can be decided:
 						// before the host's activation settles, neither the owner's default (which replaces one this
 						// machine cannot run) nor the model catalog is readable, and a start with an unknown model fails
@@ -404,11 +422,26 @@ export default defineFacet((host) => {
 							model !== undefined && resources?.models.getModel?.(model.provider, model.modelId) !== undefined;
 						const binds =
 							row !== undefined && row.archivedAt === null && (resolves(row.model) || resolves(chosen?.model));
+						if (firstLook && row !== undefined && binds) {
+							firstLook = false;
+							// Its row's age decides, not when it became visible: the catalog is read from SQLite
+							// asynchronously and may arrive rounds late, which must not make an old session look like one
+							// created while watching (its earlier answers would go out again).
+							existed = row.createdAt < watchingSince;
+						}
 						// A hold restarts the worker's idle clock, so a round that holds an idle worker keeps it (and all
 						// the conversation state a team's session holds) resident for good. The first round holds it once,
-						// for the baseline; afterwards a message or a scheduled task starts the worker, the next round
-						// sees it running, and its completed answers drain as before.
-						const watching = !baseline || hosts.workers.value[WECHAT_SESSION_ID]?.running === true;
+						// for the baseline; afterwards it is held only while it has foreground work (an answer is on its
+						// way), in the round that sees that work settle, or while a message just admitted awaits its answer.
+						// A round without any of those lets the worker idle out.
+						const busy = (statuses.statuses.value[WECHAT_SESSION_ID]?.busy.length ?? 0) > 0;
+						const awaiting = awaitingAnswer && Date.now() - sentAt < ANSWER_WAIT_MS;
+						const running = hosts.workers.value[WECHAT_SESSION_ID]?.running === true;
+						// A status change wakes a read even when no round saw its busy pulse: a fast task starts and
+						// settles between two rounds.
+						const watching = !baseline || (running && (busy || wasBusy || awaiting || statusMoved));
+						statusMoved = false;
+						wasBusy = busy;
 						if (account && binds && watching) {
 							// Moves the row to a model and place this machine can run before anything is asked of it.
 							await wechatSession(ctx);
@@ -441,6 +474,7 @@ export default defineFacet((host) => {
 									const sent = await sendText(fetch, account, account.userId, answer.text, latestContext);
 									if (sent.ok) {
 										lastSent = answer.entryId;
+										awaitingAnswer = false;
 										failures.delete(answer.entryId);
 										await set({ lastMessageAt: Date.now() }, ctx);
 										continue;
@@ -454,6 +488,7 @@ export default defineFacet((host) => {
 									console.error("p2 wechat: skipping answer", answer.entryId, sent.message);
 									failures.delete(answer.entryId);
 									lastSent = answer.entryId;
+									awaitingAnswer = false;
 								}
 							}
 						}
@@ -462,6 +497,7 @@ export default defineFacet((host) => {
 					}
 					await sleep(ANSWER_WATCH_MS);
 				}
+				await statusWatch.stop();
 			};
 
 			/** The receive loop: wait for a signed-in account, then long-poll, group, forward, until the scope ends. */

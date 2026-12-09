@@ -1,6 +1,6 @@
-// The Weixin bot's answer watch holds the bot session's worker only while the worker runs: one that stopped while
-// idle is left stopped instead of being started again by every watch round. A message or a scheduled task starts
-// it, and the rounds that follow drain its completed answers (wechat-forward.test.ts covers that drain).
+// The Weixin bot's answer watch holds the bot session's worker only while it has foreground work (or while a just
+// admitted message awaits its answer): one that stopped while idle is left stopped instead of being started again by
+// every watch round. wechat-forward.test.ts covers the answer drain itself.
 
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -76,11 +76,15 @@ describe("wechat answer watch and an idle worker", () => {
 	});
 
 	it("leaves a stopped worker stopped instead of starting it again every round", { timeout: 90_000 }, async () => {
-		// The owner's message starts the worker through the forward path; the watch then holds it each round only
-		// while it runs, so once the answer round released it, the worker idles out. Were it holding every round,
-		// as a bare `answer` poll does, the worker would never stop.
+		// The owner's message starts the worker through the forward path; the watch holds it only while it has
+		// foreground work (or awaits that message's answer), so once the answer was out and the run settled, the
+		// worker idles out. Were it holding every round, as a bare `answer` poll does, the worker would never stop.
 		await until(hosts.workers, (workers) => workers?.[WECHAT_SESSION_ID]?.running === true, 30_000);
-		await until(hosts.workers, (workers) => workers?.[WECHAT_SESSION_ID]?.running === false, 30_000);
+		const stopped = await until(hosts.workers, (workers) => workers?.[WECHAT_SESSION_ID]?.running === false, 30_000);
+		assert.ok(
+			(stopped[WECHAT_SESSION_ID]?.generation ?? 0) >= 1,
+			"the message round should have started the worker once",
+		);
 		// Several watch rounds pass (they run every 1.5 s): none may start the worker again.
 		for (let sample = 0; sample < 16; sample++) {
 			await sleep(250);
