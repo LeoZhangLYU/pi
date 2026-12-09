@@ -128,6 +128,12 @@ export class Resources {
 			get compaction() {
 				return resources.settings.compaction;
 			},
+			get contextRetentionMs() {
+				return resources.settings.contextRetentionMs;
+			},
+			get documentRetentionMs() {
+				return resources.settings.documentRetentionMs;
+			},
 			get toolExecution() {
 				return resources.settings.toolExecution;
 			},

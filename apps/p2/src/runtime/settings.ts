@@ -39,6 +39,13 @@ const schema = obj({
 			backgroundTokens: opt(integer(0)),
 		}),
 	),
+	/**
+	 * How long an idle conversation's active context stays in its worker's memory (Durable's `contextRetentionMs`;
+	 * absent: ten minutes). The whole context, not the chat window: a team's worker holds one per member.
+	 */
+	contextRetentionMs: opt(integer(0)),
+	/** How long a document not read or written stays in its worker's memory (Durable's `documentRetentionMs`; absent: ten minutes). */
+	documentRetentionMs: opt(integer(0)),
 	toolExecution: opt(StringEnum(["parallel", "sequential"] as const)),
 	steeringMode: opt(StringEnum(queueModes)),
 	followUpMode: opt(StringEnum(queueModes)),
