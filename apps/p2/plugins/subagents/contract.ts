@@ -90,6 +90,13 @@ export const isTeamExecutor = (child: Child, rows: readonly Child[]): boolean =>
 	child.manager !== undefined &&
 	rows.some((row) => roleOfChild(row) === "manager" && row.name === child.manager);
 
+/**
+ * How many delegations the session has given out: IDs are sequential from 1, and the newest delegation is always
+ * kept (the registry drops the oldest ended ones past its bound), so the newest kept ID is that count.
+ */
+export const delegationsGivenOut = (work: readonly Pick<DelegationInfo, "id">[]): number =>
+	work.reduce((total, delegation) => Math.max(total, delegation.id), 0);
+
 /** Where a conversation works: a child's own location, else the session's (the main conversation's). */
 export const conversationLocation = (
 	session: { readonly cwd: string; readonly env?: string | null } | undefined,
@@ -174,8 +181,9 @@ export const DelegationSchema = obj({
 export type DelegationInfo = Static<typeof DelegationSchema>;
 
 /**
- * The session's team work, newest first: the open delegations and the latest ended ones. Read by the Team panel (the
- * members come from `Subagents`). Read only: the main agent is the team's only entry.
+ * The session's team work, newest first: every open delegation and the newest ended ones (the registry bounds those).
+ * Read by the Team panel (the members come from `Subagents`); `delegationsGivenOut` counts all the work given out.
+ * Read only: the main agent is the team's only entry.
  */
 export const TeamWork = remote("p2.team-work", {
 	version: 1,

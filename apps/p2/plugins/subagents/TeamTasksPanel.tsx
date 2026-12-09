@@ -1,6 +1,6 @@
 // Team Tasks Sidebar: displays delegation tasks/work
 import { CloseIcon, setMultiSidebarOpen, useMessages } from "@p2/app/v1/web";
-import type { DelegationInfo } from "./contract.ts";
+import { type DelegationInfo, delegationsGivenOut } from "./contract.ts";
 import { teamMessages } from "./messages.ts";
 
 const STATUS_KEYS = {
@@ -14,6 +14,7 @@ const STATUS_KEYS = {
 
 export function TeamTasksPanel({ work }: { work: readonly DelegationInfo[] }) {
 	const { t } = useMessages(teamMessages);
+	const given = delegationsGivenOut(work);
 
 	return (
 		<aside className="side-panel team-tasks-panel" data-testid="team-tasks-panel">
@@ -30,6 +31,11 @@ export function TeamTasksPanel({ work }: { work: readonly DelegationInfo[] }) {
 			</header>
 
 			<div className="side-panel-body">
+				{given > work.length && (
+					<p className="empty-note" data-testid="team-tasks-truncated">
+						{t("showingLatest", work.length, given)}
+					</p>
+				)}
 				{work.length ? (
 					<div className="team-list">
 						{work.map((delegation) => (

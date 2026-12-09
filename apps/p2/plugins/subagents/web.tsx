@@ -16,7 +16,7 @@ import {
 import { Sessions } from "../sessions/contract.ts";
 import { SessionStatus } from "../status/contract.ts";
 import { subagentActivity } from "./activity.tsx";
-import { Subagents, TeamWork } from "./contract.ts";
+import { delegationsGivenOut, Subagents, TeamWork } from "./contract.ts";
 import { teamMessages } from "./messages.ts";
 import { TeamMembersPanel } from "./TeamMembersPanel.tsx";
 import { TeamTasksPanel } from "./TeamTasksPanel.tsx";
@@ -49,7 +49,7 @@ function TeamTasksButton() {
 	const work = useReadable(
 		liveIn(useObject(TeamWork, route.session ? { session: route.session } : undefined), "reader")?.delegations,
 	);
-	const count = work?.length ?? 0;
+	const count = delegationsGivenOut(work ?? []);
 	if (!route.session) return null;
 	return (
 		<button
