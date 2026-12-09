@@ -14,7 +14,7 @@ import {
 	signalOf,
 	untilAborted,
 } from "@p2/app/v1";
-import { Server, serverOf } from "@p2/app/v1/server";
+import { Hosts, Server, serverOf } from "@p2/app/v1/server";
 import {
 	Catalog,
 	ModelResources,
@@ -73,6 +73,8 @@ export default defineFacet((host) => {
 		Weixin,
 		(_params, self) => {
 			const server = self.get(Server, {});
+			/** Which session workers run: the watch holds the bot's only while it runs. */
+			const hosts = self.get(Hosts, {});
 			const natives = serverOf(self);
 			const state = self.state(State);
 			/** The catalogue of signed-in models: a registry handle, valid only here in the factory; `.value` reads live. */
@@ -164,7 +166,7 @@ export default defineFacet((host) => {
 			/**
 			 * Runs `action` on the Weixin session's worker, holding it (starting it if needed) as the broker does. Each
 			 * attempt gets a root scope of its own, settled with the call, so holds from earlier rounds do not accumulate.
-			 * Each round's hold still restarts the worker's idle clock, so the worker stays resident while the watch runs.
+			 * The hold restarts the worker's idle clock, which is why the answer watch holds only while the worker runs.
 			 */
 			const withPeer = async <T>(
 				ctx: Ctx,
@@ -402,7 +404,12 @@ export default defineFacet((host) => {
 							model !== undefined && resources?.models.getModel?.(model.provider, model.modelId) !== undefined;
 						const binds =
 							row !== undefined && row.archivedAt === null && (resolves(row.model) || resolves(chosen?.model));
-						if (account && binds) {
+						// A hold restarts the worker's idle clock, so a round that holds an idle worker keeps it (and all
+						// the conversation state a team's session holds) resident for good. The first round holds it once,
+						// for the baseline; afterwards a message or a scheduled task starts the worker, the next round
+						// sees it running, and its completed answers drain as before.
+						const watching = !baseline || hosts.workers.value[WECHAT_SESSION_ID]?.running === true;
+						if (account && binds && watching) {
 							// Moves the row to a model and place this machine can run before anything is asked of it.
 							await wechatSession(ctx);
 							if (!baseline) {
