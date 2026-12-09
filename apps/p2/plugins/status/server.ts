@@ -69,9 +69,11 @@ export default defineFacet((host) => {
 		return {
 			statuses,
 			report: async ({ session, generation, tasks, busy }, ctx) => {
-				// A report of an older worker (one that exited while its report travelled) is dropped.
+				// A report of an older worker (one that exited while its report travelled) is dropped. The generation
+				// alone fences it: a worker's first report can arrive while the workers component still starts it
+				// (the worker is live before its ready reaches the server), and is kept for when it runs.
 				const worker = hosts.workers.value[session];
-				if (worker === undefined || !worker.running || worker.generation !== generation) return null;
+				if (worker === undefined || worker.generation !== generation) return null;
 				await reports.change((draft) => {
 					draft.reports[session] = { generation, tasks, busy: [...busy].sort((a, b) => a - b) };
 				}, ctx);

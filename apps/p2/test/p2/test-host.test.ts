@@ -108,6 +108,40 @@ describe("testHost", () => {
 		await fixture.root((ctx) => publish(ctx, { sample: { running: true, generation: 3 } }));
 		await until(owner.statuses, (value) => value?.sample?.running === true && value.sample.error === undefined);
 	});
+
+	it("keeps a first report that arrives while the workers component still starts the worker", async (t) => {
+		let publish!: (ctx: Ctx, workers: Record<string, WorkerState>) => void;
+		const fixture = await testHost({
+			facets: [statusServer],
+			stubs: [
+				[
+					Hosts,
+					(_input, _principal, self) => {
+						const workersState = self.state({});
+						publish = (ctx, workers) => workersState.replace(ctx, workers);
+						return { workers: workersState, stop: () => {} };
+					},
+				],
+			],
+		});
+		t.after(() => fixture.close());
+		const owner = await holdIn(fixture.client(OWNER), SessionStatus, {}, "reader");
+		// The server records generation 2 at the start, before the worker is ready: the worker's first report can reach
+		// it while the workers component still says starting.
+		await fixture.root((ctx) => publish(ctx, { sample: { running: false, generation: 2 } }));
+		await until(owner.statuses, (value) => value?.sample?.running === false);
+		const worker = await holdIn(
+			fixture.client({ kind: "worker", session: "sample", generation: 2 }),
+			SessionStatus,
+			{},
+			"reporter",
+		);
+		await worker.report({ tasks: 3, busy: [4, 1] }, BACKGROUND_CONTEXT);
+		// It runs: the report it sent before is shown, without waiting for another change of its work.
+		await fixture.root((ctx) => publish(ctx, { sample: { running: true, generation: 2 } }));
+		await until(owner.statuses, (value) => value?.sample?.tasks === 3, 2_000);
+		assert.deepEqual((await settled(owner.statuses)).sample, { running: true, tasks: 3, busy: [1, 4] });
+	});
 });
 
 it("a workspace hold keeps the worker busy through a slow watch activation, until it is released", async (t) => {
