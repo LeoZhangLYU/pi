@@ -101,9 +101,9 @@ verifying an agent's files on their own before committing. Node 24: `~/node-v24.
   `session-workers.ts`, `principals.ts`, `socket-limits.ts`, `dev*.ts` (dev supervisor).
 - **Runtime** (`src/runtime`): shared contracts and helpers (principals, worker and Harness, Durable registry,
   extension switches, input entries, settings, logs, fetch).
-- **Plugins** (`plugins/`, 38 directories): agent (one-shot agents), artifacts, cache-warming, chat, codemode,
+- **Plugins** (`plugins/`, 39 directories): agent (one-shot agents), artifacts, cache-warming, chat, codemode,
   coding-tools, conversations, dev-tools, devices, drafts, envs, file-index, files, history, locations, login, logs,
-  mcp, models, ports, powershell, projects, prompt, proxy-marker, radius, schedule, search, send-file, sessions,
+  mcp, models, pdf, ports, powershell, projects, prompt, proxy-marker, radius, schedule, search, send-file, sessions,
   status, subagents, terminals, tree, voice, web-search, web-shell, wechat, workspace. Before writing one, read
   Chord's tutorial (`packages/chord/docs/tutorial/`) and plugin guide
   (`packages/chord/docs/plugin-authoring.md`), then an existing p2 plugin of the same shape.
