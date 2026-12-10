@@ -115,7 +115,7 @@ table{max-width:100%}
   <div class="cover-stats"><div class="stat"><b>17</b><span>review items decided (S1–S17)</span></div><div class="stat"><b>1</b><span>commit queue per store, one seq for every owner</span></div><div class="stat"><b>~150 B</b><span>outbox record for renaming 10,000 rows (instead of ~40 MB)</span></div><div class="stat"><b>0</b><span>lines of plugin code a replica needs</span></div></div>
   <div class="cover-note"><p>Written for the owner from the discussion of 2026-10-21 and the store review by Fable and Astra. Every decision is in
 the decision log (<code>packages/chord/docs/decisions.md</code>, entries &quot;The store&quot;, &quot;S1&quot; to &quot;S17&quot;, &quot;Context last&quot;); the
-review is summarized in <code>apps/p3/docs/p3-reviews/store-review-summary.md</code>, bulk operations and migrations in
+review is summarized in <code>apps/p3/docs/reviews/store-review-summary.md</code>, bulk operations and migrations in
 <code>store-bulk-migrations.md</code>, the earlier discussion with measurements in <code>session-data-scenarios.md</code>. Numbers were
 measured on slayer with Node 24.4.1 and <code>node:sqlite</code> unless marked as estimates. Nothing here is built yet. Notes
 marked <em>review</em> are points the reviewers raised that the design answers.</p>

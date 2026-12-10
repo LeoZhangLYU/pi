@@ -208,7 +208,7 @@ deleted (the slice's spec and code are the record). Moved here from `carry-over.
 - **Content-compared plugin marks:** a plugin's `dirty` mark stays latched until the plugin is applied (a rewrite with
   the same bytes, or a change and its revert, dirties it); compare a plugin's files with the bytes its last applied
   build read (`BuiltFacet.inputs` already holds their hashes), as `base` now does. (p3 step 0a,
-  `apps/p3/docs/step-0a/book.md`.)
+  `apps/p3/docs/steps/step-0a/book.md`.)
 
 ### Later: live queries (when a case needs it)
 

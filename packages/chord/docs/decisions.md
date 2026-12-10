@@ -323,7 +323,7 @@ first and win until the design is updated.
 
 ## Review round 1 (Astra, Fable): kernel fixes and decisions
 
-Source: `apps/p3/docs/p3-reviews/v2-review-summary.md` (K = kernel fixes, D = decisions).
+Source: `apps/p3/docs/reviews/v2-review-summary.md` (K = kernel fixes, D = decisions).
 
 - **Variants (D11):** a member name has the same kind (state or method) in every variant that has it, and a method has
   the same signature (arguments and result) in every variant; state schemas may differ per variant (redaction).
@@ -417,7 +417,7 @@ Source: `apps/p3/docs/p3-reviews/v2-review-summary.md` (K = kernel fixes, D = de
 
 ## The state path: minimal compute and memory (after the cost review)
 
-Source: `apps/p3/docs/p3-reviews/v2-cost-model.md` (before/after per hop, measured by Fable and Astra). Replaces the per-change
+Source: `apps/p3/docs/reviews/v2-cost-model.md` (before/after per hop, measured by Fable and Astra). Replaces the per-change
 validation and copies the v2 kernel added around Delta.
 
 - **The model, end to end, as Delta and `replicatedState` (which Durable already uses):** (**superseded in part** by R1 and Q4 (parts encoded once at the origin per hold; relays rewrite headers; one binary format)) values are immutable
@@ -495,7 +495,7 @@ validation and copies the v2 kernel added around Delta.
   jobs; registries; reload and rollout; telemetry). Per layer: a one-page spec with data flow, cost per hop, a line
   budget, footguns and what is reused, approved by the owner; a minimal build with counting and GC tests; a cleanup
   loop with fresh reviewers and the owner until he is happy; only then the next layer. Target: 6–7k lines without
-  tests. The handoff for continuing after a compaction is `apps/p3/docs/handoff.md`.
+  tests. The handoff for continuing after a compaction is `apps/p3/docs/history/handoff.md`.
 
 ## Review round 2: decided items
 
@@ -671,7 +671,7 @@ validation and copies the v2 kernel added around Delta.
 - **Q-B2, in-memory documents across input changes (owner, 2026-10-21):** not carried over. An input change of a
   type ends its live objects on reload; their in-memory documents, flows and jobs are lost; documented ("in-memory
   documents survive a reload only while the object identity is unchanged; persist what must survive").
-- **The store (owner, 2026-10-21; backends **superseded in part** by W14: no IndexedDB; direction accepted, details under review in `apps/p3/docs/p3-reviews/store-proposal.md`):**
+- **The store (owner, 2026-10-21; backends **superseded in part** by W14: no IndexedDB; direction accepted, details under review in `apps/p3/docs/reviews/store-proposal.md`):**
   P1 recorded: a session is self-contained (its store plus its directory); export from the session alone, import
   into another instance, sync to Radius and continue elsewhere; the server only mirrors (catalog) and keeps instance
   data. One transactional table store per session, layered backend (SQLite, memory, IndexedDB) / store (tables, a
@@ -777,7 +777,7 @@ validation and copies the v2 kernel added around Delta.
   round trip, SQLite BLOB order equals JS sort, ~0.4 µs per encode plus decode. Cost: indexed text shows as hex in
   `sqlite3` and takes two bytes per code unit. Rejected: generic JSON rows, store-maintained index entries, code point
   order with `toWellFormed()` (Fable), WTF-8, text equality-only.
-- **S17, bulk operations and migrations (owner, 2026-10-21; `apps/p3/docs/p3-reviews/store-bulk-migrations.md`; JSON-part wording
+- **S17, bulk operations and migrations (owner, 2026-10-21; `apps/p3/docs/reviews/store-bulk-migrations.md`; JSON-part wording
   **superseded in part** by "Flat columns"):** writes are `put`
   (a whole row), `update(table, key, set)` (some columns of one row), `delete`, `updateWhere` and `deleteWhere` (many
   rows, one record). Bulk operations are recorded as operations with the driver's affected-row `count`; every replica
@@ -2688,7 +2688,7 @@ validation and copies the v2 kernel added around Delta.
   (owner: keep it and change it where it does not fit, rather than wiring p3 from the components: the kit keeps p3's
   base code, which only a restart changes, small).
 - **A reloaded UI part shows its loading state (owner, 2026-11-06: "not worth it imo. a short loading state is
-  absolutely fine. this just adds more bugs and footguns"; p3 step 0a, rejected proposal `apps/p3/docs/step-0a/`
+  absolutely fine. this just adds more bugs and footguns"; p3 step 0a, rejected proposal `apps/p3/docs/steps/step-0a/`
   version 2, reviews `/tmp/p3-step0a-astra.md`, `/tmp/p3-step0a-sol.md`):** after a web or terminal plugin's reload
   its components remount and make new references, which show `loading` (no values) for one round trip until bound;
   the rest of the page, and every reference of a server or worker reload, stay live (design §21). Rejected: a

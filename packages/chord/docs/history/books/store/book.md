@@ -11,7 +11,7 @@ stats:
 note: |
   Written for the owner from the discussion of 2026-10-21 and the store review by Fable and Astra. Every decision is in
   the decision log (`packages/chord/docs/decisions.md`, entries "The store", "S1" to "S17", "Context last"); the
-  review is summarized in `apps/p3/docs/p3-reviews/store-review-summary.md`, bulk operations and migrations in
+  review is summarized in `apps/p3/docs/reviews/store-review-summary.md`, bulk operations and migrations in
   `store-bulk-migrations.md`, the earlier discussion with measurements in `session-data-scenarios.md`. Numbers were
   measured on slayer with Node 24.4.1 and `node:sqlite` unless marked as estimates. Built in slices 6a/6b
   (`src/store/`); this book is the design record. Notes

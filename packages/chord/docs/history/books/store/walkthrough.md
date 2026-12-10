@@ -7,10 +7,10 @@ model: anthropic/claude-sonnet-5-5
 sources:
   - packages/chord/docs/history/books/store/book.md
   - packages/chord/docs/decisions.md
-  - apps/p3/docs/p3-reviews/store-review-summary.md
-  - apps/p3/docs/p3-reviews/store-bulk-migrations.md
-  - apps/p3/docs/p3-reviews/session-data-scenarios.md
-  - apps/p3/docs/p3-reviews/store-proposal.md
+  - apps/p3/docs/reviews/store-review-summary.md
+  - apps/p3/docs/reviews/store-bulk-migrations.md
+  - apps/p3/docs/reviews/session-data-scenarios.md
+  - apps/p3/docs/reviews/store-proposal.md
   - packages/durable/src/storage/sqlite/storage.ts
   - packages/durable/src/session/session.ts
 truth: The decision log (redesign-decisions.md, entries "The store", "S1" to "S17", "Context last") wins over everything; the book (book.md) is written from it; store-proposal.md and session-data-scenarios.md are earlier drafts and the discussion, superseded where the log differs; the Durable sources show today's code, before the S1 change.

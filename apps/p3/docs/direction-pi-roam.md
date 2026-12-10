@@ -1,7 +1,7 @@
 # Direction under discussion: Pi Roam (owner, Armin, Colin, 2026-11-09)
 
 Notes only, nothing decided. Recorded from the owner's voice summary so the discussion can pick it up again. The
-resource model spec (`resource-model/book.md`) stays as it is until this is discussed; nothing is trimmed or shelved.
+resource model spec (`design/resource-model/book.md`) stays as it is until this is discussed; nothing is trimmed or shelved.
 
 ## What was said
 

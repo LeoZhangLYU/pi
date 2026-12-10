@@ -15,27 +15,50 @@ been paused since 2026-11-09** (last commit `130ce6dc7`). This directory holds t
 
 ## What is here
 
+The docs are grouped by role; every path below is relative to this file.
+
+**Entry points** — at the top of `docs/`:
+
 | Path | Role | Date |
 | --- | --- | --- |
 | [docs/status-2026-11-09.md](docs/status-2026-11-09.md) | Latest state of the design; start here | 2026-11-09 |
 | [docs/decisions.md](docs/decisions.md) | The owner's decisions for p3 | 2026-11-06..09 (annotated 2026-12-06) |
 | [docs/direction-pi-roam.md](docs/direction-pi-roam.md) | Pi Roam direction notes, undecided | 2026-11-09 |
-| [docs/handoff.md](docs/handoff.md) | The 2026-11-06 handoff; superseded by the status | 2026-11-06 |
-| [docs/step-0/](docs/step-0/) | The step-0 skeleton spec (built, with step 0a) | 2026-11-06 |
-| [docs/step-0a/](docs/step-0a/) | The step-0a spec: three reload fixes in Chord (`c32730f46`) | 2026-11-06 |
-| [docs/map/](docs/map/) | A map of where the p3 steps lead (not a spec) | 2026-11-06 |
-| [docs/resource-model/](docs/resource-model/) | The session resource model, third edition | 2026-11-08 |
-| [docs/resources-code/](docs/resources-code/) | Resources in code; superseded by `resource-model/` | 2026-11-08 |
-| [docs/accounts/](docs/accounts/) | Users, accounts and access | 2026-11-07 |
-| [docs/base-inventory/](docs/base-inventory/) | Use-case inventory reports from three agents | 2026-11-09 |
-| [docs/model-stress/](docs/model-stress/) | A stress test of the proposed data model against every p2 feature | 2026-11-07 |
-| [docs/reload-loop/](docs/reload-loop/) | Reload-loop explainer | 2026-11-06 |
-| [docs/startup-telemetry/](docs/startup-telemetry/) | Startup/apply telemetry spec (never built) | 2026-11-06 |
-| [docs/layouts/](docs/layouts/) | Layout mocks | 2026-11-08 |
-| [docs/coding-flow/](docs/coding-flow/) | A coding-flow walkthrough artifact | 2026-11-08 |
-| [docs/p3-features/](docs/p3-features/) | Meeting prep for p3, moved here from Chord's docs | 2026-11-03 |
-| [docs/p3-functions/](docs/p3-functions/) | The functionality map the p3 objects were derived from (moved here from `apps/p2/docs`) | 2026-11-03 |
-| [docs/p3-reviews/](docs/p3-reviews/) | 26 design reviews and summaries of the p3 / Chord v2 work (moved here from `apps/p2/docs`) | 2026-11-03 |
 
-`docs/step-0a/` is linked by path from `packages/chord/docs/slices.md` and
-`packages/chord/docs/decisions.md` — do not move it.
+**`docs/steps/`** — the step specs and where they lead:
+
+| Path | Role | Date |
+| --- | --- | --- |
+| [step-0/](docs/steps/step-0/) | The step-0 skeleton spec (built, with step 0a) | 2026-11-06 |
+| [step-0a/](docs/steps/step-0a/) | The step-0a spec: three reload fixes in Chord (`c32730f46`) | 2026-11-06 |
+| [map/](docs/steps/map/) | A map of where the p3 steps lead (not a spec) | 2026-11-06 |
+
+**`docs/design/`** — the design specs, explainers and mocks:
+
+| Path | Role | Date |
+| --- | --- | --- |
+| [resource-model/](docs/design/resource-model/) | The session resource model, third edition | 2026-11-08 |
+| [resources-code/](docs/design/resources-code/) | Resources in code; superseded by [resource-model/](docs/design/resource-model/) | 2026-11-08 |
+| [accounts/](docs/design/accounts/) | Users, accounts and access | 2026-11-07 |
+| [model-stress/](docs/design/model-stress/) | A stress test of the proposed data model against every p2 feature | 2026-11-07 |
+| [reload-loop/](docs/design/reload-loop/) | Reload-loop explainer | 2026-11-06 |
+| [startup-telemetry/](docs/design/startup-telemetry/) | Startup/apply telemetry spec (never built) | 2026-11-06 |
+| [layouts/](docs/design/layouts/) | Layout mocks | 2026-11-08 |
+| [coding-flow/](docs/design/coding-flow/) | A coding-flow walkthrough artifact | 2026-11-08 |
+
+**`docs/inventory/`** — what p3 was meant to cover:
+
+| Path | Role | Date |
+| --- | --- | --- |
+| [base-inventory/](docs/inventory/base-inventory/) | Use-case inventory reports from three agents | 2026-11-09 |
+| [p3-functions/](docs/inventory/p3-functions/) | The functionality map the p3 objects were derived from (moved here from `apps/p2/docs`) | 2026-11-03 |
+| [p3-features/](docs/inventory/p3-features/) | Meeting prep for p3, moved here from Chord's docs | 2026-11-03 |
+
+**`docs/reviews/`** — 26 design reviews and summaries of the p3 / Chord v2 work, moved here from `apps/p2/docs`
+(2026-11-03), with the session-sync explainer and prototype inside: [docs/reviews/](docs/reviews/).
+
+**`docs/history/`** — superseded records: [handoff.md](docs/history/handoff.md), the 2026-11-06 handoff (superseded by
+the status).
+
+`docs/steps/step-0a/` is cited by path from `packages/chord/docs/slices.md` and
+`packages/chord/docs/decisions.md`.

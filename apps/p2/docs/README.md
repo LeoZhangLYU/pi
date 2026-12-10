@@ -23,7 +23,7 @@ historical records are for the reasoning behind a decision, never as instruction
 
 Everything under [`history/`](history/) was true when written; most entries carry a banner saying what superseded or
 removed them. Kept as the design record; not current references. The p3 design material lives in `apps/p3/docs/` now
-([`p3-functions/`](../../p3/docs/p3-functions/), [`p3-reviews/`](../../p3/docs/p3-reviews/)).
+([`p3-functions/`](../../p3/docs/inventory/p3-functions/), [`p3-reviews/`](../../p3/docs/reviews/)).
 
 | File | What it records | Superseded by / note |
 | --- | --- | --- |

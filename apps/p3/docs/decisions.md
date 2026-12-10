@@ -1,7 +1,7 @@
 # p3 decisions
 
 The owner's decisions for p3, newest last. Chord decisions are in `packages/chord/docs/decisions.md`; the state of p3
-and its working rules are in `handoff.md` (historical) and `status-2026-11-09.md`; the entry point is
+and its working rules are in `history/handoff.md` (historical) and `status-2026-11-09.md`; the entry point is
 `../README.md`.
 
 - **Work on branch `p3` in `/home/badlogic/pi`, no worktrees (owner, 2026-11-06: "no worktree. work in a branch in the
@@ -20,7 +20,7 @@ and its working rules are in `handoff.md` (historical) and `status-2026-11-09.md
   value from a server object, done when editing it on the page and on the server reloads it in place without a
   restart (the reload test every later step keeps green). Then one small step each: a session list, a session worker,
   the harness with a fake model and a minimal chat, real models, and on. The first spec draft (the whole skeleton at once)
-  moved to `docs/map/`: a map of where the steps lead, not a spec.
+  moved to `docs/steps/map/`: a map of where the steps lead, not a spec.
 - **Principals are `server`, `worker`, `user`, `guest` (owner, 2026-11-06):** `{ kind: "server" }`, `{ kind: "worker";
   session }`, `{ kind: "user"; id }`, `{ kind: "guest" }` reserved until sharing is designed. The owner is the first
   user: the kit's owner link signs in as the user p3 names (Chord decision "The kit's owner is a principal the app
@@ -60,7 +60,7 @@ and its working rules are in `handoff.md` (historical) and `status-2026-11-09.md
 - **No per-run authority; what is brought into a session is the control (owner, 2026-11-08: "there is no point in trying
   to prevent prompt injections. that's why one should be able to define what is brought into a session"):** everyone
   who may send in a session uses every resource in its selection, whoever started the run (as decided earlier: `origin`
-  is out, illusory against prompt injection). The stress test's "authority per run" gap (`model-stress/report.md`, both
+  is out, illusory against prompt injection). The stress test's "authority per run" gap (`design/model-stress/report.md`, both
   reviews) is dropped; defining a session's resources (projects, lock-down, what is brought in) is the mechanism.
 - **Resource model direction (owner, 2026-11-08, voice walkthrough; to be specified and reviewed against p2's
   features, then explained):** users (including a reserved instance user for company resources); resources, each owned

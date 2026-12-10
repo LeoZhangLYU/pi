@@ -2,7 +2,7 @@
 
 Everything here was true when written and is kept as the design record; none of it is a current reference. The
 current references are one level up in the [parent README](../README.md). The p3 design material moved to
-`apps/p3/docs/` ([`p3-functions/`](../../../p3/docs/p3-functions/), [`p3-reviews/`](../../../p3/docs/p3-reviews/)).
+`apps/p3/docs/` ([`p3-functions/`](../../../p3/docs/inventory/p3-functions/), [`p3-reviews/`](../../../p3/docs/reviews/)).
 
 The record is grouped by kind:
 

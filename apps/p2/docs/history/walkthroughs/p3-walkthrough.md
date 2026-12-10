@@ -6,7 +6,7 @@ reference.
 
 A reading aid for checking completeness, not a new source. Sources: `packages/chord/docs/decisions.md` (wins on conflict),
 `docs/history/design/target-design.md`, `docs/history/design/questions.md`, `docs/history/design/plugin-loading.md`,
-`apps/p3/docs/p3-functions/`, `docs/history/design/changes.md`. Marks: **[D]** decided,
+`apps/p3/docs/inventory/p3-functions/`, `docs/history/design/changes.md`. Marks: **[D]** decided,
 **[B]** built in today's Chord, **[S]** superseded by a later decision, **[O]** open, **[P]** proposed, not decided.
 Section 17 lists conflicts between the documents found while writing this.
 
@@ -21,7 +21,7 @@ Section 17 lists conflicts between the documents found while writing this.
   plain data and Durable's own types. Chord v2 takes `delta`/`output` over unchanged. `OutputBuffer`/`Progress` already
   moved to `@earendil-works/chord/output` [B].
 - **[D] No backward compatibility** anywhere unless asked.
-- **[D] Approach:** functionality first (`apps/p3/docs/p3-functions/`: 22 domains), then objects per domain (owner, host,
+- **[D] Approach:** functionality first (`apps/p3/docs/inventory/p3-functions/`: 22 domains), then objects per domain (owner, host,
   pure/native, relationships), then target design v2 written from the decision log, then reviewers judge it.
 
 ## 2. Concepts
@@ -265,7 +265,7 @@ Section 17 lists conflicts between the documents found while writing this.
 - [O] base skills on remote sessions; publishing; plugin identity across projects; guest opt-in; project root; browser
   compile cache. Project plugins as a whole: separate discussion.
 
-## 20. Functionality map (`apps/p3/docs/p3-functions/`)
+## 20. Functionality map (`apps/p3/docs/inventory/p3-functions/`)
 
 22 domains; cross-cutting needs (one file store, per-session lifecycle, readers without workers, generation-fenced
 reports, catch-up after commits, work outliving its caller, request-id idempotency, cancellation chains, keep-alive vs
