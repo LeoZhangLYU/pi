@@ -9,7 +9,7 @@ Sources read: `apps/p3/docs/direction-pi-roam.md`, `apps/p3/docs/decisions.md`, 
 `packages/durable/src/types.ts` (task runtime, observers), `packages/durable/docs/spec.md` (hook selection),
 `packages/chord/docs/design.md` §1-§5, §14-§20, §23-§24, `packages/chord/src/node/app/README.md`,
 `apps/p3/docs/p3-features/book.md`, `packages/coding-agent/src/core/extensions/types.ts` (events, UI context),
-`apps/p2/plugins/*` (file headers), `apps/p2/docs/history/questions.md`, `apps/p2/docs/workflows.md`, `/tmp/armin.txt`,
+`apps/p2/plugins/*` (file headers), `apps/p2/docs/history/design/questions.md`, `apps/p2/docs/workflows.md`, `/tmp/armin.txt`,
 `/tmp/cristina.md`, `apps/p3/docs/coding-flow/index.html`, `apps/p3/docs/resource-model/book.md` (outline, MCP and
 Discord chapters' headings), the triagent README (`earendil-works/pi-triagent`), the dsh-context README.
 
@@ -85,7 +85,7 @@ three limit shapes (filter, chain, wrap).
 | N-SESSIONS | server session service | `SessionService`: `create({ key?, origin?, template?, agent?, location?, title?, owner, open? }) → { id, created }` (idempotent by `origin+key`), `configure(id, change)`, `submit(id, draft, { conversation? }) → submissionId`, `abort(id)`, `open(id)`, `archive`, `unarchive`, `delete`, `fork(id, at?)`, `clone(id)` |
 | N-CATALOG | session catalog table, per-principal live views | rows `{ id, title, owner, origin?, labels, status: "idle" \| "busy" \| "failed", wakeAt?, open, archived, usage: { cost, tokens }, lastActivity }`, pushed by workers (proposed as `SessionStore`, map/book.md) |
 | N-WAKE | wake scheduler | worker pushes `Harness.wake().at` into the catalog; the server holds the session's worker at that time (Durable sleeps survive idle stops) |
-| N-QUESTIONS | questions to people from running work | `Questions.ask({ key, session?, audience, question, deadline? }) → id`, `wait(id)`, `answer`, `cancel`; per-principal views; `QuestionKinds` renderers (design §20; `apps/p2/docs/history/questions.md`, design only) |
+| N-QUESTIONS | questions to people from running work | `Questions.ask({ key, session?, audience, question, deadline? }) → id`, `wait(id)`, `answer`, `cancel`; per-principal views; `QuestionKinds` renderers (design §20; `apps/p2/docs/history/design/questions.md`, design only) |
 | N-POLICY | one replaceable guard of typed operations | `Policy: Registry<PolicyProvider, PolicyProvider>`, `decide(op: Operation, principal) → allow \| deny`; core asks it at create, submit, share, bring, install (resource-model/book.md "Who May") |
 | N-SECRETS | secrets store | `Secrets` (server, local): `put({ owner, name, value })`, `get` (same host only), `list` (metadata), `remove`; encrypted at rest, never in plain exports |
 | N-ORIGIN | where the instance is reachable | `PublicOrigin: Registry<{ url: string; kind: "local" \| "relay" \| "tunnel" }, readonly …[]>` for webhooks and links |

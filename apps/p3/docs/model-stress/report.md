@@ -1,7 +1,7 @@
 # Stress test: p3's proposed data model against every p2 feature
 
 Written on paper, without building anything. Sources: every plugin in `apps/p2/plugins/` (file headers, contracts and the
-access checks of its server facet), `apps/p2/docs/` (remote-envs.md, workflows.md), `apps/p2/docs/history/`
+access checks of its server facet), `apps/p2/docs/` (remote-envs.md, workflows.md), `apps/p2/docs/history/design/`
 (questions.md), `apps/p3/docs/p3-functions/`, `apps/p3/docs/accounts/book.md`, `apps/p3/docs/decisions.md` and
 `packages/chord/docs/design.md` §3–§7.
 
@@ -110,7 +110,7 @@ Each entry gives five things:
 - **Is:** not a resource. It is the flow that writes vault entries (pi-ai `CredentialStore.modify` on the server).
 - **Facts:** none. Entries live in the vault.
 - **Selector:** none.
-- **Gets:** pages get the per-user login flow, with questions per `apps/p2/docs/history/questions.md`.
+- **Gets:** pages get the per-user login flow, with questions per `apps/p2/docs/history/design/questions.md`.
 - **Credentials:** writes the vault.
 - **Misfit:** p2 allows one login at a time server-wide, owned by the starting device
   (`plugins/login/logins.ts`). In p3 this becomes per user. Otherwise it fits M5 directly.

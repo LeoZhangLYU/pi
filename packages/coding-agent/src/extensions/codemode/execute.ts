@@ -735,7 +735,7 @@ function createDiscoveryGlobals(
 }
 
 /**
- * `models.*` for scripts: the model registry methods documented in docs/codemode.md.
+ * `models.*` for scripts: the model registry methods documented in docs/reference/codemode.md.
  * Classifier and image calls appear as nested call rows so the renderer shows them, and their usage
  * goes to `addUsage`. Rows show only the model, never prompts or image data.
  */

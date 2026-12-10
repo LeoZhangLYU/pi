@@ -1988,7 +1988,7 @@ Update `src/cli/args.ts`:
 
 - Add environment variable documentation in the help text
 
-Update `docs/providers.md`:
+Update `docs/reference/providers.md`:
 
 - Add setup instructions, the environment variable, and the `auth.json` key
 

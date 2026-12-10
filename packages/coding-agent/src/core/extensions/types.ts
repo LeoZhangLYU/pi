@@ -1955,7 +1955,7 @@ export interface ExtensionAPI {
 	 *
 	 * `provider` may be any provider id, including one with physical models, and may list several
 	 * virtual models. Registering the same provider and id again replaces the virtual model. See
-	 * docs/virtual-models.md.
+	 * docs/guides/build/virtual-models.md.
 	 */
 	registerVirtualModel<TState = unknown>(model: ExtensionVirtualModel<TState>): void;
 

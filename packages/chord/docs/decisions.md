@@ -1202,7 +1202,7 @@ validation and copies the v2 kernel added around Delta.
     (option a, end-to-end acks, rejected for that). About 40 more lines than (a).
   - Open for the slice-4 spec: Astra's circuit breaker (a hard transport-buffer cap plus a stall or heartbeat
     deadline that closes the link).
-  Explainer: `packages/chord/docs/history/flow-control/` (Radius artifact 01m5n82vsbe5rtn4nm6wzaq0mp).
+  Explainer: `packages/chord/docs/history/books/flow-control/` (Radius artifact 01m5n82vsbe5rtn4nm6wzaq0mp).
 - **One pending queue for slow consumers of state (owner, 2026-10-23):** refines the snapshot fallback of "Flow control:
   an ack-clocked window" and supersedes "Watchable and one watch API"'s "after 100 pending frames the backlog becomes
   one root replacement" for state watches. Measured by Astra and Fable (`/tmp/fc2-*.md`, `/tmp/fc3-*.md`; real p2 entries plus synthetic stress
@@ -1227,11 +1227,11 @@ validation and copies the v2 kernel added around Delta.
     Chord's shared `src/watch.ts` (pi first); tests and `examples/04-watches` change with the contract.
   - Unchanged: Durable's event stream (`watchEvents` batches are events: they keep their own queue until removed),
     `NativeWatch` (newest value), relays (drop + `reset { hold }`: parts are opaque).
-  Animation: `packages/chord/docs/history/flow-control/fold/` (Radius 01m5nc9s24e9kscppen2fxgwye).
+  Animation: `packages/chord/docs/history/books/flow-control/fold/` (Radius 01m5nc9s24e9kscppen2fxgwye).
 - **Slice 4 split and first decisions (owner, 2026-10-23):** slice 4 is split into 4a (links and relays: IPC and
   WebSocket links, trusted links, parts as opaque bytes, flow control, host kinds and placement, routes, relayed holds
   and calls) and 4b (revocation, cycles across hosts, `host.references`, `host.activity`, size limits, compression);
-  draft with structural changes and races: `packages/chord/docs/history/slice-4.md`. Decided: trusted links are an
+  draft with structural changes and races: `packages/chord/docs/history/slices/slice-4.md`. Decided: trusted links are an
   explicit option (`trusted: true` on `accept` and in `resolve`'s result; default untrusted; stamping only from the
   parent link). ~~Resets and queue overflow travel as `[["r", value]]` ops in an ordinary `state` message~~ (**superseded** by
   "Slice 4a review decisions": resets are a list-`bound`; overflow stays an `r` op): a relay's
@@ -1276,7 +1276,7 @@ validation and copies the v2 kernel added around Delta.
   input, so a wrong shape shows at the first call); a failing keyed `initial()` fails only its transaction, a
   singleton's fails the activation. D4: object instance ids (Q5) come with slice 4b, their first user; one-host cycles
   follow the waiting objects without ids.
-- **Slice 5 spec drafted (owner, 2026-10-24):** straight from the discussion to `history/slice-5.md` (the walkthrough
+- **Slice 5 spec drafted (owner, 2026-10-24):** straight from the discussion to `history/slices/slice-5.md` (the walkthrough
   `routines-and-jobs.md` deleted, owner); design §14 and §15 state routines and jobs as decided; jobs in memory in
   slice 5, persistence in 6, reload rules in 7 (carry-over); jobs as objects (#9) rejected. `tx.start` returns the
   run's id (R12), `job.outcome(id, ctx)` waits by id; `unavailable/busy` is a new error reason.
@@ -1350,7 +1350,7 @@ validation and copies the v2 kernel added around Delta.
   queued). **No Durable special cases in Chord's store** (owner): the store never knows or waits for Durable's
   continuation.
   **Decided (owner, 2026-10-26), after four checks of the proposal (`/tmp/observers-proposal-*.md`, explainer
-  `packages/chord/docs/history/durable-observers/`):** publication at adoption in Opus's variant. Inside `adopt`, in
+  `packages/chord/docs/history/books/durable-observers/`):** publication at adoption in Opus's variant. Inside `adopt`, in
   HEAD's order: the trackers, the telemetry events, the queueing of one microtask that dispatches the host
   `subscribeCommits` listeners (the listener list read inside that microtask), the internal observers. Microtasks run
   in order, so host listeners still run before every wait continuation, abort and `onWake` of the commit (before
@@ -1786,7 +1786,7 @@ validation and copies the v2 kernel added around Delta.
   setups a registry without a value cannot get one before a reload, so a reader then fails at once `transient`
   (`unavailable/undeclared`) and is retried when the registry gets its first value (R18), as `self.get` of a type not
   served here fails at once (refined 2026-10-27 after the second spec review: no `readyTimeout` wait at start); once live, a later failure of the registry changes nothing (last good value).
-- **Slice 7b's open points, as recommended (owner, 2026-10-29: "yes"; brief `history/slice-7b/`):** (1) the API is
+- **Slice 7b's open points, as recommended (owner, 2026-10-29: "yes"; brief `history/slices/slice-7b/`):** (1) the API is
   `host.reload(facets, ctx)`, by plugin name (added, changed; a plugin missing from the list is removed), resolving with
   a report of what each object did, rejecting with the code error and nothing changed; `load` stays the first call. (2)
   A `writable` across a pure swap goes back to its initial value (the new factory makes a new one; no positional
@@ -1795,7 +1795,7 @@ validation and copies the v2 kernel added around Delta.
   takes a context and the app passes its deadline. (5) The loader lives in Chord (`chord/next/loader`, slice 7c). (6)
   Chord ships the app kit as optional subpaths: `loader` and `dev` (7c), `http` and `workers` (slice 10), `web` and
   `tui` (slice 11); telemetry (slice 9) last.
-- **Slice 7b's build decisions (owner, 2026-10-29, answering the builder; `history/slice-7b.md` §13):** a loaded plugin passed
+- **Slice 7b's build decisions (owner, 2026-10-29, answering the builder; `history/slices/slice-7b.md` §13):** a loaded plugin passed
   as the same facet object (`===`) is unchanged and untouched, any other facet value for a loaded name is changed;
   activating (not parked) and backoff-waiting objects of a reloaded plugin are retried; the report's `parked` covers
   swaps and retries (their first dependency check), restarts are reported at once; a swapped-out attempt is sealed
@@ -1805,7 +1805,7 @@ validation and copies the v2 kernel added around Delta.
   persisted ones follow 6b R3 (stopped, resumed per `resume`, no restart counted); staging is synchronous
   (`installing` tested from a staged factory); a removed object's member sources and pinned keys are handed to the next
   object of its identity (fix round 3: one hand-over per identity for removal, version refusal and an object ending
-  while requests wait, `history/slice-7b.md` §13 item 11); keyed members' versions are built in 7b (L1's keyed edits and an accepts `keyed` section,
+  while requests wait, `history/slices/slice-7b.md` §13 item 11); keyed members' versions are built in 7b (L1's keyed edits and an accepts `keyed` section,
   decision "Keyed state members, local contracts only"). The builder's own choice, accepted by the owner (2026-10-29):
   adapted state members are derives per object and version, not per binding. (**Superseded in part** by "References
   are the only indirection": the hand-over of member sources and the per-version sources that outlive an object go.)
@@ -1873,7 +1873,7 @@ validation and copies the v2 kernel added around Delta.
   rule detects: a consumer relying on new behaviour of a kept provider whose contract (version, fingerprint) did not
   change: the same risk as a rollout across hosts, documented. (5) `rollout` keeps a plugin dirty while it was kept old
   on any host. Built with slice 7c (the kernel's `load` and `reload` change with it).
-- **Slice 7c's points (owner, 2026-10-30; `history/slice-7c.md` §5):** (1) esbuild is an optional peer dependency of Chord,
+- **Slice 7c's points (owner, 2026-10-30; `history/slices/slice-7c.md` §5):** (1) esbuild is an optional peer dependency of Chord,
   imported only by the plugins component. (2) **No dev/prod split** (owner: "chord apps are supposed to not have a
   prod/dev split. they are supposed to be self modifying applications"): watching, rebuilding and rolling out are core
   machinery; one component `chord/plugins` (discovery, build, evaluation, `pluginFile`, the watcher, `rollout`) in
@@ -1892,7 +1892,7 @@ validation and copies the v2 kernel added around Delta.
   reload, swapping the committed plugin back silently. Rejected: resolving with the report after the commit despite
   the abort (it would change the rule that an abort after the commit rejects). Examples for 7c (owner): full coverage,
   each example a folder with the host code and real plugin directories (35-39).
-- **Slice 10's points (owner, 2026-10-30; `history/slice-10.md`):** (D1, "a"; `httpServer` **superseded** by `createHttp`, decisions "The HTTP core is a fetch handler" and "Settings are arguments") the HTTP component defines the registry `Http`
+- **Slice 10's points (owner, 2026-10-30; `history/slices/slice-10.md`):** (D1, "a"; `httpServer` **superseded** by `createHttp`, decisions "The HTTP core is a fetch handler" and "Settings are arguments") the HTTP component defines the registry `Http`
   (`"chord.http"`) and serves it through a facet of its own (`http.facet`, plugin name `chord.http`) that the app loads
   with its plugins; its `compose` builds the router; the server reads it with `host.registry(Http, ctx)` per request.
   (D2, "a") Wraps are built in slice 10 as designed (decision "HTTP routes and wraps", design §23): a contribution's
@@ -2003,7 +2003,7 @@ validation and copies the v2 kernel added around Delta.
   entry lives as long as its contributor and consumers keep nothing beyond a use) A plugin socket is closed (1012,
   "service restart") when the contribution that handed it out leaves the table (a reload changing or removing it); a
   `/chord` link or socket whose `Host` is no longer allowed closes (1008) when the allowed hosts change.
-- **Slice 11's points (owner, 2026-10-30; `history/slice-11.md`):** the surfaces are generic plumbing; the app keeps
+- **Slice 11's points (owner, 2026-10-30; `history/slices/slice-11.md`):** the surfaces are generic plumbing; the app keeps
   everything visible (owner: "this one needs to be generic, so apps can do whatever they want, css, tui components,
   themes"). (P1, "a") `chord/web` (its server side now `/surfaces`) ships serving the surface (the base bundle, the
   plugins' web scripts, stylesheets and assets, the page through the app's template, all as `Http` contributions), the
@@ -2147,7 +2147,7 @@ validation and copies the v2 kernel added around Delta.
   `@earendil-works/chord/v2`); the app lists the versions it still provides (an older one as the same module, or a
   thin layer); an import of an unlisted version is a build error naming the available ones. No `package.json` field
   and no npm ranges for this. Contracts and registry tokens inside an API keep their own versions. The rest of the
-  plugin model is a proposal (`docs/history/plugin-model/`).
+  plugin model is a proposal (`docs/history/books/plugin-model/`).
 - **A schema package beneath pi-ai and Chord (owner, 2026-10-31: "i want the schema package"; "if we keep it a
   dependency in pi-ai, we must be able to rip it out"; TypeBox is "horrible to treeshake"):** a small package with no
   dependencies (working name `@earendil-works/schema`) under both pi-ai and Chord (siblings: neither depends on the
@@ -2180,7 +2180,7 @@ validation and copies the v2 kernel added around Delta.
   formats on tool arguments). **Chord's envelope check costs +10 to +100 ns per message** from untrusted links
   (pi-schema reads fields by name from a list; no eval): accepted ("negligible"), no hand-written check.
 - **Contracts come from where the plugin's code came from (owner, 2026-11-01: "ok"; plugin model point 1, primer
-  `docs/history/plugin-primer/`; supersedes "Plugins import each other by name"):** a plugin carries the contract it was
+  `docs/history/books/plugin-primer/`; supersedes "Plugins import each other by name"):** a plugin carries the contract it was
   written against, never the running app's newest file. The problem: by name, a third-party plugin's next build copied
   the provider's newest `contract.ts` (version 2), so its version-1 code claimed version 2, `accepts` was never used
   and it computed wrong results silently. Rule: (A) plugins that change together, the app's own in its repository or a
@@ -2205,7 +2205,7 @@ validation and copies the v2 kernel added around Delta.
   (checked at build). Only base code imports Chord directly. Bundling is slice 10's host packages: the version is part
   of the name (`kinds.hostPackages` lists `@acme/app/v3`, `@acme/app/v2`), each process provides its own modules.
 - **The plugin model, points 3, 4, 5 and 8, imports and builds (owner, 2026-11-01, by voice: "yeah that checks out"; "lock the decisions on the
-  points which was discussed"; primer `docs/history/plugin-primer/`):**
+  points which was discussed"; primer `docs/history/books/plugin-primer/`):**
   (3) **Split by host kind, for the app and for plugins alike.** The app's API per version has a shared module
   (`@acme/app/v3`: Chord's re-exported surface, host kinds, the principal type, `defineFacet` bound to it, contracts
   and registries that cross hosts) and per-kind modules (`/v3/web`, `/v3/tui`, `/v3/server`, `/v3/worker` where
@@ -2350,7 +2350,7 @@ validation and copies the v2 kernel added around Delta.
   (one line with pi-tui; any library works). p2's retry with backoff for gone references is not carried over (v2
   references wait and rebind by themselves). No pi-tui dependency.
 - **`chord.plugins` is a package's manifest of plugins, as pi's (owner, 2026-11-01: "yes"; slice 12 review, Opus H1;
-  refines "The plugin model ... imports and builds" (Imports) and `history/slice-12.md` §2, §5):** a package (npm, git, local)
+  refines "The plugin model ... imports and builds" (Imports) and `history/slices/slice-12.md` §2, §5):** a package (npm, git, local)
   declares the plugins it provides in its `package.json`, `"chord": { "plugins": ["./notes", "./search"] }` (globs and
   exclusions as pi's `pi.extensions`); installing it picks up exactly those folders. Without the field discovery is
   conventional: the package is one plugin when its top has facet files, else its subfolders with a `package.json`.
@@ -2358,7 +2358,7 @@ validation and copies the v2 kernel added around Delta.
   or `github:bob/plugins#<commit>`, installed by plain npm), imported by path into it (`@bob/plugins/notes/contract.ts`)
   or through its `exports`. Removed: the dependency form of `chord.plugins` (`"name": "github:...#ref:subfolder"`) and
   its own clone-and-link installer (it could delete outside `node_modules`).
-- **Looks and themes (owner, 2026-11-02: "i suppose", then "do all the things"; proposal `docs/history/theming/`):**
+- **Looks and themes (owner, 2026-11-02: "i suppose", then "do all the things"; proposal `docs/history/books/theming/`):**
   shared components come from the app's per-kind API modules (one instance in the base bundle); looks are design
   tokens, CSS custom properties on `:root` on the web, which the app's components and plugins' CSS read; plugins scope
   their CSS with CSS modules (`*.module.css`); the terminal gets the app's components and a theme lookup by role. A
@@ -2412,7 +2412,7 @@ validation and copies the v2 kernel added around Delta.
   strings anyway). Known gaps, accepted until Node closes them: the child can signal the user's processes
   (`process.kill`) and allocate memory outside its heap. Cost: one more Node process per terminal session (measured
   by the build against the worker). Back to a worker only if Node ships per-worker permissions.
-- **Messages and languages in the app kit (owner, 2026-11-03: "i18n proposal is a go"; proposal `docs/history/i18n/`):**
+- **Messages and languages in the app kit (owner, 2026-11-03: "i18n proposal is a go"; proposal `docs/history/books/i18n/`):**
   text people read is translated per viewer, never per server. (1) **Messages in code, per plugin:**
   `defineMessages(namespace, { en: {...}, de: {...} })` in the app's shared API returns a typed `t`; the first catalog
   defines the keys and argument types, every other catalog must match them (a missing key or a wrong argument is a
@@ -2729,7 +2729,7 @@ validation and copies the v2 kernel added around Delta.
   dependencies), native addons included; they stay in Node's module cache until the process ends, so a new version
   takes effect after a restart. A browser or TUI facet importing an external package fails to build. Slice 7b
   (the loader).
-- **The dependency model is decided (owner, 2026-10-29: "just build this"):** `packages/chord/docs/history/dependencies/model.md`
+- **The dependency model is decided (owner, 2026-10-29: "just build this"):** `packages/chord/docs/history/books/dependencies/model.md`
   (explainer `book.md`, `index.html`) as decided, with its remaining four points taken as recommended: (1) the barrier
   is (a), `load` resolves at the first outcomes of this host's host-lifetime objects (local blockers still in their
   first attempt are waited for; waits on other hosts or failed dependencies end the first pass); (3) `waiting` is a new
@@ -2737,7 +2737,7 @@ validation and copies the v2 kernel added around Delta.
   and new code; (5) a registry's last good value is kept only while every contribution it was built from is still in
   the table. Supersedes R18's dependency deadline and backoff, S2's `broken` and S3's backoff, §7's throw for a missing
   local type and getters' rejection, §21's `gone` on removal and its rollout `updating` deadline, the start barrier's
-  admission gate (holds wait only for the publication). Built as slice 7a (`history/slice-7a.md`); design.md is folded with
+  admission gate (holds wait only for the publication). Built as slice 7a (`history/slices/slice-7a.md`); design.md is folded with
   the build.
 - **Cycles across hosts: no probe, a diagnostic (owner, 2026-10-29: "yes"; dependency model, decision 6):** cycles stay
   found as today: on one host by the walk over waiting edges at `self.get` (exact), across hosts by the activation chain
@@ -2778,7 +2778,7 @@ validation and copies the v2 kernel added around Delta.
   `remote()` (a type error without it, and a declaration error at runtime); a remote type without placement, a leftover
   of slice 3a (remote objects over one link, before host kinds in 4a), is gone, and with it the fallback "here if served
   here, otherwise the parent" and its re-placement at the first parent link. Every remote request is placed by its
-  address alone (dependency model, `packages/chord/docs/history/dependencies/`). Tests and examples get `placement: () =>
+  address alone (dependency model, `packages/chord/docs/history/books/dependencies/`). Tests and examples get `placement: () =>
   Server()` or their own host kind.
 - **No client providers for now (owner, 2026-10-28: "yeah, no client providers for now"; reviews
   `/tmp/barrier-{astra,fable,opus,sol}.md`):** clients stay unaddressable and serve only `local` types (design §3).
@@ -2823,7 +2823,7 @@ validation and copies the v2 kernel added around Delta.
 - **Second spec review: the majority (owner, 2026-10-27: "pick the majority vote for everything, get building"):** the
   second review of slice 6a (`/tmp/s6a-review2-{astra,fable,opus,sol}.md`) is decided by the reviewers' majority; a
   point raised by one reviewer takes that reviewer's recommendation; ties take the simpler single mechanism. Folded
-  into `history/slice-6a.md` (section 9 and section 15, 27 rules) and design.md. The main points: (1) **migrations by
+  into `history/slices/slice-6a.md` (section 9 and section 15, 27 rules) and design.md. The main points: (1) **migrations by
   `evolveTable`** (all four): a base `defineTable` and one `evolveTable(prev, edits)` per version, each materialized and
   fingerprinted (`TABLE_FORM_VERSION`), edits `rename add drop index dropIndex json` and at most one data step (`rows` or
   `update`), the editor's types ordering them, per version an (A) commit (DDL, `migrating`) and a (Z) commit (last
@@ -3111,13 +3111,13 @@ validation and copies the v2 kernel added around Delta.
   compressed. (9) `host.references` keeps a type's list from its first ask (entries come and go with references).
   (10) Instance ids on restart are slice 7's (carry-over). Revocation propagates over route links; the decoded limit is
   stamped on holds only (design §4, §22 aligned).
-- **Slice 4b to building (owner, 2026-10-24):** `history/slice-4b.md` revised for flow control per origin goes to a builder
+- **Slice 4b to building (owner, 2026-10-24):** `history/slices/slice-4b.md` revised for flow control per origin goes to a builder
   directly; fresh reviewers (Astra, Fable, Opus, Sol) review the build; the owner then decides the open points the
   spec marks as proposals (a cycle error makes the dependent broken; compression as built; `host.references` lazily
   per type). Compression is built as option (b) (owner leaning, decided after the build): hosts with a synchronous
   compressor compress parts above 16 KiB at their origin; browsers send uncompressed and inflate asynchronously with
   `DecompressionStream`, holding later messages of the link in order (bounded by the window and N; acks after apply).
-- **Slice 4a approved (owner, 2026-10-24):** `packages/chord/docs/history/slice-4a.md` as revised after the reviews. Build
+- **Slice 4a approved (owner, 2026-10-24):** `packages/chord/docs/history/slices/slice-4a.md` as revised after the reviews. Build
   order: the pending queue in Chord's shared code first (pi, upstream), then the slice by a fresh Opus builder (`s4`).
 - **Slice 4a review decisions (owner, 2026-10-23; Astra's and Fable's spec reviews, `/tmp/s4a-review-*.md`):**
   supersedes in part "Slice 4 split and first decisions" (resets as `r` ops). A `hold` carries the address the caller
@@ -3132,7 +3132,7 @@ validation and copies the v2 kernel added around Delta.
   requests one reset of every hold D has on U; an answer that finds no slot is requested again. Heartbeat: one
   `lastReceived` timestamp per link and one host timer; the 30 s silence covers the handshake. Transports: a connecting
   WebSocket buffers; IPC `send() === false` is backpressure. A hold from the parent is never routed back to it.
-- **Slice 4a spec decisions (owner, 2026-10-23; `packages/chord/docs/history/slice-4a.md`):** a heartbeat on every link
+- **Slice 4a spec decisions (owner, 2026-10-23; `packages/chord/docs/history/slices/slice-4a.md`):** a heartbeat on every link
   kind, in the protocol layer (`ping`/`pong`; a side that received nothing for 15 s pings, a link silent for 30 s
   closes; host options with these defaults); supersedes design §3's "heartbeats are the adapter's policy". The text
   codec may carry relayed links (one parse per part per hop, accepted for a debugging codec). `resolve(address,

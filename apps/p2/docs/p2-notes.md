@@ -42,7 +42,7 @@ P2_FAKE=1 npm start          # http://127.0.0.1:8788, data in ~/.pi/p2
   bundle. A custom esbuild loader records the exact app-source bytes it supplies for dev
   change tracking. Visible pages poll every 5 seconds and reload on any manifest-version change; foregrounding checks
   immediately. At most two previous generations remain available for up to 60 seconds. This polling is temporary
-  until loader model D provides scoped, per-facet `ClientBundle` pushes (`docs/history/plugin-loading.md` 5.3 and 12.2 step
+  until loader model D provides scoped, per-facet `ClientBundle` pushes (`docs/history/design/plugin-loading.md` 5.3 and 12.2 step
   4). There is no Vite, source-module server or `index.html`.
 - **Bundles for Radius Cloud Brain:** after CI passes on main, `.github/workflows/p2-cloud-bundle.yml` builds this
   web bundle with `scripts/cloud-bundle.ts` and uploads it to the R2 bucket `pi-ui` under the commit's full SHA, which
@@ -1176,7 +1176,7 @@ Settings sheet's entry list.
   usage goes to `pi.usage`. Timers live in the plugin's native (a reload ends them); liveness kind `cacheWarming`.
   Setting `cacheWarming` (`"idle"`, `"streaming"`, `"off"`). Tests: `cache-warming.test.ts`,
   `harness-requests.test.ts` (pins that the hook's message is the object `result()` resolved with).
-- **MCP servers** (`plugins/mcp`, plan `docs/history/mcp-durable.md`, WP6-8): the server's `McpManager` (local,
+- **MCP servers** (`plugins/mcp`, plan `docs/history/records/mcp-durable.md`, WP6-8): the server's `McpManager` (local,
   host lifetime) owns every MCP process and connection; workers never spawn one or hold a credential. `<P2_DATA_DIR>/mcp.json`
   is the owner's `mcpServers` (pi-mcp's `validateMcpServerConfig`, plus p2's `shared` and `runOn`; invalid entries are
   skipped and listed in `errors`, `${VAR}` in headers and env values from the p2 host's environment; watched: an edited
@@ -1223,7 +1223,7 @@ Settings sheet's entry list.
   `mcp-windows-command.test.ts`, `mcp-tools.test.ts`, `mcp-worker.test.ts` (fake provider: a project file, `tool_search`,
   a call, a relocation).
 - **MCP sign-in** (`plugins/mcp/sign-in.ts`, `routes.ts`, `probe.ts`, `pages.ts`, `credentials.ts`; as built:
-  `docs/history/mcp-durable.md` section 4.7): HTTP servers without an `Authorization` header use OAuth with pi-mcp's auth
+  `docs/history/records/mcp-durable.md` section 4.7): HTTP servers without an `Authorization` header use OAuth with pi-mcp's auth
   provider (stored tokens, refreshed, never a browser) and credentials in `<P2_DATA_DIR>/mcp-auth.json` (0600, keyed like
   pi's). Owners sign in at `GET /mcp/sign-in/<server>` (the web MCP sheet opens it in a new tab): the local owner's
   browser returns to a loopback callback on the p2 host; for a relayed or public owner a probe page first fetches a

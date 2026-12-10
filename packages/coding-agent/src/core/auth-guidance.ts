@@ -6,8 +6,8 @@ const UNKNOWN_PROVIDER = "unknown";
 export function getProviderLoginHelp(): string {
 	return [
 		"Use /login to log into a provider via OAuth or API key. See:",
-		`  ${join(getDocsPath(), "providers.md")}`,
-		`  ${join(getDocsPath(), "models.md")}`,
+		`  ${join(getDocsPath(), "reference", "providers.md")}`,
+		`  ${join(getDocsPath(), "guides", "run", "models.md")}`,
 	].join("\n");
 }
 

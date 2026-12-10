@@ -124,7 +124,7 @@ export const ModelsConfigSchema = Type.Object({
 	...ModelsConfigProperties,
 });
 
-/** Entry schemas rendered into docs/models-configuration.md. */
+/** Entry schemas rendered into docs/reference/models-configuration.md. */
 export const ModelsJsonSchemas = {
 	provider: ProviderConfigSchema,
 	model: ModelDefinitionSchema,

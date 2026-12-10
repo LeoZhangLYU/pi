@@ -14,11 +14,11 @@
 
 Pi is a minimal, extensible agent harness that you can make your own.
 
-Adapt Pi to your workflows, not the other way around. Customize Pi with [extensions](packages/coding-agent/docs/extensions.md), [skills](packages/coding-agent/docs/skills.md), [prompt templates](packages/coding-agent/docs/prompt-templates.md), and [themes](packages/coding-agent/docs/themes.md). Bundle them as [Pi packages](packages/coding-agent/docs/packages.md) and share via npm or git.
+Adapt Pi to your workflows, not the other way around. Customize Pi with [extensions](packages/coding-agent/docs/guides/build/extensions.md), [skills](packages/coding-agent/docs/guides/customize/skills.md), [prompt templates](packages/coding-agent/docs/guides/customize/prompt-templates.md), and [themes](packages/coding-agent/docs/guides/customize/themes.md). Bundle them as [Pi packages](packages/coding-agent/docs/guides/customize/packages.md) and share via npm or git.
 
 Pi ships with powerful defaults but skips features like sub-agents and plan mode. Ask Pi to build what you want, or install a package that does it your way.
 
-Use Pi [interactively](packages/coding-agent/docs/usage.md), automate it in [print or JSON mode](packages/coding-agent/docs/cli.md), control it over [RPC](packages/coding-agent/docs/rpc.md), or build apps with the [Pi TypeScript SDK](packages/coding-agent/docs/sdk.md). See [OpenClaw](https://github.com/OpenClaw/OpenClaw) for a real-world integration.
+Use Pi [interactively](packages/coding-agent/docs/guides/run/usage.md), automate it in [print or JSON mode](packages/coding-agent/docs/reference/cli.md), control it over [RPC](packages/coding-agent/docs/reference/rpc.md), or build apps with the [Pi TypeScript SDK](packages/coding-agent/docs/guides/build/sdk.md). See [OpenClaw](https://github.com/OpenClaw/OpenClaw) for a real-world integration.
 
 ## Getting started
 
@@ -103,7 +103,7 @@ For Slack/chat automation and workflows see [earendil-works/pi-chat](https://git
 
 Pi does not include a built-in permission system for restricting filesystem, process, network, or credential access. By default, it runs with the permissions of the user and process that launched it.
 
-If you need stronger boundaries, containerize or sandbox Pi. See [packages/coding-agent/docs/containerization.md](packages/coding-agent/docs/containerization.md) for three patterns:
+If you need stronger boundaries, containerize or sandbox Pi. See [packages/coding-agent/docs/guides/run/containerization.md](packages/coding-agent/docs/guides/run/containerization.md) for three patterns:
 
 - **Gondolin extension**: keep `pi` and provider auth on the host while routing built-in tools and `!` commands into a local Linux micro-VM.
 - **Plain Docker**: run the whole `pi` process in a local container for simple isolation.
@@ -139,7 +139,7 @@ Then configure an external project to consume one package and resolve all of
 its Pi dependencies from the same artifact set. npm is the default:
 
 ```bash
-node scripts/use-local-packages.mjs \
+node scripts/release/use-local-packages.mjs \
   --manifest .artifacts/pi-packages/manifest.json \
   --consumer ../my-project \
   --package @earendil-works/pi-durable \
@@ -151,7 +151,7 @@ npm install --ignore-scripts
 For a pnpm project, point `--consumer` at the workspace root:
 
 ```bash
-node scripts/use-local-packages.mjs \
+node scripts/release/use-local-packages.mjs \
   --manifest .artifacts/pi-packages/manifest.json \
   --consumer ../my-project \
   --package @earendil-works/pi-agent-core \
@@ -174,7 +174,7 @@ GitHub releases include a versioned source archive covered by the release's `SHA
 VERSION="<release-version>"
 tar -xzf "pi-${VERSION}-source.tar.gz"
 cd "pi-${VERSION}"
-./scripts/build-binaries.sh --offline-model-data --platform linux-x64 --out "$PWD/out"
+./scripts/build/build-binaries.sh --offline-model-data --platform linux-x64 --out "$PWD/out"
 ```
 
 The archive includes release model data and native prebuilds. `--offline-model-data` uses that model data without refreshing provider catalogs. The script installs dependencies and builds the executable with its runtime assets; pass `--skip-install` if dependencies are already provided.

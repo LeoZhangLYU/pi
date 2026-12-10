@@ -54,10 +54,10 @@ const formatList = (items: readonly string[]) =>
 
 const referenceArtifacts: readonly ReferenceArtifact[] = [
 	{
-		path: "docs/models-configuration.md",
+		path: "docs/reference/models-configuration.md",
 		title: "Models Configuration",
 		intro: [
-			"This reference lists the fields of `models.json`. See [Configure a compatible endpoint](models.md#configure-a-compatible-endpoint) for examples and [Configuration](configuration.md#agent-directory) for the file location.",
+			"This reference lists the fields of `models.json`. See [Configure a compatible endpoint](../guides/run/models.md#configure-a-compatible-endpoint) for examples and [Configuration](../guides/customize/configuration.md#agent-directory) for the file location.",
 			'Add `"$schema": "https://pi.dev/schemas/models.schema.json"` to `models.json` for editor validation and completion.',
 		].join("\n\n"),
 		sections: [
@@ -81,7 +81,7 @@ const referenceArtifacts: readonly ReferenceArtifact[] = [
 			},
 			{
 				heading: "Input limits",
-				intro: "See [Describe model input and caching](models.md#describe-model-input-and-caching).",
+				intro: "See [Describe model input and caching](../guides/run/models.md#describe-model-input-and-caching).",
 				schema: ModelInputLimitsSchema,
 			},
 			{

@@ -9,11 +9,11 @@
         },
         {
           "title": "Quickstart",
-          "path": "quickstart.md"
+          "path": "get-started/quickstart.md"
         },
         {
           "title": "How Pi Works",
-          "path": "how-pi-works.md"
+          "path": "get-started/how-pi-works.md"
         }
       ]
     },
@@ -25,51 +25,51 @@
           "items": [
             {
               "title": "Use Pi in the Terminal",
-              "path": "usage.md"
+              "path": "guides/run/usage.md"
             },
             {
               "title": "Choose a Model",
-              "path": "models.md"
+              "path": "guides/run/models.md"
             },
             {
               "title": "Manage Sessions and Context",
-              "path": "sessions.md"
+              "path": "guides/run/sessions.md"
             },
             {
               "title": "Run Pi Safely",
-              "path": "security.md"
+              "path": "guides/run/security.md"
             },
             {
               "title": "Isolate Pi",
-              "path": "containerization.md"
+              "path": "guides/run/containerization.md"
             },
             {
               "title": "Run Local Models",
-              "path": "llama-cpp.md"
+              "path": "guides/run/llama-cpp.md"
             },
             {
               "title": "Run Local Models on NVIDIA RTX",
-              "path": "nvidia-rtx-llama-cpp.md"
+              "path": "guides/run/nvidia-rtx-llama-cpp.md"
             },
             {
               "title": "Configure Your Terminal",
-              "path": "terminal-setup.md"
+              "path": "guides/run/terminal-setup.md"
             },
             {
               "title": "Configure Shell Commands",
-              "path": "shell-aliases.md"
+              "path": "guides/run/shell-aliases.md"
             },
             {
               "title": "Run Pi in tmux",
-              "path": "tmux.md"
+              "path": "guides/run/tmux.md"
             },
             {
               "title": "Run Pi on Windows",
-              "path": "windows.md"
+              "path": "guides/run/windows.md"
             },
             {
               "title": "Run Pi on Android",
-              "path": "termux.md"
+              "path": "guides/run/termux.md"
             }
           ]
         },
@@ -78,27 +78,27 @@
           "items": [
             {
               "title": "Configure Pi",
-              "path": "configuration.md"
+              "path": "guides/customize/configuration.md"
             },
             {
               "title": "Create Prompt Templates",
-              "path": "prompt-templates.md"
+              "path": "guides/customize/prompt-templates.md"
             },
             {
               "title": "Add Skills",
-              "path": "skills.md"
+              "path": "guides/customize/skills.md"
             },
             {
               "title": "Create Themes",
-              "path": "themes.md"
+              "path": "guides/customize/themes.md"
             },
             {
               "title": "Use Pi Packages",
-              "path": "packages.md"
+              "path": "guides/customize/packages.md"
             },
             {
               "title": "Connect MCP Servers",
-              "path": "mcp.md"
+              "path": "guides/customize/mcp.md"
             }
           ]
         },
@@ -107,27 +107,27 @@
           "items": [
             {
               "title": "Build Extensions",
-              "path": "extensions.md"
+              "path": "guides/build/extensions.md"
             },
             {
               "title": "Add Custom Providers",
-              "path": "custom-provider.md"
+              "path": "guides/build/custom-provider.md"
             },
             {
               "title": "Route with Virtual Models",
-              "path": "virtual-models.md"
+              "path": "guides/build/virtual-models.md"
             },
             {
               "title": "Build Terminal UI Components",
-              "path": "tui.md"
+              "path": "guides/build/tui.md"
             },
             {
               "title": "Integrate with the CLI",
-              "path": "cli-integration.md"
+              "path": "guides/build/cli-integration.md"
             },
             {
               "title": "Use the SDK",
-              "path": "sdk.md"
+              "path": "guides/build/sdk.md"
             }
           ]
         }
@@ -138,63 +138,63 @@
       "items": [
         {
           "title": "CLI",
-          "path": "cli.md"
+          "path": "reference/cli.md"
         },
         {
           "title": "Codemode",
-          "path": "codemode.md"
+          "path": "reference/codemode.md"
         },
         {
           "title": "Slash Commands",
-          "path": "slash-commands.md"
+          "path": "reference/slash-commands.md"
         },
         {
           "title": "Settings",
-          "path": "settings.md"
+          "path": "reference/settings.md"
         },
         {
           "title": "Models Configuration",
-          "path": "models-configuration.md"
+          "path": "reference/models-configuration.md"
         },
         {
           "title": "Environment Variables",
-          "path": "environment-variables.md"
+          "path": "reference/environment-variables.md"
         },
         {
           "title": "Keybindings",
-          "path": "keybindings.md"
+          "path": "reference/keybindings.md"
         },
         {
           "title": "Providers",
-          "path": "providers.md"
+          "path": "reference/providers.md"
         },
         {
           "title": "Session File Format",
-          "path": "session-format.md"
+          "path": "reference/session-format.md"
         },
         {
           "title": "Compaction and Branch Summaries",
-          "path": "compaction.md"
+          "path": "reference/compaction.md"
         },
         {
           "title": "JSON Event Stream",
-          "path": "json.md"
+          "path": "reference/json.md"
         },
         {
           "title": "RPC Protocol",
-          "path": "rpc.md"
+          "path": "reference/rpc.md"
         },
         {
           "title": "RPC Commands",
-          "path": "rpc-commands.md"
+          "path": "reference/rpc-commands.md"
         },
         {
           "title": "RPC Extension UI",
-          "path": "rpc-extension-ui.md"
+          "path": "reference/rpc-extension-ui.md"
         },
         {
           "title": "Message Types",
-          "path": "message-types.md"
+          "path": "reference/message-types.md"
         }
       ]
     }
@@ -206,15 +206,179 @@
     },
     {
       "from": "session.md",
-      "to": "session-format.md"
+      "to": "reference/session-format.md"
     },
     {
       "from": "tree.md",
-      "to": "sessions.md"
+      "to": "guides/run/sessions.md"
     },
     {
       "from": "process-integration.md",
-      "to": "cli-integration.md"
+      "to": "guides/build/cli-integration.md"
+    },
+    {
+      "from": "cli-integration.md",
+      "to": "guides/build/cli-integration.md"
+    },
+    {
+      "from": "cli.md",
+      "to": "reference/cli.md"
+    },
+    {
+      "from": "codemode.md",
+      "to": "reference/codemode.md"
+    },
+    {
+      "from": "compaction.md",
+      "to": "reference/compaction.md"
+    },
+    {
+      "from": "configuration.md",
+      "to": "guides/customize/configuration.md"
+    },
+    {
+      "from": "containerization.md",
+      "to": "guides/run/containerization.md"
+    },
+    {
+      "from": "custom-provider.md",
+      "to": "guides/build/custom-provider.md"
+    },
+    {
+      "from": "environment-variables.md",
+      "to": "reference/environment-variables.md"
+    },
+    {
+      "from": "extensions.md",
+      "to": "guides/build/extensions.md"
+    },
+    {
+      "from": "how-pi-works.md",
+      "to": "get-started/how-pi-works.md"
+    },
+    {
+      "from": "json.md",
+      "to": "reference/json.md"
+    },
+    {
+      "from": "keybindings.md",
+      "to": "reference/keybindings.md"
+    },
+    {
+      "from": "llama-cpp.md",
+      "to": "guides/run/llama-cpp.md"
+    },
+    {
+      "from": "mcp.md",
+      "to": "guides/customize/mcp.md"
+    },
+    {
+      "from": "message-types.md",
+      "to": "reference/message-types.md"
+    },
+    {
+      "from": "models-configuration.md",
+      "to": "reference/models-configuration.md"
+    },
+    {
+      "from": "models.md",
+      "to": "guides/run/models.md"
+    },
+    {
+      "from": "nvidia-rtx-llama-cpp.md",
+      "to": "guides/run/nvidia-rtx-llama-cpp.md"
+    },
+    {
+      "from": "packages.md",
+      "to": "guides/customize/packages.md"
+    },
+    {
+      "from": "prompt-templates.md",
+      "to": "guides/customize/prompt-templates.md"
+    },
+    {
+      "from": "providers.md",
+      "to": "reference/providers.md"
+    },
+    {
+      "from": "quickstart.md",
+      "to": "get-started/quickstart.md"
+    },
+    {
+      "from": "rpc-commands.md",
+      "to": "reference/rpc-commands.md"
+    },
+    {
+      "from": "rpc-extension-ui.md",
+      "to": "reference/rpc-extension-ui.md"
+    },
+    {
+      "from": "rpc.md",
+      "to": "reference/rpc.md"
+    },
+    {
+      "from": "sdk.md",
+      "to": "guides/build/sdk.md"
+    },
+    {
+      "from": "security.md",
+      "to": "guides/run/security.md"
+    },
+    {
+      "from": "session-format.md",
+      "to": "reference/session-format.md"
+    },
+    {
+      "from": "sessions.md",
+      "to": "guides/run/sessions.md"
+    },
+    {
+      "from": "settings.md",
+      "to": "reference/settings.md"
+    },
+    {
+      "from": "shell-aliases.md",
+      "to": "guides/run/shell-aliases.md"
+    },
+    {
+      "from": "skills.md",
+      "to": "guides/customize/skills.md"
+    },
+    {
+      "from": "slash-commands.md",
+      "to": "reference/slash-commands.md"
+    },
+    {
+      "from": "terminal-setup.md",
+      "to": "guides/run/terminal-setup.md"
+    },
+    {
+      "from": "termux.md",
+      "to": "guides/run/termux.md"
+    },
+    {
+      "from": "themes.md",
+      "to": "guides/customize/themes.md"
+    },
+    {
+      "from": "tmux.md",
+      "to": "guides/run/tmux.md"
+    },
+    {
+      "from": "tui.md",
+      "to": "guides/build/tui.md"
+    },
+    {
+      "from": "usage.md",
+      "to": "guides/run/usage.md"
+    },
+    {
+      "from": "virtual-models.md",
+      "to": "guides/build/virtual-models.md"
+    },
+    {
+      "from": "windows.md",
+      "to": "guides/run/windows.md"
     }
   ]
 }

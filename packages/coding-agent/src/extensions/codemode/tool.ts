@@ -118,7 +118,7 @@ export const codemodeToolSystemPromptContribution = {
 } as const;
 
 /** The reference for scripts: globals, tool results, `store()`, the `models` API, and limits. */
-export const CODEMODE_DOCS_PATH = join(getDocsPath(), "codemode.md");
+export const CODEMODE_DOCS_PATH = join(getDocsPath(), "reference", "codemode.md");
 
 const DESCRIPTION_INTRO = `Run JavaScript that calls other tools. The input is raw JavaScript (not JSON, no code fence), run as an async function body in a QuickJS sandbox: top-level \`await\` and \`return\` work. No Node, file system, network, or timers.
 - \`await tools.<name>({ ...args })\` resolves to a string, or an object if the tool's declaration says so, and rejects with an Error on failure. A tool whose declaration returns an object resolves on failure too when it returned that object; check its fields. Calls still running when the script ends are cancelled.

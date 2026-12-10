@@ -25,8 +25,8 @@
 	},
 	"files": {
 		"includes": [
-			"scripts/model-catalog-protocol.ts",
-			"scripts/model-catalog-protocol.test.ts",
+			"scripts/catalog/model-catalog-protocol.ts",
+			"scripts/catalog/model-catalog-protocol.test.ts",
 			"packages/*/src/**/*.ts",
 			"packages/*/test/**/*.ts",
 			"packages/ai/catalog/**/*.ts",

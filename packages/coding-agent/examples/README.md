@@ -31,6 +31,6 @@ Example extensions demonstrating:
 ## Documentation
 
 - [SDK Examples](sdk/README.md)
-- [CLI Integration](../docs/cli-integration.md)
-- [Extensions Documentation](../docs/extensions.md)
-- [Skills Documentation](../docs/skills.md)
+- [CLI Integration](../docs/guides/build/cli-integration.md)
+- [Extensions Documentation](../docs/guides/build/extensions.md)
+- [Skills Documentation](../docs/guides/customize/skills.md)

@@ -120,7 +120,7 @@ verifying an agent's files on their own before committing. Node 24: `~/node-v24.
 
 ## The TUI
 
-The TUI was removed in `c388fd259`; the web is the only client. `docs/history/p2-tui-port.md` is the design record.
+The TUI was removed in `c388fd259`; the web is the only client. `docs/history/records/p2-tui-port.md` is the design record.
 
 ## Rules
 
@@ -156,7 +156,7 @@ From `AGENTS.md` and this project's history:
 3. **Cleanup leftovers:** two HTTP helpers were not merged because their semantics differ (byte ranges: files
    serves `bytes=-` whole, workspace answers 416; body readers: devices answers 413 past the limit, voice 400);
    decide one behavior each.
-4. **MCP:** `plugins/mcp` (WP6-8 of `docs/history/mcp-durable.md`: owner `mcp.json`, host stdio and HTTP, code mode
+4. **MCP:** `plugins/mcp` (WP6-8 of `docs/history/records/mcp-durable.md`: owner `mcp.json`, host stdio and HTTP, code mode
    tools (`tool_search` without code mode), servers on environments, project `.pi/mcp.json`, OAuth sign-in); code mode
    namespaces (WP9) are open, and whether Radius sends its cookie on a sign-in's redirect back is unverified.
 5. **npm:** deprecate `@earendil-works/pi-client`, `pi-protocol` and `pi-server` (1.1.0), which no longer exist.
@@ -169,9 +169,10 @@ From `AGENTS.md` and this project's history:
 
 | File | Content |
 | --- | --- |
-| `README.md`, `DEV.md` | running, deployment behind a proxy, sign-in |
+| `README.md` | running, deployment behind a proxy, sign-in |
+| `docs/development.md` | the server and web bundle, commands, dev mode, tests, the security boundary |
 | `docs/p2-notes.md` | decisions, configuration, plugin-by-plugin notes |
-| `docs/history/p2-tui-port.md` | (historical) TUI design, as-built notes, open phases |
+| `docs/history/records/p2-tui-port.md` | (historical) TUI design, as-built notes, open phases |
 | `docs/optimistic-ui.md` | optimistic UI: the pattern for actions, pending states and loads (web) |
 | `docs/tool-ui.md` | how a plugin shows its tool (web registrations), with a complete example plugin |
 | `docs/workflows.md` | code mode workflows with one-shot agents |

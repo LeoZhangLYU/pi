@@ -2,7 +2,7 @@
 
 Reviewed at `e5864dd82` (branch `private`), kernel through step 6 part 1 (derives). Uncommitted natives work was
 ignored. Sources: `packages/chord/docs/{design,kernel,step-*}.md`, `packages/chord/docs/decisions.md`,
-`apps/p2/docs/history/chord-next-walkthrough.md`, `packages/chord/src/**`, `packages/chord/test/**`,
+`apps/p2/docs/history/walkthroughs/chord-next-walkthrough.md`, `packages/chord/src/**`, `packages/chord/test/**`,
 `apps/chord-playground/**`, with today's Chord, p2 plugins, Durable and `p3-functions/` for context. The 412 kernel
 tests pass at HEAD. Probes were run from a clean worktree (`/tmp/chord-head/packages/chord/test/probe/*.test.ts`,
 throwaway); their output is quoted where it matters. File:line references are to HEAD.

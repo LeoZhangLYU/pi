@@ -105,7 +105,7 @@ jobs:
               echo "::notice::No open PR into main has head $HEAD_SHA; publishing without a pr-<number> ref"
             fi
           fi
-          node scripts/preview-packages.mjs publish "${args[@]}"
+          node scripts/release/preview-packages.mjs publish "${args[@]}"
 
   cleanup:
     # Only PRs into main: pull_request_target runs this file from the PR's base branch, and only main is allowed.
@@ -129,4 +129,4 @@ jobs:
       - name: Delete PR ref
         env:
           PR: ${{ github.event.pull_request.number }}
-        run: node scripts/preview-packages.mjs delete-ref --ref "pr-$PR"
+        run: node scripts/release/preview-packages.mjs delete-ref --ref "pr-$PR"

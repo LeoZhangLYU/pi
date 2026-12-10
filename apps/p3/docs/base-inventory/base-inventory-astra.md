@@ -581,7 +581,7 @@ This table is the deduplicated index. Counts include only the direct dependencie
 
 ### B09 — Replaceable UI shell, navigation and commands [NEEDED]
 
-**Existing foundation:** Chord serves reloadable page/TUI facets, React hooks, `usePageState`, terminal component scopes, translations and a sandboxed terminal launcher (`packages/chord/docs/design.md:2554–2643`). The old coding agent demonstrates user demand for replacing editor/header/footer, custom overlays, status/widgets, command/shortcut registration and renderers (`packages/coding-agent/src/core/extensions/types.ts:164–325,1638–1972`; `packages/coding-agent/docs/extensions.md:307–427`).
+**Existing foundation:** Chord serves reloadable page/TUI facets, React hooks, `usePageState`, terminal component scopes, translations and a sandboxed terminal launcher (`packages/chord/docs/design.md:2554–2643`). The old coding agent demonstrates user demand for replacing editor/header/footer, custom overlays, status/widgets, command/shortcut registration and renderers (`packages/coding-agent/src/core/extensions/types.ts:164–325,1638–1972`; `packages/coding-agent/docs/guides/build/extensions.md:307–427`).
 
 **P3 contract needed:** a single root surface slot plus a plugin-served `Layouts` registry; typed navigation state/methods such as `open(target, ctx, view?)` and back/forward/deep-link serialization; commands/keybindings and editable draft/composer state independent of one particular transcript component. Components may consume shared SDK widgets, but the SDK must not force a sidebar, a transcript center or a global project picker. Commands and UI buttons call service methods, not private component closures.
 

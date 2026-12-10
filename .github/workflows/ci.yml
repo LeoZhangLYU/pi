@@ -38,7 +38,7 @@ jobs:
         env:
           # Pull request runs check out a merge commit; tarballs are keyed by the PR head commit.
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: node scripts/preview-packages.mjs pack --sha "$SHA" --out "$RUNNER_TEMP/preview-packages"
+        run: node scripts/release/preview-packages.mjs pack --sha "$SHA" --out "$RUNNER_TEMP/preview-packages"
 
       - name: Upload preview packages
         if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository

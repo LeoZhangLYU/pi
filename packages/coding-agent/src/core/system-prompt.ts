@@ -164,7 +164,7 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 - Additional docs: ${getDocsPath()}
 - Examples: ${getExamplesPath()} (extensions, custom tools, SDK)
 - When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory
-- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)
+- When asked about: extensions (docs/guides/build/extensions.md, examples/extensions/), themes (docs/guides/customize/themes.md), skills (docs/guides/customize/skills.md), prompt templates (docs/guides/customize/prompt-templates.md), TUI components (docs/guides/build/tui.md), keybindings (docs/reference/keybindings.md), SDK integrations (docs/guides/build/sdk.md), custom providers (docs/guides/build/custom-provider.md), adding models (docs/guides/run/models.md), packages (docs/guides/customize/packages.md), environment variables (docs/reference/environment-variables.md), MCP servers (docs/guides/customize/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/reference/codemode.md)
 - Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`;
 	}
 

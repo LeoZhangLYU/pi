@@ -848,9 +848,9 @@ not whether plugins can be composed without hot reload.
 ### Repository anchors
 
 - [Authoritative decisions](../../../../../packages/chord/docs/decisions.md).
-- [Concept walkthrough](../chord-next-walkthrough.md).
-- [Complete walkthrough](../p3-walkthrough.md).
-- [Loader model](../plugin-loading.md), §§1–7, 14.
+- [Concept walkthrough](../walkthroughs/chord-next-walkthrough.md).
+- [Complete walkthrough](../walkthroughs/p3-walkthrough.md).
+- [Loader model](../design/plugin-loading.md), §§1–7, 14.
 - The inspected Chord v1 sources (`packages/chord/src/old/link.ts`, `wire.ts`, `connection.ts`, `host.ts`,
   `manager.ts`; the directory is deleted since).
 - [Durable Cloudflare storage][repo-storage];

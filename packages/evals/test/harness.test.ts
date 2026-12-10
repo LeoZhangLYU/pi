@@ -77,14 +77,14 @@ describe("documentation variant", () => {
 		expect(prompt).toContain("\n<docs>\nPi documentation (read only");
 		expect(prompt).toContain("\n<rules>\n");
 		expect(prompt).toContain("\n<cwd>\n/workspace\n</cwd>");
-		expect(prompt).toContain("docs/models.md");
+		expect(prompt).toContain("docs/guides/run/models.md");
 
 		const stripped = excludePiDocumentation(prompt);
 		expect(stripped).toContain("\n<rules>\n");
 		expect(stripped).toContain("\n<cwd>\n/workspace\n</cwd>");
 		expect(stripped).not.toContain("<docs>");
 		expect(stripped).not.toContain("Pi documentation");
-		expect(stripped).not.toContain("docs/models.md");
+		expect(stripped).not.toContain("docs/guides/run/models.md");
 		expect(stripped).not.toContain(getReadmePath());
 		expect(stripped).not.toContain(getDocsPath());
 		expect(stripped).not.toContain(getExamplesPath());

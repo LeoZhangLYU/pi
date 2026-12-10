@@ -23,7 +23,7 @@ integrations, bespoke apps: all plugins.
   routes (kit Http registry), the session service. Stats (like dsh-context, https://github.com/bowenliang123/dsh-context)
   need harness observation (entries, documents, commit signals) and the hooks public to plugins.
 - The old coding agent's extension API as a catalogue of what users wanted (ad hoc, not a model):
-  packages/coding-agent/src/core/extensions/types.ts and docs/extensions.md.
+  packages/coding-agent/src/core/extensions/types.ts and docs/guides/build/extensions.md.
 - Chord: packages/chord/docs/design.md (§3-§7 hosts, principals, objects, references; §9-§11 documents, store, tables;
   §14-§15 routines, jobs; §17 registries; §23 kit, web/TUI surfaces). p2's plugins in apps/p2/plugins/* (what exists).
 - UX proposals: Armin's Home-first walkthrough (text: /tmp/armin.txt): one Home conversation (an orchestrator) that

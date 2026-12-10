@@ -10,7 +10,7 @@ Building bottom-up made each layer guess the needs of callers that did not exist
 end-to-end path through every layer a feature needs, so every API has a real caller from the first line. Later slices
 extend earlier code; reworking it when a real need appears is expected, guessing ahead is not.
 
-Per slice (owner, 2026-10-22): a one-page spec written by this session (`history/slice-N.md`, including the carry-over
+Per slice (owner, 2026-10-22): a one-page spec written by this session (`history/slices/slice-N.md`, including the carry-over
 entries it takes), the owner's approval, a build by a fresh Opus 5.5 subagent, reviews of the uncommitted code by this
 session and by the reviewers Astra and Fable (`v2-review-astra`, `v2-review-fable`), fixes by the builder, the owner's
 review of the uncommitted diff, commit. Deferred work goes into the section "Carry-over" below, under the slice
@@ -30,23 +30,23 @@ slice spec's section citations are for orientation, not a reading limit (owner, 
 - **Slices 1, 2, 3a, 3b, 4a, 4b, 5, 6a, 6b, 8, 7a** (committed; 5 `4a5b45c45`, 6a and 6b 2026-10-27/28, 8 2026-10-28, 7a
   2026-10-29): `src/documents`, `state`, `host`, `jobs`, `link`, `remote`, `store`, `registries`; examples 01-32
   (Durable's 35-37); benchmarks in `benchmarks.md`.
-- **Slice 7b** (built 2026-10-29, `history/slice-7b.md`): `host.reload`, staging (`host/staging.ts`), fates, adapted members
+- **Slice 7b** (built 2026-10-29, `history/slices/slice-7b.md`): `host.reload`, staging (`host/staging.ts`), fates, adapted members
   (`host/adapted.ts`), references, jobs and registries across a reload; examples 33-34; `test/bench/reload.ts`.
-- **Slice 7c** (committed 2026-10-30, `history/slice-7c.md`): `src/node/plugins/` (discovery, builds, evaluation,
+- **Slice 7c** (committed 2026-10-30, `history/slices/slice-7c.md`): `src/node/plugins/` (discovery, builds, evaluation,
   `pluginFile`, `mapStack`, `installDependencies`, the watcher, `rollout`), per-plugin `load` and `reload`; examples 35-39.
-- **Slice 10** (built 2026-10-31, `history/slice-10.md`): `src/node/http/` (a `fetch` core with the security baseline,
+- **Slice 10** (built 2026-10-31, `history/slices/slice-10.md`): `src/node/http/` (a `fetch` core with the security baseline,
   Chord's Node listener, `nodeRequest`, plugin sockets, links), `src/node/workers/`, `createPluginRuntime`, kinds,
   the kernel's `RouteHandle` and anonymous `host.root`, origins only from relays; examples 40-48.
-- **Slice 12** (committed 2026-11-01, `history/slice-12.md`): the plugin model in `src/node/plugins/` (the app's versioned
+- **Slice 12** (committed 2026-11-01, `history/slices/slice-12.md`): the plugin model in `src/node/plugins/` (the app's versioned
   API, per-kind files, single-file plugins, installs from git and npm, `testPlugin`); examples 49-52.
-- **Slice 13** (committed 2026-11-02, `history/slice-13.md`): the app kit, `src/node/app/` (`startServer`, `startWorker`,
+- **Slice 13** (committed 2026-11-02, `history/slices/slice-13.md`): the app kit, `src/node/app/` (`startServer`, `startWorker`,
   sessions, owner link, pairing, `Files`, `exportData`/`importData`); examples 53-55.
-- **Slice 11** (committed 2026-11-03, `history/slice-11.md`): `src/surfaces/` (scripts objects, registered scripts, the
+- **Slice 11** (committed 2026-11-03, `history/slices/slice-11.md`): `src/surfaces/` (scripts objects, registered scripts, the
   connection loop, clients, themes), `src/web/`, `src/react/`, `src/tui/`, `src/node/surfaces/`, `src/node/tui/` (the
   launcher and its child-process sandbox); examples 56-59.
 - **Live queries** (built 2026-11-03, decision "Live queries over an object's own tables"): `self.query` in
   `src/store/live-query.ts`; examples 59 and 61 use it; `test/bench/live-query.ts`.
-- **Slice 9** (built 2026-11-04, `history/slice-9.md`): telemetry, `src/telemetry.ts` (`CHORD_TELEMETRY_SCHEMA`, the span sites'
+- **Slice 9** (built 2026-11-04, `history/slices/slice-9.md`): telemetry, `src/telemetry.ts` (`CHORD_TELEMETRY_SCHEMA`, the span sites'
   NOOP rule, open spans, typed instruments), spans of calls, methods, relays, holds, activations, natives, loads,
   reloads, resolves, revocations, routines, job phases and HTTP requests, carriers on `hold` and `call`, `ctx.trace`,
   commit events and the host-wide metrics, `telemetry` options of `createHttp`, `startServer` and `startWorker`;
@@ -77,12 +77,12 @@ telemetry last, since it instruments the app kit too; 2026-11-01: the plugin mod
 | 6a | **The store** | the store (backends, tables, queries, writes, commit queue, outbox, documents engine, migrations, export), persisted documents, `self.table`, keyed watches and retirement |
 | 6b | **Durable and jobs on the store** | persisted jobs, Durable's `StoreStorage`, the Chord source over Durable's views (`self.follow`) |
 | 8 | **Registries and `host.root`** | registries, `self.writable`, `retryOn`, Durable's `registryReader`, `host.root` (`chord(fn, context)` and the harness object are p3's base code) |
-| 7a | **The dependency model** | requests that outlive providers, parked attempts without timers, wakes, the publication gate, getters, registries as dependencies, `parked_long` (`history/slice-7a.md`, `history/dependencies/model.md`) |
-| 7b | **Reload in the kernel** | `host.reload`: staging, commit, rollback; restarts (swaps until 2026-11-05), removal and re-serving; holds and `accepts` across a reload; jobs and registries across a reload; per-name wakes (`history/slice-7b/` brief) |
-| 7c | **Plugins** | `chord/plugins` (discovery, `buildFacet`, `evaluateFacet`, `pluginFile`, `installDependencies`, the watcher, `rollout`, `mapStack`; no dev/prod split; the kernel's `load`/`reload` per plugin; `history/slice-7c.md`) |
+| 7a | **The dependency model** | requests that outlive providers, parked attempts without timers, wakes, the publication gate, getters, registries as dependencies, `parked_long` (`history/slices/slice-7a.md`, `history/books/dependencies/model.md`) |
+| 7b | **Reload in the kernel** | `host.reload`: staging, commit, rollback; restarts (swaps until 2026-11-05), removal and re-serving; holds and `accepts` across a reload; jobs and registries across a reload; per-name wakes (`history/slices/slice-7b/` brief) |
+| 7c | **Plugins** | `chord/plugins` (discovery, `buildFacet`, `evaluateFacet`, `pluginFile`, `installDependencies`, the watcher, `rollout`, `mapStack`; no dev/prod split; the kernel's `load`/`reload` per plugin; `history/slices/slice-7c.md`) |
 | 10 | **HTTP and workers** | `chord/http` (server, `Http` registry, responses as descriptions, WebSocket entry) and `chord/workers` (a worker per address, IPC, idle stop) |
-| 12 | **The plugin model** | imports (relative within a repository, package names pinned across), versioned app API with Chord re-exported, per-kind API modules and contract files with the build's import check, single-file plugins, git installs, `testPlugin`, a required root (`history/slice-12.md`) |
-| 13 | **The app kit** | `chord/app`: `startServer`, `startWorker`, layout, worker kinds, owner link, deny by default, sessions, CLI tokens, storage, the files plugin, export per address, plugin roots and "apply changes", base code as API, bootstrap and a start-data facet (`history/slice-13.md`) |
+| 12 | **The plugin model** | imports (relative within a repository, package names pinned across), versioned app API with Chord re-exported, per-kind API modules and contract files with the build's import check, single-file plugins, git installs, `testPlugin`, a required root (`history/slices/slice-12.md`) |
+| 13 | **The app kit** | `chord/app`: `startServer`, `startWorker`, layout, worker kinds, owner link, deny by default, sessions, CLI tokens, storage, the files plugin, export per address, plugin roots and "apply changes", base code as API, bootstrap and a start-data facet (`history/slices/slice-13.md`) |
 | 11 | **Web and TUI** | `chord/web` (page host), `chord/react` (React hooks), `chord/tui` with `chord/tui/launcher` (sandbox, launcher) and `chord/surfaces` (their server side), from p2's code |
 | 9 | **Telemetry** | spans, events, metrics across hosts |
 
@@ -203,7 +203,7 @@ deleted (the slice's spec and code are the record). Moved here from `carry-over.
 ### Later: reload (when a case needs it)
 
 - **`rebuild` of tables** (key and column-type changes): `evolveTable` has no edit for them; build one only when a
-  real case needs it. (Slice 6a's second spec review; out of slice 7b's scope, `history/slice-7b.md` §12.)
+  real case needs it. (Slice 6a's second spec review; out of slice 7b's scope, `history/slices/slice-7b.md` §12.)
 
 - **Content-compared plugin marks:** a plugin's `dirty` mark stays latched until the plugin is applied (a rewrite with
   the same bytes, or a change and its revert, dirties it); compare a plugin's files with the bytes its last applied

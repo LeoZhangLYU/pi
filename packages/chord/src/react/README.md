@@ -17,7 +17,7 @@ peer), non-React apps never load it. No components, no styling.
   the page after every change its answering host (and a host relaying its answer) committed before answering, so the
   optimistic value is replaced by the real one, never by the old (design §3, decision "A call's answer follows its
   state"; changes committed after the answer or on a host that does not relay it are not covered). The guide's
-  "Optimistic UI" (`docs/history/guide-plugins-hosts/book.md`) shows it.
+  "Optimistic UI" (`docs/history/books/guide-plugins-hosts/book.md`) shows it.
 - A component unmounted by a reload has not left (design §21): its releases are plain releases. A component of a
   reloaded plugin is a new function and remounts, its `useState` starting over: what must survive is page state.
 

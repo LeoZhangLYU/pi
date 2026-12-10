@@ -25,7 +25,7 @@ cp permission-gate.ts ~/.pi/agent/extensions/
 | `dirty-repo-guard.ts` | Prevents session changes with uncommitted git changes |
 | `gondolin/` | Route built-in tools and `!` commands into a Gondolin micro-VM |
 
-For isolation setup and limitations, see [Run Pi in an isolated environment](../../docs/containerization.md).
+For isolation setup and limitations, see [Run Pi in an isolated environment](../../docs/guides/run/containerization.md).
 
 ### Custom Tools
 
@@ -151,7 +151,7 @@ For isolation setup and limitations, see [Run Pi in an isolated environment](../
 
 ## Writing Extensions
 
-See [docs/extensions.md](../../docs/extensions.md) for full documentation.
+See [docs/guides/build/extensions.md](../../docs/guides/build/extensions.md) for full documentation.
 
 ```typescript
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";

@@ -12,10 +12,10 @@ on:
       - '.gitignore'
       - 'package.json'
       - 'packages/ai/**'
-      - 'scripts/check-model-catalog-compat.mjs'
-      - 'scripts/model-catalog-minimum-version.mjs'
-      - 'scripts/model-catalog-protocol.ts'
-      - 'scripts/publish-model-catalog.mjs'
+      - 'scripts/checks/check-model-catalog-compat.mjs'
+      - 'scripts/catalog/model-catalog-minimum-version.mjs'
+      - 'scripts/catalog/model-catalog-protocol.ts'
+      - 'scripts/catalog/publish-model-catalog.mjs'
   # GitHub schedules use UTC. Run hourly candidates across the CET/CEST
   # boundaries; the publish job only uploads at 10:17, 12:17, and 14:17
   # Europe/Vienna time.
@@ -149,7 +149,7 @@ jobs:
       - name: Publish model catalog to R2
         if: steps.publication-window.outputs.allowed == 'true'
         run: |
-          node scripts/publish-model-catalog.mjs \
+          node scripts/catalog/publish-model-catalog.mjs \
             --input .artifacts/model-catalog \
             --bucket pi-artifacts \
             --endpoint "$R2_ENDPOINT" \

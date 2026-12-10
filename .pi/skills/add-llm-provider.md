@@ -48,7 +48,7 @@ Most providers reuse an existing API such as `openai-completions`; skip this ste
 
 - `src/core/model-resolver.ts`: add default model ID to `defaultModelPerProvider`.
 - `src/cli/args.ts`: add env var documentation.
-- `docs/providers.md`: add setup instructions, env var, and `auth.json` key.
+- `docs/reference/providers.md`: add setup instructions, env var, and `auth.json` key.
 
 ## 7. Documentation
 

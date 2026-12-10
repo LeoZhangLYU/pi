@@ -28,7 +28,7 @@ on:
       - 'packages/*/package.json'
       - 'packages/coding-agent/install-lock/**'
       - 'packages/ai/scripts/hydrate-model-catalog.ts'
-      - 'scripts/update-model-catalog-pin.mjs'
+      - 'scripts/catalog/update-model-catalog-pin.mjs'
   workflow_run:
     workflows:
       - Publish Model Catalog
@@ -71,7 +71,7 @@ jobs:
           set -euo pipefail
           # A release tag must build with its committed pin; it cannot be changed.
           if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
-            node scripts/update-model-catalog-pin.mjs --if-stale
+            node scripts/catalog/update-model-catalog-pin.mjs --if-stale
           fi
           revision="$(node -p 'require("./nix/model-catalog.json").revision')"
           echo "revision=${revision}" >> "${GITHUB_OUTPUT}"
