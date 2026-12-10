@@ -148,10 +148,16 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		throw error;
 	}
 	// The server's own requests act as `SERVER`: a worker tells them from a person's (`WorkerBoundary`).
+	// A close must end by the process's own deadline (`CLOSE_DEADLINE_MS`), not merely by Chord's 30 s default drain:
+	// a call whose scope it ignores (a fetch, a plugin's routine) would otherwise hold the close past the deadline, and
+	// the signalled stop would exit 1 — a systemd FAILURE on every restart. The close spends at most the workers' 5 s
+	// grace before the host drains, so 5 s here keeps the worst case under the deadline. Reloads are unaffected: their
+	// drain is `reloadDrainTimeout`, below this anyway.
 	const host = createHost({
 		address: Server(),
 		principal: SERVER,
 		store,
+		closeTimeout: CLOSE_SCOPE_TIMEOUT_MS,
 		onError: (error) => {
 			if (isOwnerNotice(error)) processLogs.notice("server", hostErrorText(error));
 			console.error("p2 server:", error);
@@ -719,6 +725,14 @@ function isOwnerNotice(error: HostError): boolean {
  * grace plus the 3 s forced exit a heavy close spends, so load does not turn a clean stop into a FAILURE.
  */
 const CLOSE_DEADLINE_MS = 12_000;
+
+/**
+ * What the server host's close waits at most for a call a plugin's scope does not end (Chord's `closeTimeout`; its
+ * default, 30 s, outlasts `CLOSE_DEADLINE_MS`). The host drains after the workers' 5 s grace, so one such call costs
+ * the close grace plus this at most, and the deadline stays out of reach (the deadline's own exit remains the last
+ * resort for a close that hangs elsewhere).
+ */
+const CLOSE_SCOPE_TIMEOUT_MS = 5_000;
 
 /** What the sign-in page shows: the first registered state provider (the devices plugin owns the owner account). */
 const signInStateFor = (states: ReadonlyMap<string, () => SignInState>): SignInState | undefined =>

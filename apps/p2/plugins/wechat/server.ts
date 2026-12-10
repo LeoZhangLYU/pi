@@ -230,12 +230,17 @@ export default defineFacet((host) => {
 			// again), and the receive loop runs here, because a method call's ctx settles when the method returns.
 			self.onLive(async (ctx) => {
 				live = ctx;
+				// The scope's end (a host close, say) must end an in-flight getupdates too: the long poll may sit on the
+				// backend for a minute, and a fetch left running holds the whole close until Chord's drain gives up.
+				const endLoop = (): void => loop?.abort();
+				signalOf(ctx).addEventListener("abort", endLoop, { once: true });
 				try {
 					await resume(ctx).catch(() => {});
 					await runLoop(ctx);
 					// The loop ends at logout or token expiry; the scope stays for a later login to restart it in.
 					await untilAborted(ctx);
 				} finally {
+					signalOf(ctx).removeEventListener("abort", endLoop);
 					live = undefined;
 				}
 			});
