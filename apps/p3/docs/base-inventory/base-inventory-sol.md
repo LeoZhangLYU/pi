@@ -19,7 +19,7 @@ The six harness parts are necessary but insufficient alone. Rebuilding the old e
 - `H` = `packages/durable/src/harness/types.ts`; `DT` = `packages/durable/src/types.ts`.
 - `E` = `packages/coding-agent/src/core/extensions/types.ts`; `ED` = `packages/coding-agent/docs/extensions.md` (the brief's `docs/extensions.md` resolves here; root `docs/extensions.md` does not exist).
 - `P/<name>/…` = `apps/p2/plugins/<name>/…`; `PR/…` = `apps/p2/src/runtime/…`.
-- `D §n` = `packages/chord/docs/design.md` section n. Existing component READMEs below were read against current source; `apps/p2/docs/plugin-hooks.md` explicitly says it is outdated and is **not** implementation evidence.
+- `D §n` = `packages/chord/docs/design.md` section n. Existing component READMEs below were read against current source; `apps/p2/docs/history/plugin-hooks.md` explicitly says it is outdated and is **not** implementation evidence.
 
 ## 2. Base seams used by the coverage tables
 

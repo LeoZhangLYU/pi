@@ -20,23 +20,22 @@ historical records are for the reasoning behind a decision, never as instruction
 
 ## Historical records
 
-Each was true when written; the banner at its top says what superseded or removed it. Kept as the design record; not
-current references.
+Everything under [`history/`](history/) was true when written; most entries carry a banner saying what superseded or
+removed them. Kept as the design record; not current references. The p3 design material lives in `apps/p3/docs/` now
+([`p3-functions/`](../../p3/docs/p3-functions/), [`p3-reviews/`](../../p3/docs/p3-reviews/)).
 
 | File | What it records | Superseded by / note |
 | --- | --- | --- |
-| [plugin-hooks.md](plugin-hooks.md) | Every hook a p2 plugin could reach, on Chord v1 | Chord v2 (`packages/chord/docs/design.md`); TUI, sharing, chat mode removed |
-| [plugin-loading.md](plugin-loading.md) | The loader design (revision 4) | Implemented in `src/hosts/plugins.ts`; global/project plugins remain a design |
-| [p2-tui-port.md](p2-tui-port.md) | Porting pi's TUI to p2, feature by feature | TUI removed in `c388fd259`; web is the only client |
-| [target-design.md](target-design.md) | The first target design (drain-based handover, fences) | `packages/chord/docs/design.md` |
-| [changes.md](changes.md) | Decided changes while walking through Chord's concepts | `packages/chord/docs/design.md`, `decisions.md` |
-| [questions.md](questions.md) | The Questions service design | Never built as designed; `packages/chord/docs/design.md` |
-| [durable-request.md](durable-request.md) | A request to Durable to share its transaction core | p2 builds its own store in Chord (`target-design.md` §9) |
-| [mcp-durable.md](mcp-durable.md) | The MCP work plan; WP1-8 shipped, WP9 open | Build record; the code is `plugins/mcp` |
-| [chord-walkthrough.md](chord-walkthrough.md) | A guided introduction to Chord and p2 | `packages/chord/docs/design.md` |
-| [chord-next-walkthrough.md](chord-next-walkthrough.md) | The Chord v2 concepts as a walkthrough | Still readable as teaching; rules live in `design.md` |
-| [p3-walkthrough.md](p3-walkthrough.md) | The whole p3 / Chord v2 target design as a walkthrough | `chord-next-walkthrough.md`; p3 status in `../../p3/docs/status-2026-11-09.md` |
-| [p3-functions/](p3-functions/) | The functionality map the p3 objects were derived from | Historical design input; p3 paused (`../../p3/README.md`) |
-| [p3-reviews/](p3-reviews/) | 26 design reviews and summaries of the p3 / Chord v2 work | **Do not move:** `packages/chord/docs/store/book.md`, `store/walkthrough.md` and `decisions.md` link these paths |
-| [research/](research/) | Research notes (Chord on Durable Objects, trace history) | Historical research |
-| [superpowers/](superpowers/) | Specs and plans of completed work (wechat bot, scheduled tasks, member delete) | Records; each carries its status line |
+| [history/plugin-hooks.md](history/plugin-hooks.md) | Every hook a p2 plugin could reach, on Chord v1 | Chord v2 (`packages/chord/docs/design.md`); TUI, sharing, chat mode removed |
+| [history/plugin-loading.md](history/plugin-loading.md) | The loader design (revision 4) | Implemented in `src/hosts/plugins.ts`; global/project plugins remain a design |
+| [history/p2-tui-port.md](history/p2-tui-port.md) | Porting pi's TUI to p2, feature by feature | TUI removed in `c388fd259`; web is the only client |
+| [history/target-design.md](history/target-design.md) | The first target design (drain-based handover, fences) | `packages/chord/docs/design.md` |
+| [history/changes.md](history/changes.md) | Decided changes while walking through Chord's concepts | `packages/chord/docs/design.md`, `decisions.md` |
+| [history/questions.md](history/questions.md) | The Questions service design | Never built as designed; `packages/chord/docs/design.md` |
+| [history/durable-request.md](history/durable-request.md) | A request to Durable to share its transaction core | p2 builds its own store in Chord (`history/target-design.md` §9) |
+| [history/mcp-durable.md](history/mcp-durable.md) | The MCP work plan; WP1-8 shipped, WP9 open | Build record; the code is `plugins/mcp` |
+| [history/chord-walkthrough.md](history/chord-walkthrough.md) | A guided introduction to Chord and p2 | `packages/chord/docs/design.md` |
+| [history/chord-next-walkthrough.md](history/chord-next-walkthrough.md) | The Chord v2 concepts as a walkthrough | Still readable as teaching; rules live in `design.md` |
+| [history/p3-walkthrough.md](history/p3-walkthrough.md) | The whole p3 / Chord v2 target design as a walkthrough | `history/chord-next-walkthrough.md`; p3 status in `../../p3/docs/status-2026-11-09.md` |
+| [history/research/](history/research/) | Research notes (Chord on Durable Objects, trace history) | Historical research |
+| [history/superpowers/](history/superpowers/) | Design specs of completed work (wechat bot, scheduled tasks, member delete) | Records; each carries its status line |

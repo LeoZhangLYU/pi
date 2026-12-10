@@ -6,7 +6,7 @@ Read in full before writing code: this spec; `decisions.md` (2026-10-29/30: "Sli
 "A plugin's npm dependencies are bundled", "Per plugin at startup and reload", "Slice 7c's points"); `design.md` (§3
 `load`/`reload`, §16, §18, §21 in full); the 7b brief `slice-7b/book.md` (chapters "A Plugin, File by File", "Building
 and Loading", "Assets and Files", "Performance", "A Mini p2 from Chord"); the two spec reviews; p2's
-`apps/p2/src/hosts/{bundles,plugins}.ts` and `apps/p2/docs/plugin-loading.md` §4.1, §7.1, §8, §9, §14; coding-agent's
+`apps/p2/src/hosts/{bundles,plugins}.ts` and `apps/p2/docs/history/plugin-loading.md` §4.1, §7.1, §8, §9, §14; coding-agent's
 `packages/coding-agent/src/core/package-manager.ts` (dependency installs). Code lives in
 `packages/chord/src/node/plugins/` (Node-only: `fs`, esbuild, `vm`; the kernel stays portable),
 exported as `./next/plugins` when v2 gets its entry point; until then tests import the source.

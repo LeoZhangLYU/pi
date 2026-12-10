@@ -9,7 +9,7 @@ stats:
   - 8 | points still to decide
   - 1 | rule decided for base code: the version is in the import path
 note: |
-  Written by the redesign session for the owner, after the proposal `docs/plugin-model/` did not explain enough.
+  Written by the redesign session for the owner, after the proposal `docs/history/plugin-model/` did not explain enough.
   Everything decided cites its decision in `decisions.md`; everything open is marked and ends with a recommendation.
   Built behaviour is slice 7c and slice 10 (`src/node/plugins/`).
 colophon: The Plugin Model, a Primer · first edition · 2026-10-31

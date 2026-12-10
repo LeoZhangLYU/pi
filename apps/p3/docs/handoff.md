@@ -124,7 +124,7 @@ Chord (the rulebook):
   and Files v2).
 - `packages/chord/docs/plugin-authoring.md`, `packages/chord/src/node/app/README.md` (the kit),
   `src/node/workers/README.md`, `src/node/surfaces/README.md`, `src/node/plugins/README.md`, `src/registries/README.md`,
-  `src/react/README.md`, `src/tui/README.md`, `packages/chord/docs/guide-plugins-hosts/book.md` (incl. Optimistic UI).
+  `src/react/README.md`, `src/tui/README.md`, `packages/chord/docs/history/guide-plugins-hosts/book.md` (incl. Optimistic UI).
 - The kit tutorial `packages/chord/docs/tutorial/book.md` and its app `packages/chord/test/examples/61-tutorial/`
   (a complete kit app: the closest thing to a p3 skeleton); examples 58-themes, 59-chat, 60-session-sync, 63, 64, 65-files.
 - Code of the kit: `packages/chord/src/node/app/` (app.ts, worker.ts, files.ts, layout.ts, owner.ts, sessions.ts,

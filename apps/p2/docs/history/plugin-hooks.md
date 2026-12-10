@@ -13,7 +13,7 @@ start with `packages/`. "Owner/guest" says which principals reach a hook's effec
 that the server or the visitor's process runs.
 
 How plugins are loaded (and the planned single pipeline) is in [plugin-loading.md](plugin-loading.md). How to write
-one, step by step: Chord's [tutorial](../../../packages/chord/docs/tutorial/).
+one, step by step: Chord's [tutorial](../../../../packages/chord/docs/tutorial/).
 
 ## 1. Cross-cutting
 
@@ -27,7 +27,7 @@ one, step by step: Chord's [tutorial](../../../packages/chord/docs/tutorial/).
 | TUI | `plugins/<name>/tui.ts` or `tui.tsx` | `buildTuiBundle` bundles selected facets; `setupTui` installs them with the core facet (`src/hosts/bundles.ts`, `src/hosts/tui-worker-runtime.ts`) | locked-down worker on the visitor's machine |
 
 A facet is `defineFacet((host) => …)`. There is no manifest and no derived dependency list: a plugin needs what it
-holds, resolved by contract name at runtime (`docs/plugin-loading.md` 4.2).
+holds, resolved by contract name at runtime (`docs/history/plugin-loading.md` 4.2).
 
 ### 1.2 `contribute()` and registries
 
@@ -388,7 +388,7 @@ actions can be requested; `K` actions fire on the visitor's own key and may ask 
    is registered and rendered nowhere. Wrapper slots (`chat-content`, `chat-attribution`) admit one plugin each.
 7. **Slots as lifecycle.** TUI plugins register invisible `service:*` / `widget-above:*` slots to get a per-runtime
    object, then find it with `ctx.surface(name)` (`plugins/prompt/tui.ts:74-80`, `plugins/models/tui.ts:116-118`).
-   The designed `widget-above`/`widget-below` rendering (`docs/p2-tui-port.md` §7.2) does not exist.
+   The designed `widget-above`/`widget-below` rendering (`docs/history/p2-tui-port.md` §7.2) does not exist.
 8. **The chat surface as API.** TUI plugins import `ChatSurface` and call its methods (`toolViews`, `setCanReply`);
    web plugins use `useComposerState()` from `src/web`. Neither is a declared contract.
 9. **Core knows plugins.** `Route` has `workspace`/`terminal`

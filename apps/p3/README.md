@@ -34,6 +34,8 @@ been paused since 2026-11-09** (last commit `130ce6dc7`). This directory holds t
 | [docs/layouts/](docs/layouts/) | Layout mocks | 2026-11-08 |
 | [docs/coding-flow/](docs/coding-flow/) | A coding-flow walkthrough artifact | 2026-11-08 |
 | [docs/p3-features/](docs/p3-features/) | Meeting prep for p3, moved here from Chord's docs | 2026-11-03 |
+| [docs/p3-functions/](docs/p3-functions/) | The functionality map the p3 objects were derived from (moved here from `apps/p2/docs`) | 2026-11-03 |
+| [docs/p3-reviews/](docs/p3-reviews/) | 26 design reviews and summaries of the p3 / Chord v2 work (moved here from `apps/p2/docs`) | 2026-11-03 |
 
 `docs/step-0a/` is linked by path from `packages/chord/docs/slices.md` and
 `packages/chord/docs/decisions.md` — do not move it.

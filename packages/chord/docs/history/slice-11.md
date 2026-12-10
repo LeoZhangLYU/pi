@@ -79,7 +79,7 @@ releases, presence is the app's. No components, no styling.
   the bridged link, in-place reloads through a `TuiScripts` object as the web.
 - **`TuiScope`** (P9): `new TuiScope(host, changed)` with `hold`, `watch`, `registry`, `dispose`; no pi-tui dependency.
 
-## 4b. Looks and themes (decision "Looks and themes", `docs/theming/`)
+## 4b. Looks and themes (decision "Looks and themes", `docs/history/theming/`)
 
 - The kit ships `Themes` (`defineRegistry<Theme, readonly Theme[]>`, in the shared module the kit's apps re-export),
   `Theme = { id, name, mode: "dark" | "light", colors: { accent, bg, fg, muted, error, warning, success, ...app roles },

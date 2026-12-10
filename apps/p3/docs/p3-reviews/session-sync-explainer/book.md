@@ -10,7 +10,7 @@ stats:
   - 0 | Chord changes beyond a wrappable storage
 note: |
   A proposal for discussion, not a decision. Written for the owner after the discussion of 2026-10-21 (option E in
-  `apps/p2/docs/p3-reviews/session-data-scenarios.md`). Assumes the open proposals P1 (a session is self-contained)
+  `apps/p3/docs/p3-reviews/session-data-scenarios.md`). Assumes the open proposals P1 (a session is self-contained)
   and P3 (persisted documents only in input-less `local` objects). The SQLite changeset behaviour was checked on
   slayer with Node 24.4.1 (`node:sqlite`); everything else is design. Notes marked *review* are open points.
 colophon: One Session, Many Stores · first edition · 2026-10-21 · based on session-data-scenarios.md and the redesign log

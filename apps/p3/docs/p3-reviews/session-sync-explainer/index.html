@@ -114,7 +114,7 @@ table{max-width:100%}
   <p class="subtitle">How a session whose plugins keep their own SQLite files can be exported, imported and continued on another machine without coming apart</p>
   <div class="cover-stats"><div class="stat"><b>4</b><span>kinds of storage in one session directory</span></div><div class="stat"><b>1</b><span>position counter per session, shared by all stores</span></div><div class="stat"><b>54 B</b><span>changeset of a two-row SQL UPDATE (measured, Node 24)</span></div><div class="stat"><b>0</b><span>Chord changes beyond a wrappable storage</span></div></div>
   <div class="cover-note"><p>A proposal for discussion, not a decision. Written for the owner after the discussion of 2026-10-21 (option E in
-<code>apps/p2/docs/p3-reviews/session-data-scenarios.md</code>). Assumes the open proposals P1 (a session is self-contained)
+<code>apps/p3/docs/p3-reviews/session-data-scenarios.md</code>). Assumes the open proposals P1 (a session is self-contained)
 and P3 (persisted documents only in input-less <code>local</code> objects). The SQLite changeset behaviour was checked on
 slayer with Node 24.4.1 (<code>node:sqlite</code>); everything else is design. Notes marked <em>review</em> are open points.</p>
 </div>

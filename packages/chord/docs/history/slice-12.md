@@ -6,7 +6,7 @@ Read in full before writing code: this spec; `decisions.md` entries of 2026-11-0
 plugin's code came from", "Plugins import only the app's versioned API", "The plugin model, points 3, 4, 5 and 8,
 imports and builds", "Single-file plugins", "Testing a plugin alone"; `design.md` §21 (all of it, "The plugin model"
 included) and §16-§17; `slices.md` (carry-over "Slice 12"); `slice-7c.md`, `slice-10.md` §3 "Plugins in workers";
-`src/node/plugins/README.md` and its sources; the primer `docs/plugin-primer/book.md`.
+`src/node/plugins/README.md` and its sources; the primer `docs/history/plugin-primer/book.md`.
 
 ## 1. The app's API (`createPlugins` option `api`)
 
@@ -112,7 +112,7 @@ await t.close(ctx);
   kind, what it may import and how each import resolves, versions, how the server builds it (esbuild, what the build
   handles, no build hooks), installing from git or npm, testing with `testPlugin`; written for agents (short, exact,
   with one complete example plugin).
-- Update `src/node/plugins/README.md`, the guide `docs/guide-plugins-hosts/book.md` (chapters "Plugins Using
+- Update `src/node/plugins/README.md`, the guide `docs/history/guide-plugins-hosts/book.md` (chapters "Plugins Using
   Plugins" and "Base Code and Plugins"; rebuild `index.html`), design §21's slice-10 note.
 
 ## 8. Tests, examples

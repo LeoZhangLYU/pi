@@ -2,7 +2,7 @@
 
 Read fresh from `origin/private` at `1fbadcf1e`:
 `packages/chord/docs/design.md`, `packages/chord/docs/decisions.md`,
-`apps/p2/docs/p3-reviews/v2-review2-summary.md`.
+`apps/p3/docs/p3-reviews/v2-review2-summary.md`.
 "§n" = design section. "R n" = round-2 decision. Quotes are verbatim.
 
 ## A. Verdict per area

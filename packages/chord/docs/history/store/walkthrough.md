@@ -5,12 +5,12 @@ kicker: A walkthrough · Chord v2 and p3 · 2026-10-21
 subtitle: How one transactional store keeps a p3 session's transcript, documents and plugin tables consistent, taught one concept at a time
 model: anthropic/claude-sonnet-5-5
 sources:
-  - packages/chord/docs/store/book.md
+  - packages/chord/docs/history/store/book.md
   - packages/chord/docs/decisions.md
-  - apps/p2/docs/p3-reviews/store-review-summary.md
-  - apps/p2/docs/p3-reviews/store-bulk-migrations.md
-  - apps/p2/docs/p3-reviews/session-data-scenarios.md
-  - apps/p2/docs/p3-reviews/store-proposal.md
+  - apps/p3/docs/p3-reviews/store-review-summary.md
+  - apps/p3/docs/p3-reviews/store-bulk-migrations.md
+  - apps/p3/docs/p3-reviews/session-data-scenarios.md
+  - apps/p3/docs/p3-reviews/store-proposal.md
   - packages/durable/src/storage/sqlite/storage.ts
   - packages/durable/src/session/session.ts
 truth: The decision log (redesign-decisions.md, entries "The store", "S1" to "S17", "Context last") wins over everything; the book (book.md) is written from it; store-proposal.md and session-data-scenarios.md are earlier drafts and the discussion, superseded where the log differs; the Durable sources show today's code, before the S1 change.

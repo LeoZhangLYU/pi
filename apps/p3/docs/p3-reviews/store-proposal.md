@@ -1,6 +1,6 @@
 # The store: one transactional table store under Durable, Chord and plugins (proposal under review)
 
-> **Superseded (2026-10-21):** the decided design is the book `packages/chord/docs/store/book.md` and the decision
+> **Superseded (2026-10-21):** the decided design is the book `packages/chord/docs/history/store/book.md` and the decision
 > log entries "The store", "S1" to "S17", "Blobs and derived data", "Index definitions are recorded". This page is the
 > state that went into the review.
 

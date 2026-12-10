@@ -1,7 +1,7 @@
 # Chord docs
 
 Documents for `@earendil-works/chord`; the package starts at [the README](../README.md). This directory holds the
-current references and, kept as history, the specs, proposals and explainers that led to them.
+current references at the top and, under [`history/`](history/), the specs, proposals and explainers that led to them.
 
 ## Current references
 
@@ -17,18 +17,22 @@ current references and, kept as history, the specs, proposals and explainers tha
 
 ## Historical records
 
-| File or directory | What it is | Superseded by |
-|-------------------|------------|---------------|
-| `slice-*.md` | The slice specs, one page each, written before each build. All built. | `slices.md` for the current state; `design.md` for the rules. |
-| [`slice-7b/`](slice-7b/) | Working notes for slice 7b, before its spec. | `slice-7b.md`; `design.md` §21. |
-| [`layer-1.md`](layer-1.md), [`layer-2.md`](layer-2.md) | The layer specs of the first bottom-up attempt. L1 is built; L2 was discarded. | `src/contracts/README.md`, `src/data/README.md`; `slices.md` for what replaced L2. |
-| [`guide-plugins-hosts/`](guide-plugins-hosts/) | An earlier tutorial for building on Chord v2. | `tutorial/book.md`. |
-| [`plugin-model/`](plugin-model/) | The design book of the plugin model. | `design.md` §21 "The plugin model"; `src/node/plugins/README.md`. |
-| [`plugin-primer/`](plugin-primer/) | A primer written to explain the plugin model proposal. | `plugin-authoring.md`; `design.md` §21. |
-| [`store/`](store/) | The One Store design book and its walkthrough. | `design.md` §9-§10; `src/store/README.md`. |
-| [`dependencies/`](dependencies/) | The dependency model, with the scenarios it was decided from. | `design.md` §3, §5-§7, §17; `src/host/README.md`. |
-| [`durable-observers/`](durable-observers/) | An explainer on Durable's views and who hears their changes. | `design.md` §24. |
-| [`flow-control/`](flow-control/) | The design note and measurements behind flow control per origin. | `design.md` §3 "Flow control", §22; `src/link/README.md`. |
-| [`http-workers/`](http-workers/) | An explainer on HTTP and workers. | `design.md` §23; `src/node/http/README.md`, `src/node/workers/README.md`. |
-| [`theming/`](theming/) | The proposal for shared styles and themes. | `design.md` §23; `src/surfaces/README.md`. |
-| [`i18n/`](i18n/) | The proposal for messages and languages in the app kit. | `design.md` §23 "Messages and languages"; `src/surfaces/README.md`. |
+Everything under [`history/`](history/) was true when written. All slice specs are built; `slices.md` states the
+current build, `design.md` the current rules. The table groups them by kind; [`history/README.md`](history/README.md) and the layer specs carry a Historical
+marker, and each book directory carries a provenance note on its rendered cover.
+
+| What it is | Superseded by |
+|------------|---------------|
+| [`history/slice-*.md`](history/) | The slice specs, one page each, written before each build. All built. `slices.md` for the current state; `design.md` for the rules. |
+| [`history/slice-7b/`](history/slice-7b/) | The multi-chapter design brief that preceded the slice 7b spec ("A brief before the slice 7b spec"). Built. |
+| [`history/layer-1.md`](history/layer-1.md), [`history/layer-2.md`](history/layer-2.md) | The layer specs of the first bottom-up attempt. L1 is built; L2 was discarded. `src/contracts/README.md`, `src/data/README.md`; `slices.md` for what replaced L2. |
+| [`history/guide-plugins-hosts/`](history/guide-plugins-hosts/) | An earlier tutorial for building on Chord v2. `tutorial/book.md`. |
+| [`history/plugin-model/`](history/plugin-model/) | The design book of the plugin model. `design.md` §21 "The plugin model"; `src/node/plugins/README.md`. |
+| [`history/plugin-primer/`](history/plugin-primer/) | A primer written to explain the plugin model proposal. `plugin-authoring.md`; `design.md` §21. |
+| [`history/store/`](history/store/) | The One Store design book and its walkthrough. `design.md` §9-§10; `src/store/README.md`. |
+| [`history/dependencies/`](history/dependencies/) | The dependency model, with the scenarios it was decided from. `design.md` §3, §5-§7, §17; `src/host/README.md`. |
+| [`history/durable-observers/`](history/durable-observers/) | An explainer on Durable's views and who hears their changes. `design.md` §24. |
+| [`history/flow-control/`](history/flow-control/) | The design note and measurements behind flow control per origin. `design.md` §3 "Flow control", §22; `src/link/README.md`. |
+| [`history/http-workers/`](history/http-workers/) | An explainer on HTTP and workers. `design.md` §23; `src/node/http/README.md`, `src/node/workers/README.md`. |
+| [`history/theming/`](history/theming/) | The proposal for shared styles and themes. `design.md` §23; `src/surfaces/README.md`. |
+| [`history/i18n/`](history/i18n/) | The proposal for messages and languages in the app kit. `design.md` §23 "Messages and languages"; `src/surfaces/README.md`. |

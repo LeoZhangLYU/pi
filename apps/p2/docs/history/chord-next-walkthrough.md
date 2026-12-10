@@ -267,7 +267,7 @@ a `kind`. p3's principals:
   connects it (concept 4). A caller cannot claim to be someone else.
 
 **Where principals come from.** Chord never sees cookies, share links or grants; that is app code (in p3 the sharing
-feature, `p3-functions/sessions-access.md`). Chord only receives the finished principal and stamps it on the link:
+feature, `apps/p3/docs/p3-functions/sessions-access.md`). Chord only receives the finished principal and stamps it on the link:
 
 ```
 owner: "copy share link" for S1, read/write

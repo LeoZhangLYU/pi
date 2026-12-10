@@ -847,16 +847,16 @@ not whether plugins can be composed without hot reload.
 
 ### Repository anchors
 
-- [Authoritative decisions](../../../../packages/chord/docs/decisions.md).
+- [Authoritative decisions](../../../../../packages/chord/docs/decisions.md).
 - [Concept walkthrough](../chord-next-walkthrough.md).
 - [Complete walkthrough](../p3-walkthrough.md).
 - [Loader model](../plugin-loading.md), §§1–7, 14.
 - The inspected Chord v1 sources (`packages/chord/src/old/link.ts`, `wire.ts`, `connection.ts`, `host.ts`,
   `manager.ts`; the directory is deleted since).
 - [Durable Cloudflare storage][repo-storage];
-  [storage usage](../../../../packages/durable/README.md#storage).
-- [Cloudflare codemode](../../../../packages/codemode/src/cloudflare.ts),
-  [remote protocol](../../../../packages/codemode/src/runtime/remote.ts).
+  [storage usage](../../../../../packages/durable/README.md#storage).
+- [Cloudflare codemode](../../../../../packages/codemode/src/cloudflare.ts),
+  [remote protocol](../../../../../packages/codemode/src/runtime/remote.ts).
 
 ### Platform documentation
 
@@ -890,4 +890,4 @@ not whether plugins can be composed without hot reload.
 [azure]: https://learn.microsoft.com/en-us/azure/azure-functions/durable/durable-functions-entities
 [temporal]: https://docs.temporal.io/workflows
 [restate]: https://docs.restate.dev/foundations/services
-[repo-storage]: ../../../../packages/durable/src/storage/sqlite/cloudflare.ts
+[repo-storage]: ../../../../../packages/durable/src/storage/sqlite/cloudflare.ts

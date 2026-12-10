@@ -11,7 +11,7 @@ stats:
   - 6 | decisions open
 note: |
   A brief before the slice 7b spec, written by the redesign session from `design.md` §21, the dependency model
-  (`dependencies/model.md`, decided and built for 7a in pi `339847eb1`), the carry-over in `slices.md` and the code at
+  (`docs/history/dependencies/model.md`, decided and built for 7a in pi `339847eb1`), the carry-over in `slices.md` and the code at
   `339847eb1`. Marks: **Decided** points cite the decision; **Open** points are the owner's, with a recommendation.
 colophon: Slice 7b brief · 2026-10-29 · Chord v2
 ---

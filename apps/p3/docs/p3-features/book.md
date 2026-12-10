@@ -474,5 +474,5 @@ Later: voice, terminals (channels and hands), artifacts, port forwards, chat mod
 | `/tmp/p3-prep/features.md` | p2's feature areas with files, sizes, tools, rough edges; the CLI, environment variables and data files |
 | `/tmp/p3-prep/extensions.md` | all 78 extension examples, the capability matrix, the clusters with sketches, the hard cases |
 | `/tmp/p3-prep/envs.md` | p2's environments and Radius link, Chord's sync pieces, the sync and hands sketches, open questions |
-| `apps/p2/docs/p3-functions/` | the functionality map (partly outdated) |
+| `apps/p3/docs/p3-functions/` | the functionality map (partly outdated) |
 | `packages/chord/docs/` | design, decisions (2026-11-02 meeting summary), app kit and plugin model, theming |

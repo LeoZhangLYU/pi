@@ -1,4 +1,4 @@
-// Looks and themes (slice 11 §4b, decision "Looks and themes", `docs/theming/`): a theme is data in one registry,
+// Looks and themes (slice 11 §4b, decision "Looks and themes", `docs/history/theming/`): a theme is data in one registry,
 // `Themes`, that plugins contribute to on any host kind; a page writes the active theme as CSS custom properties on
 // `:root`, a terminal looks colours up by role. A theme names a colour for each role (the kit's base roles, and roles
 // an app adds), with `web` extras (more CSS variables: radii, fonts) and `tui` overrides (a colour per role for
