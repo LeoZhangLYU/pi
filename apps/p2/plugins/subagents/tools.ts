@@ -206,8 +206,8 @@ async function withdrawClaimedReports(
  * The latest completed ("stop") answer of a member's conversation, claimed for `reader`: the claim is recorded for the
  * reader, the reporter and the settle drop a report it would get anyway, and a copy of the answer a report already
  * queued in the reader's inbox is withdrawn — so an `answer` hands a conversation what it was not told yet instead of a
- * second copy. The text enters the tool's output before the claim, so a call cut off between the two still shows the
- * answer in its interruption result.
+ * second copy. The text is flushed to the tool's durable output before the claim: a call cut off between the two still
+ * shows the answer in its interruption result, so a claim cannot turn the report it suppresses into a loss.
  */
 export async function claimAnswer(
 	api: ToolExecutionApi,
@@ -218,6 +218,7 @@ export async function claimAnswer(
 	const { answer } = await api.commit((tx) => scanReplies(tx, member.conversationId), context);
 	if (answer === undefined) return undefined;
 	api.output(answer.text);
+	await api.details({ action: "answer" }, context);
 	await api.commit(async (tx) => {
 		const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
 		const agent = Object.hasOwn(state.agents, member.name) ? state.agents[member.name] : undefined;
@@ -490,8 +491,9 @@ type SettleState = { phase: "check"; round: number; stuck: number } | { phase: "
  * `waiting`) while the executors it gave work to may still be working: this task, at most one per manager, watches until
  * the manager is idle with nothing queued and none of the work it gave out or was newly given is open, then ends the
  * waiting delegations with the answer each got and reports every answer once per conversation that gave work, oldest
- * first, unless that conversation took the answer with `answer` meanwhile. It ends when the team is not done yet: the
- * delegations' next change creates it again (`ensureSettle`).
+ * first, unless that conversation was told of it already: took the answer with `answer`, or got a report (or a claim's
+ * record of one) before. It ends when the team is not done yet: the delegations' next change creates it again
+ * (`ensureSettle`).
  */
 export const Settle = defineTask<{ manager: string }, SettleState, null>({
 	name: "p2.team-settle",
@@ -585,6 +587,9 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 				}
 				const now = runtime.now();
 				const reports: SettleReport[] = [];
+				// A registry without keys keeps the old rule: an answer it listed before this settle ran was reported
+				// everywhere. Read once: the marks below are this settle's own, which each other parent still has to hear.
+				const reportedBefore = new Set(agent.reported);
 				for (const item of settled) {
 					const answerId = item.failed ? undefined : item.answerId;
 					if (answerId !== undefined && !agent.reported.includes(answerId)) agent.reported.push(answerId);
@@ -593,9 +598,16 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 						endDelegation(state, each.id, item.failed ? "failed" : "done", now, item.text);
 						if (parents.has(each.parent)) continue;
 						parents.add(each.parent);
-						// The parent took this answer with `answer` already: report it there no second time.
-						if (answerId !== undefined && agent.claimed?.includes(`${answerId}:${each.parent}`) === true)
-							continue;
+						if (answerId !== undefined) {
+							const key = `${answerId}:${each.parent}`;
+							// Told this conversation already — a settled report or a claim — or, without keys, any
+							// conversation: report it no second time.
+							if (agent.reportedTo?.includes(key) === true) continue;
+							if (agent.reportedTo === undefined && reportedBefore.has(answerId)) continue;
+							if (agent.claimed?.includes(key) === true) continue;
+							if (agent.reportedTo === undefined) agent.reportedTo = [];
+							agent.reportedTo.push(key);
+						}
 						reports.push({
 							parent: each.parent,
 							intent: item.failed ? "failed" : "answered",
@@ -629,27 +641,29 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 				sent.set(report.parent, number + 1);
 				// The conversation may have taken the answer with `answer` after the check: it hears of it once.
 				const answer = report.answer;
-				if (answer !== undefined && agent.claimed?.includes(`${answer}:${report.parent}`) === true) continue;
-				await targets.get(report.parent)?.submit(
-					{
-						type: "input",
-						...agentMessageInput(
-							{
-								from: { name: manager, conversationId: agent.conversationId },
-								intent: report.intent,
-								text: report.text,
-								...(report.origin ? { origin: report.origin } : {}),
-								...(answer === undefined ? {} : { answer }),
-							},
-							replyFor(agent, manager),
-						),
-						whenBusy: "followUp",
-						// The first report to a conversation keeps the ID an earlier version gave it (a restart must not repeat it).
-						requestId: `team-settle:${settle.id}:${report.parent}${number > 0 ? `:${number}` : ""}`,
-					},
-					context,
-				);
-				// The claim may have committed between the check above and this submit: the copy it just queued goes.
+				const taken = answer !== undefined && agent.claimed?.includes(`${answer}:${report.parent}`) === true;
+				if (!taken)
+					await targets.get(report.parent)?.submit(
+						{
+							type: "input",
+							...agentMessageInput(
+								{
+									from: { name: manager, conversationId: agent.conversationId },
+									intent: report.intent,
+									text: report.text,
+									...(report.origin ? { origin: report.origin } : {}),
+									...(answer === undefined ? {} : { answer }),
+								},
+								replyFor(agent, manager),
+							),
+							whenBusy: "followUp",
+							// The first report to a conversation keeps the ID an earlier version gave it (a restart must not repeat it).
+							requestId: `team-settle:${settle.id}:${report.parent}${number > 0 ? `:${number}` : ""}`,
+						},
+						context,
+					);
+				// The claim may have committed between the check above and the submit — or an earlier attempt of this phase
+				// may have submitted before the worker restarted; the copy it queued goes, so this runs even when skipped.
 				if (answer !== undefined)
 					await runtime.commit(async (tx) => {
 						await withdrawClaimedReports(

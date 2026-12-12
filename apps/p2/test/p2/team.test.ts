@@ -250,23 +250,38 @@ describe("the team (fake provider)", () => {
 
 	it("withdraws a report the settle queued before the main agent took the answer", async () => {
 		const mark = newest(chat.view.value);
-		// The manager's slow job answers while the main agent still runs: the settle queues its report as a follow-up
-		// message, and the main agent then takes the answer itself. The queued copy leaves the inbox before the
-		// boundary, so the conversation is handed this answer once and no receipt turn follows.
+		// The manager's slow job answers while the main agent's run goes on, and the settle queues its report as a follow-up
+		// message. The test waits for that queued copy in the conversation's inbox before it takes the answer with a steer,
+		// so the claim's withdrawal — not the settle's own check — is what keeps the conversation from a second copy.
 		await chat.send({ text: "poll-race", requestId: `team-${++serial}` }, BACKGROUND_CONTEXT);
+		const queuedReports = (view: ConversationView | null | undefined) =>
+			(
+				(
+					view?.docs["pi.inbox"] as
+						| { items?: readonly { entry?: { kind?: string; data?: AgentMessage } }[] }
+						| undefined
+				)?.items ?? []
+			).filter((item) => item.entry?.kind === AGENT_MESSAGE_ENTRY && item.entry.data?.from.name === "lead");
+		await until(chat.view, (view) => queuedReports(view).length > 0, 60_000);
+		await chat.send(
+			{
+				text: `subagent ${JSON.stringify({ action: "answer", name: "lead" })}`,
+				requestId: `team-${++serial}`,
+				whenBusy: "steer",
+			},
+			BACKGROUND_CONTEXT,
+		);
 		const answered = (view: ConversationView | null | undefined) =>
 			resultsSince(view, "subagent", mark).filter(
 				(each) => (each.details as { action?: string }).action === "answer",
 			);
-		const view = await until(chat.view, (value) => answered(value).length > 0);
+		const view = await until(chat.view, (value) => answered(value).length > 0, 60_000);
 		assert.ok(text(answered(view).at(-1)).startsWith("Echo: slow-tool streaming"), text(answered(view).at(-1)));
-		await until(
-			chat.view,
-			(value) => textsOf(value).some((each) => each.startsWith("Echo: poll-race. Done.")),
-			60_000,
-		);
-		await sleep(2_000);
+		// The run ends after the claim: the queued copy left with the claim, so no receipt message is ever placed.
+		await until(chat.view, (value) => !working(value), 60_000);
+		await sleep(1_000);
 		assert.deepEqual(reportTexts(chat.view.value, "lead", mark), []);
+		assert.deepEqual(queuedReports(chat.view.value), []);
 	});
 
 	it("lets an executor message only its manager and its team", async () => {

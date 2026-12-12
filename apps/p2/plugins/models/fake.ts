@@ -274,8 +274,9 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 						if (next) return fauxAssistantMessage([next()], { stopReason: "toolUse" });
 						return fauxAssistantMessage([fauxText("Echo: inline-steps. The artifact is above.")]);
 					}
-					// `poll-race`: the main agent gives the manager a slow job, waits for it inside the run, then takes the
-					// answer itself — after the settle may already have queued its report as a message.
+					// `poll-race`: the main agent gives the manager a slow job and keeps its run going. The test takes the
+					// answer with a steer (`subagent answer`) once it saw the settle's report queued, so the withdrawal and
+					// not the report is what ends the run.
 					if (text === "poll-race") {
 						const asked = transcript.messages.findLastIndex((message) => message.role === "user");
 						const results = transcript.messages
@@ -286,19 +287,11 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 								[fauxToolCall("subagent", { action: "send", name: "lead", message: "slow-tool" })],
 								{ stopReason: "toolUse" },
 							);
-						if (results === 1)
-							return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 10" })], {
-								stopReason: "toolUse",
-							});
-						if (results === 2)
-							return fauxAssistantMessage([fauxToolCall("subagent", { action: "answer", name: "lead" })], {
-								stopReason: "toolUse",
-							});
-						if (results === 3)
-							return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 8" })], {
-								stopReason: "toolUse",
-							});
-						return fauxAssistantMessage([fauxText("Echo: poll-race. Done.")]);
+						// Short waits, repeated: the steer is placed at the next tool boundary, so the claim follows soon
+						// after the test sends it, however slow the host.
+						return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 2" })], {
+							stopReason: "toolUse",
+						});
 					}
 					// A section that changed during the run (tools loaded by `tool_search`) adds a system message after the result.
 					const last = transcript.messages.findLast((message) => message.role !== "system");
