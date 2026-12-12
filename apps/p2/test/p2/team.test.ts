@@ -248,6 +248,27 @@ describe("the team (fake provider)", () => {
 		assert.deepEqual(reportTexts(chat.view.value, "lead", mark), []);
 	});
 
+	it("withdraws a report the settle queued before the main agent took the answer", async () => {
+		const mark = newest(chat.view.value);
+		// The manager's slow job answers while the main agent still runs: the settle queues its report as a follow-up
+		// message, and the main agent then takes the answer itself. The queued copy leaves the inbox before the
+		// boundary, so the conversation is handed this answer once and no receipt turn follows.
+		await chat.send({ text: "poll-race", requestId: `team-${++serial}` }, BACKGROUND_CONTEXT);
+		const answered = (view: ConversationView | null | undefined) =>
+			resultsSince(view, "subagent", mark).filter(
+				(each) => (each.details as { action?: string }).action === "answer",
+			);
+		const view = await until(chat.view, (value) => answered(value).length > 0);
+		assert.ok(text(answered(view).at(-1)).startsWith("Echo: slow-tool streaming"), text(answered(view).at(-1)));
+		await until(
+			chat.view,
+			(value) => textsOf(value).some((each) => each.startsWith("Echo: poll-race. Done.")),
+			60_000,
+		);
+		await sleep(2_000);
+		assert.deepEqual(reportTexts(chat.view.value, "lead", mark), []);
+	});
+
 	it("lets an executor message only its manager and its team", async () => {
 		const first = member("exec-1");
 		const sub = await holdIn(fixture.browser(), Chat, { session, conversation: first.conversationId }, "participant");

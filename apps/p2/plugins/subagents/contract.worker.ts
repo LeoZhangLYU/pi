@@ -165,6 +165,12 @@ export type Subagent = {
 	 * to each conversation that gave the work (`reported` alone would report it to only one of them).
 	 */
 	reportedTo?: string[];
+	/**
+	 * Answers a conversation took itself with `answer`: `<answer entry>:<reader conversation>`. Only claims write it; a
+	 * claim wins over the report channel — a copy a report already queued in the reader's inbox is withdrawn, and a
+	 * report not yet sent for that answer is dropped (`reportedTo` stays the report side's bookkeeping).
+	 */
+	claimed?: string[];
 	/** Hidden from the sidebar's list and `status`; still usable, and `send` restores it. */
 	archived?: true;
 	/** Its role in the team; absent (a subagent from before roles): an executor (`roleOf`). */

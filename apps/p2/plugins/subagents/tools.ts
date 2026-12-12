@@ -26,7 +26,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { bool, compile, obj, opt, str, union } from "@earendil-works/pi-schema";
 import type { Context, JsonValue } from "@p2/app/v1";
-import { type Location, type LocationInput, literal, senderText } from "@p2/app/v1";
+import { agentMessage, type Location, type LocationInput, literal, senderText } from "@p2/app/v1";
 import { answerOrigin, defineP2Tool, mainConversation, originOf, type P2Tool } from "@p2/app/v1/worker";
 import { AGENT_MESSAGE_ENTRY, type AgentMessage, SUBAGENT_TASK_ENTRY, SubagentLocationsSchema } from "./contract.ts";
 import {
@@ -177,10 +177,37 @@ async function scanReplies(
 }
 
 /**
- * The latest completed ("stop") answer of a member's conversation, claimed for `reader`: the answer entry is marked as
- * reported to that conversation, the key the reporter and the settle check before they send an answer as a message, so
- * an `answer` hands a conversation what it was not told yet instead of a second copy. The text enters the tool's output
- * before the claim, so a call cut off between the two still shows the answer in its interruption result.
+ * Removes copies of an `answered` report for `answer` queued in `parent`'s inbox that are no longer needed: the
+ * conversation took the answer itself with `answer` (`Subagents.claimed`). A claim and a report's submit race, so both
+ * sides call this — the claim in its commit, each report phase after its submit — and whichever runs last finds the
+ * copy. A copy a boundary already placed stays: the agent asked for the answer, and the guide keeps it from repeating
+ * what it saw.
+ */
+async function withdrawClaimedReports(
+	tx: Tx,
+	state: SubagentState,
+	name: string,
+	answer: EntryId,
+	parent: ConversationId,
+): Promise<void> {
+	const agent = Object.hasOwn(state.agents, name) ? state.agents[name] : undefined;
+	if (agent?.claimed?.includes(`${answer}:${parent}`) !== true) return;
+	const inbox = await tx.doc(InboxDoc, parent);
+	for (let index = inbox.items.length - 1; index >= 0; index--) {
+		const item = inbox.items[index];
+		if (item === undefined || item.mode === "write" || item.entry === undefined) continue;
+		if (agentMessage(item.entry.kind, item.entry.data)?.answer !== answer) continue;
+		inbox.items.splice(index, 1);
+		tx.settleSubmission(item.id, { status: "unanswered", reason: "claimed" });
+	}
+}
+
+/**
+ * The latest completed ("stop") answer of a member's conversation, claimed for `reader`: the claim is recorded for the
+ * reader, the reporter and the settle drop a report it would get anyway, and a copy of the answer a report already
+ * queued in the reader's inbox is withdrawn — so an `answer` hands a conversation what it was not told yet instead of a
+ * second copy. The text enters the tool's output before the claim, so a call cut off between the two still shows the
+ * answer in its interruption result.
  */
 export async function claimAnswer(
 	api: ToolExecutionApi,
@@ -194,12 +221,11 @@ export async function claimAnswer(
 	await api.commit(async (tx) => {
 		const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
 		const agent = Object.hasOwn(state.agents, member.name) ? state.agents[member.name] : undefined;
-		if (agent !== undefined) {
-			const key = `${answer.id}:${reader}`;
-			if (agent.reportedTo === undefined) agent.reportedTo = [];
-			if (!agent.reportedTo.includes(key)) agent.reportedTo.push(key);
-			if (!agent.reported.includes(answer.id)) agent.reported.push(answer.id);
-		}
+		if (agent === undefined) return;
+		const key = `${answer.id}:${reader}`;
+		if (agent.claimed === undefined) agent.claimed = [];
+		if (!agent.claimed.includes(key)) agent.claimed.push(key);
+		await withdrawClaimedReports(tx, state, member.name, answer.id, reader);
 	}, context);
 	return answer;
 }
@@ -231,9 +257,10 @@ export type ReporterInput = {
 };
 /**
  * `report`: what to tell the main agent, with the origin of the subagent's run that answered (`answerOrigin`); a
- * failure the reporter itself describes has the task's.
+ * failure the reporter itself describes has the task's. `answer` is the answer entry it carries: a conversation that
+ * took it with `answer` meanwhile hears of it once (`Subagent.claimed`).
  */
-type Report = { intent: "answered" | "failed"; text: string; origin?: "owner" };
+type Report = { intent: "answered" | "failed"; text: string; origin?: "owner"; answer?: EntryId };
 /**
  * How the delegation ends once its report is submitted: ending it earlier would let a manager's settle task see it done
  * before the message that tells the manager reached it.
@@ -383,27 +410,34 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 					agent?.reportedTo === undefined
 						? agent.reported.includes(settled.answer)
 						: agent.reportedTo.includes(key);
-				if (!agent || already) return next(undefined, end);
+				// A conversation that took the answer with `answer` hears of it once: the claim wins over this report.
+				if (!agent || already || agent.claimed?.includes(key) === true) return next(undefined, end);
 				if (agent.reportedTo === undefined) agent.reportedTo = [];
 				agent.reportedTo.push(key);
 				agent.reported.push(settled.answer);
 				const answered = await answerOrigin(tx, conversationId, settled.answer);
-				return next({ intent: "answered", text, ...(answered ? { origin: answered } : {}) }, end);
+				return next(
+					{ intent: "answered", text, answer: settled.answer, ...(answered ? { origin: answered } : {}) },
+					end,
+				);
 			}, context);
 		},
 		report: async (reporter, runtime, context) => {
 			const { report, end } = reporter.state.checkpoint;
 			const { name, conversationId, parent, delegation: id } = reporter.input;
-			const target =
-				report === undefined
-					? undefined
-					: await runtime.conversation(parent ?? (await mainConversation(runtime, context)), context);
+			const to = report === undefined ? undefined : (parent ?? (await mainConversation(runtime, context)));
+			const target = to === undefined ? undefined : await runtime.conversation(to, context);
 			// Delivering the report and ending the delegation are one decision: a stop that commits in between sees either
 			// the work still open or the delegation already reported and done.
 			const registry = await runtime.snapshot(Subagents, ROOT_CONVERSATION_ID, context);
 			const status = delegationOf(registry ?? {}, id)?.status;
 			const stopped = status === "stopping" || status === "stopped";
-			if (report !== undefined && !stopped && target)
+			// The conversation may have taken the answer with `answer` after the check: it hears of it once.
+			const claimed =
+				report?.answer !== undefined &&
+				to !== undefined &&
+				registry?.agents[name]?.claimed?.includes(`${report.answer}:${to}`) === true;
+			if (report !== undefined && !stopped && target !== undefined && !claimed)
 				await target.submit(
 					{
 						type: "input",
@@ -416,6 +450,13 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 					},
 					context,
 				);
+			// The claim may have committed between the check above and this submit: the copy it just queued goes.
+			const answer = report?.answer;
+			if (answer !== undefined && to !== undefined)
+				await runtime.commit(async (tx) => {
+					await withdrawClaimedReports(tx, await tx.doc(Subagents, ROOT_CONVERSATION_ID), name, answer, to);
+					return undefined;
+				}, context);
 			await runtime.commit(async (tx) => {
 				const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
 				const ending = delegationOf(state, id)?.status;
@@ -434,7 +475,14 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 });
 
 /** What a settle task tells the conversation that gave a manager its work. */
-type SettleReport = { parent: ConversationId; intent: "answered" | "failed"; text: string; origin?: "owner" };
+type SettleReport = {
+	parent: ConversationId;
+	intent: "answered" | "failed";
+	text: string;
+	origin?: "owner";
+	/** The answer entry it reports: a parent that took it with `answer` meanwhile hears of it once. */
+	answer?: EntryId;
+};
 type SettleState = { phase: "check"; round: number; stuck: number } | { phase: "report"; reports: SettleReport[] };
 
 /**
@@ -537,14 +585,8 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 				}
 				const now = runtime.now();
 				const reports: SettleReport[] = [];
-				// A registry without keys keeps the old rule: an answer listed there before this settle ran was reported
-				// everywhere already. Read once, before the loop: the pushes below mark this settle's own answers, which
-				// every parent still has to hear this time.
-				const reportedBefore = new Set(agent.reported);
 				for (const item of settled) {
 					const answerId = item.failed ? undefined : item.answerId;
-					const takenEverywhere =
-						answerId !== undefined && agent.reportedTo === undefined && reportedBefore.has(answerId);
 					if (answerId !== undefined && !agent.reported.includes(answerId)) agent.reported.push(answerId);
 					const parents = new Set<ConversationId>();
 					for (const each of item.group) {
@@ -552,18 +594,14 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 						if (parents.has(each.parent)) continue;
 						parents.add(each.parent);
 						// The parent took this answer with `answer` already: report it there no second time.
-						let taken = takenEverywhere;
-						if (!taken && answerId !== undefined) {
-							const key = `${answerId}:${each.parent}`;
-							taken = agent.reportedTo?.includes(key) === true;
-							if (!taken) agent.reportedTo?.push(key);
-						}
-						if (taken) continue;
+						if (answerId !== undefined && agent.claimed?.includes(`${answerId}:${each.parent}`) === true)
+							continue;
 						reports.push({
 							parent: each.parent,
 							intent: item.failed ? "failed" : "answered",
 							text: item.text,
 							...(item.origin ? { origin: item.origin } : {}),
+							...(answerId === undefined ? {} : { answer: answerId }),
 						});
 					}
 				}
@@ -587,7 +625,11 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 			for (const report of reports) {
 				if (!agent) break;
 				const number = sent.get(report.parent) ?? 0;
+				// Counted before the skip below: a report keeps the ID it had when an earlier attempt sent it.
 				sent.set(report.parent, number + 1);
+				// The conversation may have taken the answer with `answer` after the check: it hears of it once.
+				const answer = report.answer;
+				if (answer !== undefined && agent.claimed?.includes(`${answer}:${report.parent}`) === true) continue;
 				await targets.get(report.parent)?.submit(
 					{
 						type: "input",
@@ -597,6 +639,7 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 								intent: report.intent,
 								text: report.text,
 								...(report.origin ? { origin: report.origin } : {}),
+								...(answer === undefined ? {} : { answer }),
 							},
 							replyFor(agent, manager),
 						),
@@ -606,6 +649,18 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 					},
 					context,
 				);
+				// The claim may have committed between the check above and this submit: the copy it just queued goes.
+				if (answer !== undefined)
+					await runtime.commit(async (tx) => {
+						await withdrawClaimedReports(
+							tx,
+							await tx.doc(Subagents, ROOT_CONVERSATION_ID),
+							manager,
+							answer,
+							report.parent,
+						);
+						return undefined;
+					}, context);
 			}
 			await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), context);
 		},

@@ -245,7 +245,7 @@ const WECHAT_BOT_GUIDE = [
 	"This conversation is the owner's WeChat: the bot sends every non-empty answer you write here to the owner's WeChat automatically.",
 	"- Answer with no text when a turn has nothing the owner needs (a team message you are just processing): an empty answer is not sent. Never write acknowledgements, receipts, or notes about duplicate deliveries.",
 	"- Write a result for the owner once, as the final answer of that work; do not repeat it in later answers.",
-	"- Do not poll members' answers with subagent answer: they arrive as messages. Use it only when a report did not arrive.",
+	"- After you hand work to a member, end the turn with no text: its answer arrives as a message and starts a new turn. Do not sleep or wait inside a run, and do not poll with subagent answer unless no report arrived.",
 ].join("\n");
 
 export default defineFacet((host) => {

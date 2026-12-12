@@ -274,6 +274,32 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 						if (next) return fauxAssistantMessage([next()], { stopReason: "toolUse" });
 						return fauxAssistantMessage([fauxText("Echo: inline-steps. The artifact is above.")]);
 					}
+					// `poll-race`: the main agent gives the manager a slow job, waits for it inside the run, then takes the
+					// answer itself — after the settle may already have queued its report as a message.
+					if (text === "poll-race") {
+						const asked = transcript.messages.findLastIndex((message) => message.role === "user");
+						const results = transcript.messages
+							.slice(asked + 1)
+							.filter((message) => message.role === "toolResult").length;
+						if (results === 0)
+							return fauxAssistantMessage(
+								[fauxToolCall("subagent", { action: "send", name: "lead", message: "slow-tool" })],
+								{ stopReason: "toolUse" },
+							);
+						if (results === 1)
+							return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 10" })], {
+								stopReason: "toolUse",
+							});
+						if (results === 2)
+							return fauxAssistantMessage([fauxToolCall("subagent", { action: "answer", name: "lead" })], {
+								stopReason: "toolUse",
+							});
+						if (results === 3)
+							return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 8" })], {
+								stopReason: "toolUse",
+							});
+						return fauxAssistantMessage([fauxText("Echo: poll-race. Done.")]);
+					}
 					// A section that changed during the run (tools loaded by `tool_search`) adds a system message after the result.
 					const last = transcript.messages.findLast((message) => message.role !== "system");
 					if (last?.role !== "toolResult") {
