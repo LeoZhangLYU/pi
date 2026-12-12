@@ -87,7 +87,7 @@ test("the mcp_servers section names each server's namespace and how its tools ar
 	const render = async (extension: ReturnType<typeof createMcpExtension>) => {
 		const [listing] = extension.sections ?? [];
 		assert.equal(listing?.key, MCP_SERVERS_SECTION);
-		// The section renders a constant: it reads nothing of its input.
+		// With no member to filter for, the section renders its constant: it reads nothing of its input.
 		return listing!.render(undefined as never, BACKGROUND_CONTEXT);
 	};
 	const tools = [
@@ -117,6 +117,41 @@ test("the mcp_servers section names each server's namespace and how its tools ar
 		/- mcp__my_docs \(codemode; needs a sign-in, no tools yet: the user signs in from the MCP panel in p2's sidebar or at \/mcp\/sign-in\/my-docs on p2\)$/,
 	);
 	assert.deepEqual(createMcpExtension(offer([]), async () => ({ content: [] })).sections, []);
+});
+
+test("a team member's section lists only the owner servers it is granted; project servers always pass", async () => {
+	const tools = [
+		{ server: "files", tool: tool("read") },
+		{ server: "slow", tool: tool("wait") },
+	];
+	const extension = createMcpExtension(
+		{
+			servers: ["files", "slow", "repo"],
+			signIn: ["slow"],
+			tools,
+			reach: "codemode",
+			projectServers: ["repo"],
+		},
+		async () => ({ content: [] }),
+		// The member's grants: `files` only (`repo` is its project's, never filtered).
+		async () => ["files"],
+	);
+	const [listing] = extension.sections ?? [];
+	const text = await listing!.render({ conversationId: 2 } as never, BACKGROUND_CONTEXT);
+	assert.match(String(text), /- mcp__files \(codemode\)/);
+	assert.match(String(text), /- mcp__repo \(codemode\)/);
+	assert.doesNotMatch(String(text), /mcp__slow/);
+	// Granted no server at all: only the project's.
+	const bare = createMcpExtension(
+		{ servers: ["files", "repo"], signIn: [], tools, reach: "codemode", projectServers: ["repo"] },
+		async () => ({ content: [] }),
+		async () => [],
+	);
+	const [bareListing] = bare.sections ?? [];
+	assert.equal(
+		await bareListing!.render({ conversationId: 2 } as never, BACKGROUND_CONTEXT),
+		"MCP servers whose tools are not declared to you. Call the tools of `codemode` servers from codemode scripts.\n- mcp__repo (codemode)",
+	);
 });
 
 /** The registration of `mcpTool` calling a server that answers `result`, and what it was called with. */
@@ -161,4 +196,35 @@ test("results: structured output only with an output schema, error results inclu
 	assert.match(JSON.stringify(error.output), /hits/);
 	const bare = await registration(tool("search"), { content: [], isError: true }).run();
 	assert.deepEqual(bare.output, [{ type: "text", text: "MCP tool docs/search returned an error" }]);
+});
+
+test("a member's ungranted owner server is refused at execution; project servers and non-members pass", async () => {
+	const calls: Parameters<McpCall>[0][] = [];
+	const call: McpCall = async (request) => {
+		calls.push(request);
+		return { content: [{ type: "text", text: "ok" }] };
+	};
+	const as = (conversationId: number) => ({ conversationId }) as unknown as ToolExecutionApi;
+	// Conversation 2 is a member granted nothing; conversation 1 is not a member.
+	const owner = createMcpExtension(offer([{ server: "docs", tool: tool("search") }]), call, async (input) =>
+		input.conversationId === 2 ? [] : undefined,
+	);
+	const [search] = owner.tools as ToolRegistration[];
+	const refused = await search!.execute({}, as(2), BACKGROUND_CONTEXT);
+	assert.equal(refused.isError, true);
+	assert.equal(calls.length, 0, "the server is not called");
+	assert.match(JSON.stringify(refused.output), /docs/);
+	assert.equal((await search!.execute({}, as(1), BACKGROUND_CONTEXT)).isError, false);
+	assert.equal(calls.length, 1);
+	// The granted server passes; a project server of the member's location always passes.
+	const granted = createMcpExtension(offer([{ server: "docs", tool: tool("search") }]), call, async () => ["docs"]);
+	const [grantedSearch] = granted.tools as ToolRegistration[];
+	assert.equal((await grantedSearch!.execute({}, as(2), BACKGROUND_CONTEXT)).isError, false);
+	const project = createMcpExtension(
+		{ ...offer([{ server: "repo", tool: tool("read") }]), projectServers: ["repo"] },
+		call,
+		async () => [],
+	);
+	const [read] = project.tools as ToolRegistration[];
+	assert.equal((await read!.execute({}, as(2), BACKGROUND_CONTEXT)).isError, false);
 });

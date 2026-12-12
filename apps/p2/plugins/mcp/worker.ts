@@ -32,16 +32,20 @@ import {
 	Extensions,
 	type HarnessParts,
 	harnessOf,
+	McpCatalogue,
+	McpTools,
 	type WorkerParts,
 	workerOf,
 } from "@p2/app/v1/worker";
-import { Subagents } from "../subagents/contract.worker.ts";
+import { memberOf, Subagents } from "../subagents/contract.worker.ts";
 import { MCP_EXTENSION, Mcp, PROJECT_FILE_MAX_CHARS, type ProjectFile } from "./contract.ts";
 import {
 	createMcpExtension,
 	type McpCall,
 	type McpOffer,
 	type McpReach,
+	type MemberGrantRead,
+	mcpToolNamesOf,
 	serverNames,
 	serverTools,
 	signInNames,
@@ -57,6 +61,13 @@ export default defineFacet((host) => {
 	contribute(host, "p2.mcp-worker", mcpWorker);
 });
 
+/** A member's MCP grants as the extension's prompt section reads them: only team members are filtered (as `McpTools`). */
+const memberMcp = async (input: MemberGrantRead, context: Context): Promise<readonly string[] | undefined> => {
+	const registry = await input.read.snapshot(Subagents, ROOT_CONVERSATION_ID, context);
+	const member = registry ? memberOf(registry, input.conversationId) : undefined;
+	return member === undefined ? undefined : (member[1].mcp ?? []);
+};
+
 /** The worker object: the view, the extension of the servers' tools, and the leases at the conversations' locations. */
 function mcpWorker(self: StoreSelf): void {
 	const harness = harnessOf(self);
@@ -71,18 +82,42 @@ function mcpWorker(self: StoreSelf): void {
 		[self.registry(ExtensionSwitches)],
 		([switches]): McpReach => (switches.get(CODEMODE_EXTENSION) === true ? "codemode" : "tool_search"),
 	);
-	const extension = self.writable(extensionsFor({ servers: [], signIn: [], tools: [], reach: "codemode" }, call));
+	const extension = self.writable(
+		extensionsFor({ servers: [], signIn: [], tools: [], reach: "codemode" }, call, memberMcp),
+	);
 	self.contribute(Extensions, extension);
 	self.onLive((ctx) => offerTools(view, reach, extension, call, ctx));
 	leaseLocations(self, view, harness, worker);
+	// What team members' grants resolve against: the owner servers the staff tool may hand out, and each server's tool
+	// names as the extension registers them. Read from the view's instances (the owner's configuration includes those a
+	// project turned on; `source` tells which server is which).
+	self.contribute(McpCatalogue, {
+		mcp: async (_context) => {
+			const state = expectVariant(view, "worker").servers;
+			if (state === undefined) return undefined;
+			return serverNames(state.value.filter((instance) => instance.source === "owner"));
+		},
+	});
+	self.contribute(McpTools, {
+		mcp: async (server, _context) => {
+			const state = expectVariant(view, "worker").servers;
+			if (state === undefined) return undefined;
+			return mcpToolNamesOf(server, serverTools(state.value));
+		},
+	});
 }
 
 /**
  * The extension offering `offer`: the servers' tools and section. `tool_search`, which reaches them without code mode,
- * is the worker's registry's (`durableRegistry`), shared with other plugins' deferred tools.
+ * is the worker's registry's (`durableRegistry`), shared with other plugins' deferred tools. A member's grants are read
+ * by its `mcp_servers` section and its tool set (`McpTools`); the extension registers every tool either way.
  */
-function extensionsFor(offer: McpOffer, call: McpCall): Readonly<Record<string, Extension>> {
-	return { [MCP_EXTENSION]: createMcpExtension(offer, call) };
+function extensionsFor(
+	offer: McpOffer,
+	call: McpCall,
+	memberMcp: (input: MemberGrantRead, context: Context) => Promise<readonly string[] | undefined>,
+): Readonly<Record<string, Extension>> {
+	return { [MCP_EXTENSION]: createMcpExtension(offer, call, memberMcp) };
 }
 
 /**
@@ -109,11 +144,12 @@ async function offerTools(
 					signIn: signInNames(servers),
 					tools: serverTools(servers),
 					reach: current,
+					projectServers: serverNames(servers.filter((instance) => instance.source === "project")),
 				};
 				const key = JSON.stringify(next);
 				if (key === offered) return;
 				offered = key;
-				extension.set(extensionsFor(next, call));
+				extension.set(extensionsFor(next, call, memberMcp));
 			};
 			offer();
 			watch.start(async (change) => {

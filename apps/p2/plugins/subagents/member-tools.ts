@@ -89,7 +89,31 @@ export type TeamDeps = {
 	readonly main: (context: Context) => Promise<Agent>;
 	/** Each member's AGENTS.md, kept by the HR manager (`staff agents`) and added to that member's prompt. */
 	readonly files: TeamFiles;
+	/** The skills a member can be granted, by name; undefined when they cannot be read now (the check is skipped). */
+	readonly skills: (context: Context) => Promise<readonly string[] | undefined>;
+	/** The owner MCP servers a member can be granted, by name; undefined when they cannot be read now. */
+	readonly mcpServers: (context: Context) => Promise<readonly string[] | undefined>;
+	/** The tool names an owner MCP server's tools have here (collision suffixes included), for a member's grant. */
+	readonly mcpTools: (server: string, context: Context) => Promise<ReadonlySet<string> | undefined>;
 };
+
+/**
+ * Every owner MCP tool name the granted servers cover (each once). No grants, or a server that cannot be resolved now,
+ * is the empty set: nothing of the owner's — a failed lookup denies rather than opens.
+ */
+export async function mcpGrant(
+	servers: readonly string[],
+	deps: TeamDeps,
+	context: Context,
+): Promise<ReadonlySet<string>> {
+	const allowed = new Set<string>();
+	for (const server of servers) {
+		const tools = await deps.mcpTools(server, context);
+		if (tools === undefined) return new Set();
+		for (const name of tools) allowed.add(name);
+	}
+	return allowed;
+}
 
 /** A member about to be created, as the subagent and staff tools resolved it. */
 type NewMember = {
@@ -100,6 +124,9 @@ type NewMember = {
 	thinkingLevel: ModelThinkingLevel;
 	tools: ToolChoice;
 	location?: Location;
+	/** Its grants: global/project skills by name, owner MCP servers by name (empty: none). */
+	skills?: string[];
+	mcp?: string[];
 };
 
 /**
@@ -122,6 +149,8 @@ async function createMember(tx: Tx, state: SubagentState, name: string, member: 
 		model: `${member.model.provider}/${member.model.modelId}`,
 		thinkingLevel: member.thinkingLevel,
 		tools: member.tools.chosen,
+		skills: member.skills ?? [],
+		mcp: member.mcp ?? [],
 		...(member.location ? { location: member.location } : {}),
 		// A team executor's `team send to: "parent"` reaches its manager.
 		...(boss ? { parent: boss.conversationId } : {}),
@@ -236,7 +265,7 @@ async function hrStart(deps: TeamDeps, context: Context): Promise<NewMember | st
 	);
 	if (typeof choice === "string") return choice;
 	const { model, thinkingLevel, ...tools } = choice;
-	return { role: "hr", model, thinkingLevel, tools };
+	return { role: "hr", model, thinkingLevel, tools, skills: [], mcp: [] };
 }
 
 /**
@@ -392,10 +421,11 @@ function subagentTool(deps: TeamDeps): P2Tool {
 				return reply(`${name} is being stopped; send again once it is.`, { refused: { stopping: true } }, true);
 			// What it was given that the main agent can no longer give is taken away (the main agent's tools changed).
 			const own = await deps.main(context);
-			const kept = stillGiven(own, access(), agent);
+			const allowed = await mcpGrant(agent.mcp ?? [], deps, context);
+			const kept = stillGiven(own, access(), agent, { allowed });
 			const narrowed =
 				kept && kept.length !== agent.tools.length
-					? resolveTools(own, access(), kept, [], roleOf(agent))
+					? resolveTools(own, access(), kept, [], roleOf(agent), { allowed })
 					: undefined;
 			const origin = await originOf(api, context);
 			// Before the commit: the work it opens may start the member's turn, and that is no reason to call it busy.
@@ -518,9 +548,12 @@ function delegateTool(deps: TeamDeps): P2Tool {
 			if (agent.archived) return reply(`${name} is archived: ask the main agent to have it restored.`, {}, true);
 			// What it was given that the main agent can no longer give is taken away (the main agent's tools changed).
 			const main = await deps.main(context);
-			const kept = stillGiven(main, access(), agent);
+			const allowed = await mcpGrant(agent.mcp ?? [], deps, context);
+			const kept = stillGiven(main, access(), agent, { allowed });
 			const narrowed =
-				kept && kept.length !== agent.tools.length ? resolveTools(main, access(), kept, [], "executor") : undefined;
+				kept && kept.length !== agent.tools.length
+					? resolveTools(main, access(), kept, [], "executor", { allowed })
+					: undefined;
 			const origin = await originOf(api, context);
 			// Before the commit: the work it opens may start the member's turn, and that is no reason to call it busy.
 			const delivery = await deliveryOf(api, agent, steer, context);
@@ -586,8 +619,10 @@ function staffTool(deps: TeamDeps): P2Tool {
 			"  (default: all it can give; [] for none). Without env and cwd it works where the session works and follows it;",
 			"  with them it gets its own location: cwd is an existing directory (relative to the session's cwd on its",
 			"  environment, to the home on another), env an environment name from location_envs or null for this device.",
-			"- configure (name; optional model, thinkingLevel, tools, env, cwd, followSession): change a member for later work;",
-			"  followSession: true makes it follow the session again. A location changes only while it is idle.",
+			"  skills names skills it may use (default: none; the main agent's are not inherited); mcp names owner MCP servers",
+			"  whose tools it may call (default: none). Its own location's .pi/mcp.json servers are never filtered.",
+			"- configure (name; optional model, thinkingLevel, tools, env, cwd, followSession, skills, mcp): change a member",
+			"  for later work; followSession: true makes it follow the session again. A location changes only while it is idle.",
 			"- agents (name; optional text): read the member's own AGENTS.md, or replace it with text. It is added to that",
 			"  member's instructions, so write lasting guidance there (its way of working, what to keep in mind).",
 			"- assign (name, manager): move an executor into a manager's team, or with manager null back to the main agent.",
@@ -621,6 +656,8 @@ function staffTool(deps: TeamDeps): P2Tool {
 				cwd: opt(str()),
 				env: opt(union([str(), nul()])),
 				followSession: opt(bool()),
+				skills: opt(arr(str({ maxLength: 200 }), { maxItems: 200 })),
+				mcp: opt(arr(str({ maxLength: 200 }), { maxItems: 200 })),
 				text: opt(str({ maxLength: AGENTS_LENGTH })),
 			},
 			{ open: true },
@@ -805,11 +842,41 @@ function staffTool(deps: TeamDeps): P2Tool {
 				args.model === undefined &&
 				args.thinkingLevel === undefined &&
 				args.tools === undefined &&
+				args.skills === undefined &&
+				args.mcp === undefined &&
 				!placing &&
 				!args.followSession
 			)
-				return reply("configure needs model, thinkingLevel, tools, env, cwd or followSession.", {}, true);
-			const choice = await resolveChoice(models, giver, access(), args, agent, role, context);
+				return reply(
+					"configure needs model, thinkingLevel, tools, skills, mcp, env, cwd or followSession.",
+					{},
+					true,
+				);
+			// Grants are validated only when given: a member whose granted skill was deleted stays configurable.
+			if (args.skills !== undefined) {
+				const known = await deps.skills(context);
+				const unknown = known === undefined ? [] : args.skills.filter((each) => !known.includes(each));
+				if (unknown.length)
+					return reply(
+						`Unknown skills: ${unknown.join(", ")}.${known?.length ? ` Choose from: ${known.join(", ")}.` : " None are loaded."}`,
+						{},
+						true,
+					);
+			}
+			if (args.mcp !== undefined) {
+				const known = await deps.mcpServers(context);
+				const unknown = known === undefined ? [] : args.mcp.filter((each) => !known.includes(each));
+				if (unknown.length)
+					return reply(
+						`Unknown MCP servers: ${unknown.join(", ")}.${known?.length ? ` Choose from: ${known.join(", ")}.` : " None are configured."}`,
+						{},
+						true,
+					);
+			}
+			// A member's MCP grants resolve before its tools: excluded servers' tools never enter its tool set.
+			const grants = args.mcp ?? (agent ? (agent.mcp ?? []) : []);
+			const mcp = await mcpGrant(grants, deps, context);
+			const choice = await resolveChoice(models, giver, access(), args, agent, role, context, { allowed: mcp });
 			if (typeof choice === "string") return reply(choice, {}, true);
 			const { model, thinkingLevel, ...tools } = choice;
 			// A location changes between runs, never under one: its tools would switch machines mid-task.
@@ -864,6 +931,8 @@ function staffTool(deps: TeamDeps): P2Tool {
 						model,
 						thinkingLevel,
 						tools,
+						skills: args.skills ?? [],
+						mcp: grants,
 						...(location ? { location } : {}),
 					});
 					return memberDetails(state.agents[name]!);
@@ -881,6 +950,8 @@ function staffTool(deps: TeamDeps): P2Tool {
 				target.model = `${model.provider}/${model.modelId}`;
 				target.thinkingLevel = thinkingLevel;
 				target.tools = tools.chosen;
+				if (args.skills !== undefined) target.skills = args.skills;
+				target.mcp = grants;
 				return memberDetails(target);
 			}, context);
 			if (!result)

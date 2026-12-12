@@ -11,6 +11,7 @@ import {
 	type Delegation,
 	type DelegationStoppedEvent,
 	isOpen,
+	memberOf,
 	type Role,
 	roleOf,
 	type StopNotice,
@@ -27,10 +28,8 @@ export const MEMBER_NAME = /^[A-Za-z0-9][\w.-]{0,63}$/;
 /** Names no member may take: `team send to: "parent"`, and the main agent in delegations. */
 export const RESERVED_NAMES = new Set(["main", "parent"]);
 
-/** The member whose conversation is `conversationId`, with its name. */
-export function memberOf(state: Pick<SubagentState, "agents">, conversationId: number): [string, Subagent] | undefined {
-	return Object.entries(state.agents).find(([, agent]) => agent.conversationId === conversationId);
-}
+/** The member whose conversation is `conversationId`, with its name (`contract.worker.ts`: one definition). */
+export { memberOf } from "./contract.worker.ts";
 
 /** The team in order: the HR manager, each manager followed by its executors, then the direct executors. */
 export function teamOrder(state: Pick<SubagentState, "agents">): [string, Subagent][] {

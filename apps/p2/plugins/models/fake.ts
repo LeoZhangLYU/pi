@@ -318,7 +318,7 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 																		)
 																	: text.startsWith("team ")
 																		? fauxToolCall("team", JSON.parse(text.slice("team ".length)))
-																		: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|mcp__\w+) /.test(
+																		: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|read|mcp__\w+) \{/.test(
 																					text,
 																				)
 																			? fauxToolCall(

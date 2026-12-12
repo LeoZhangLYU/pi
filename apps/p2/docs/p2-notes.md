@@ -1094,7 +1094,8 @@ Settings sheet's entry list.
   reads, child-list persistence across server restart, and tools: validation against the caller's tools, the
   default with code mode on and off, a script calling a coding tool, `agent` (also with code mode) and MCP tools
   installed after the spawn; `tool-access.test.ts` the resolution rules; `terminal-tool.test.ts` a subagent's script
-  opening a window at its own location.
+  opening a window at its own location. Members start with no skills and no owner MCP servers and no file reach into
+  the data directory: see **Member isolation**.
   **The team** (three layers): the main agent is the only entry; the HR manager
   (`staff`: hire, configure, agents, assign, archive, restore, delete, roster, models) hires managers and executors and
   never works and is resident: the worker makes it at its first start (`WorkerStarts`, run in `src/hosts/worker.ts`
@@ -1138,6 +1139,39 @@ Settings sheet's entry list.
   `search-forget.test.ts` the index drop and its tombstone; `subagent-team.test.ts`
   the team panel and reports; `ui-agents.test.ts` the one-shot agents and the panel in the browser; `tool-access.test.ts`
   which role gets which tool.
+- **Member isolation** (team members only: the HR manager, managers, executors; one-shot agents and the main agent
+  are no members): every member's grants are minimal unless the HR manager hands them out — `staff hire`/`configure`
+  take `skills` (global and project skills, by name) and `mcp` (the owner's MCP servers, by name); an existing member
+  without the fields has none (the default tightened on upgrade: grant again). Three faces, refreshed per request and
+  per tool call:
+  - **Skills**: the `skills` prompt section, `/skill:` expansion and `PromptResources.skills` filter the loaded skills
+    by the member's `skills` (`plugins/prompt/worker.ts`, `renderSkills` in `context-files.ts`); an ungranted
+    `/skill:` name stays as typed, as an unknown one does. A locked session's view narrows further, never wider. A name
+    is validated against the session location's loaded skills; a member at an own location loads its own set, so a name
+    only there is refused and a grant the member's location lacks shows nothing.
+  - **MCP**: `P2Tool.mcp = { server, source }` marks each MCP tool (`tools.ts`, `toolRegistration`); a member's owner
+    server's tools pass `mcpPermits` only when its `mcp` names the server (project `.pi/mcp.json` servers always pass:
+    they belong to its location). `resolveTools` drops the others, so they enter neither the model's tools nor code
+    mode's `callable` nor `tool_search`'s deferred list; without code mode a granted server's model-callable tools join
+    the member's set at every resolution (`stillGiven`: a later grant reaches it, and a server momentarily unresolvable
+    drops out and returns); `enableScriptTools` filters its appends by the same rule and
+    drops stored names the grants no longer allow (a member from before the grants, or one whose servers' tool lists
+    changed), and a call that arrives anyway is refused when the tool executes (the same grant check runs per call).
+    The `mcp_servers` section lists only the granted owner servers. The staff tool validates names against the MCP
+    plugin's `McpCatalogue` (owner servers) and resolves a grant to tool names through `McpTools` (the extension's own
+    naming, hash suffixes included). A server that cannot be resolved now grants nothing (a failed lookup denies).
+  - **Files**: a member's local environment is wrapped (`src/runtime/member-env.ts`, from the Harness `env` builder by
+    `MemberGrants`) so its file tools (read/write/edit, watches) get `permission_denied` below the data directory; the
+    skill library, the session's uploads and the member's own team directory stay readable, and only the last accepts
+    writes (the main agent loads those skills, so a member may not rewrite them). A one-shot agent a member's script
+    starts keeps that member's boundaries. Remote environments are not wrapped (another machine's paths; a sandbox is
+    the boundary), and `bash` is not filtered: a command string is opaque to the environment. The denial filters
+    accidents, not a hostile environment.
+  Registries (`src/runtime/member-grants.ts`): `MemberGrants` (subagents: the member a conversation answers to, one-shots
+  included), `SkillCatalogue` (prompt: loaded skill names), `McpCatalogue` and `McpTools` (MCP). Tests: `member-env.test.ts`
+  (the denial and its exceptions), `members-isolation.test.ts` (hire default, grant, prompt and `/skill:`, file denial,
+  the main agent unrestricted), `tool-access.test.ts` (`mcpPermits` in `resolveTools`, `stillGiven`'s granted tools, the
+  stored-name rewrite, a one-shot's member), `mcp-tools.test.ts` (the filtered section and the execution refusal).
 - **Tool requirements** (`src/runtime/tool-access.ts`): a plugin declares them on its tool (`P2Tool`, `defineP2Tool`):
   `origin` (`"any"` default, or `"owner"`: only a turn the owner started) and `scope` (`"any"` default, `"main"`: only
   top-level conversations, or `"subagent"`: given to subagents only). The worker's Durable registry wraps every tool

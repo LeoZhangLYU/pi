@@ -112,6 +112,8 @@ describe("subagents (fake provider)", () => {
 				model: "faux/faux-1",
 				thinkingLevel: "off",
 				tools: ["read"],
+				skills: [],
+				mcp: [],
 				role: "executor",
 				// The previous test's request to the HR manager was #1, this test's #2, the first work #3.
 				delegation: 3,
@@ -545,8 +547,9 @@ describe("subagents with code mode (fake provider)", () => {
 		sub.release();
 	});
 
-	it("reaches MCP tools installed after the spawn", async () => {
-		// The server connects after `coder` was spawned: the worker adds its tools to the subagent's tool list.
+	it("reaches only the MCP servers it is granted, also ones installed after the spawn", async () => {
+		// The server connects after `coder` was spawned: the worker adds its tools to the subagent's tool list, for the
+		// servers a member's grants name (none yet: the tool is not offered, as in a fresh member).
 		await writeFile(
 			join(fixture.dataDir, "mcp.json"),
 			JSON.stringify({ mcpServers: { files: { command: process.execPath, args: [MCP_FIXTURE] } } }),
@@ -564,11 +567,21 @@ describe("subagents with code mode (fake provider)", () => {
 					(message): message is ToolResultMessage =>
 						message.role === "toolResult" && message.toolName === "codemode",
 				);
-		const before = scripts().length;
-		const script = 'return await tools.mcp__files__echo({ text: "from coder" });';
-		await subagent({ action: "send", name: "coder", message: `codemode ${script}` });
-		await until(sub.view, () => scripts().length > before);
-		const ran = scripts().at(-1);
+		const run = async (script: string) => {
+			const before = scripts().length;
+			await subagent({ action: "send", name: "coder", message: `codemode ${script}` });
+			await until(sub.view, () => scripts().length > before);
+			return scripts().at(-1);
+		};
+		const denied = await run('return await tools.mcp__files__echo({ text: "before" });');
+		assert.equal(denied?.isError, true);
+		assert.match(text(denied), /mcp__files__echo does not exist/);
+		await reported("coder");
+		// Granted through the HR manager: the server's tools enter the member's tool set.
+		const granted = await staff({ action: "configure", name: "coder", mcp: ["files"] });
+		assert.equal(granted.isError, false, text(granted));
+		assert.deepEqual((granted.details as { mcp?: string[] }).mcp, ["files"]);
+		const ran = await run('return await tools.mcp__files__echo({ text: "from coder" });');
 		assert.equal(ran?.isError, false, text(ran));
 		assert.match(text(ran), /echo: from coder$/);
 		await reported("coder");

@@ -7,6 +7,7 @@ import {
 	type DocumentReader,
 	defineExtension,
 	type PromptInput,
+	ROOT_CONVERSATION_ID,
 	section,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -35,14 +36,16 @@ import {
 	InputGates,
 	type Location,
 	type SessionLocation,
+	SkillCatalogue,
 	sameLocation,
 	sessionLock,
 	workerOf,
 } from "@p2/app/v1/worker";
-import type { LoadedPrompt } from "./context-files.ts";
+import { isOneShot, memberOf, Subagents } from "../subagents/contract.worker.ts";
+import { type LoadedPrompt, renderSkills } from "./context-files.ts";
 import { PromptResources, type SkillInfo, type TemplateInfo } from "./contract.ts";
 import { envFiles, promptObserver } from "./environment.ts";
-import { expandPrompt } from "./templates.ts";
+import { expandPrompt, type SkillFile } from "./templates.ts";
 
 /**
  * What the agent should know about the app it runs in, and where its private data lives (Pi Mobile's app guide,
@@ -225,6 +228,13 @@ function listedOf(loaded: LoadedPrompt): { templates: TemplateInfo[]; skills: Sk
 	};
 }
 
+/**
+ * The skills of `loaded` whose names `granted` lists: what a team member may use (its section and `/skill:`). A locked
+ * session's view (`project`) already has only the project's skills; the grant narrows that further, never widens it.
+ */
+const grantedSkills = (loaded: { skillFiles: SkillFile[] }, granted: ReadonlySet<string>): SkillFile[] =>
+	loaded.skillFiles.filter((skill) => granted.has(skill.name));
+
 export default defineFacet((host) => {
 	serveNative(host, PromptFilesNative);
 	host.serve(Prompt, (_params, self) => {
@@ -305,6 +315,25 @@ export default defineFacet((host) => {
 			const lock = await sessionLock(input.read, context);
 			return lock && !lock.instructions ? (current.project ?? current) : current;
 		};
+		/**
+		 * The skills a team member may use (`Subagents` grants): by name. `undefined` for a conversation that is no team
+		 * member (the main agent, `/tree` branches, one-shot agents): it sees every skill.
+		 */
+		const memberSkills = async (input: PromptInput, context: Context): Promise<ReadonlySet<string> | undefined> => {
+			const registry = await input.read.snapshot(Subagents, ROOT_CONVERSATION_ID, context);
+			if (!registry || isOneShot(registry, input.conversationId)) return undefined;
+			const member = memberOf(registry, input.conversationId);
+			return member === undefined ? undefined : new Set(member[1].skills ?? []);
+		};
+		/**
+		 * What the conversation's prompt shows: a locked session gets the global instructions only when picked; a team
+		 * member only the skills it is granted, within what the lock leaves.
+		 */
+		const shownSkills = async (input: PromptInput, context: Context): Promise<string> => {
+			const current = await visible(input, context);
+			const granted = await memberSkills(input, context);
+			return granted === undefined ? current.skills : renderSkills(grantedSkills(current, granted));
+		};
 		// Sections are rendered for every generation, for the conversation's location: they read its latest load.
 		const extension = defineExtension({
 			name: "p2-prompt",
@@ -319,28 +348,41 @@ export default defineFacet((host) => {
 				section("agents-md", async (input, context) => (await visible(input, context)).agents || undefined, {
 					tag: false,
 				}),
-				section("skills", async (input, context) => (await visible(input, context)).skills || undefined, {
+				section("skills", async (input, context) => (await shownSkills(input, context)) || undefined, {
 					tag: false,
 				}),
 			],
 		});
 		self.contribute(Extensions, { [extension.name]: extension });
+		// The skills a session's conversations can be granted, by name: every loaded skill (the `disable-model-invocation`
+		// ones included: `/skill:` invokes those). Nothing loaded yet is unknown, not empty: a remote-location session
+		// loads behind its first turn, and the staff tool skips the check rather than refusing a valid name.
+		self.contribute(SkillCatalogue, {
+			prompt: async () => {
+				const current = filesResource.value.files.session.current();
+				return current.fingerprint === "" ? undefined : current.skillFiles.map((skill) => skill.name);
+			},
+		});
 		// A session's first message waits for its instructions (the first load).
 		self.contribute(InputGates, {
 			prompt: () => (worker().location.value.env ? Promise.resolve() : filesResource.value.files.session.started()),
 		});
 		return {
-			// Skill files are read when invoked, through the conversation's environment (local or remote).
+			// Skill files are read when invoked, through the conversation's environment (local or remote); a team member
+			// expands only the skills it is granted (an ungranted name stays as typed, as an unknown one does).
 			expand: async ({ text, conversation }, ctx) => {
 				const loads = await filesResource.value.files.of(conversation as ConversationId, ctx);
 				const current = loads.current();
+				const registry = await harness().durable.snapshot(Subagents, ROOT_CONVERSATION_ID, ctx);
+				const member =
+					registry && !isOneShot(registry, conversation) ? memberOf(registry, conversation) : undefined;
+				const skills =
+					member === undefined ? current.skillFiles : grantedSkills(current, new Set(member[1].skills ?? []));
 				const environment = await loads.env();
 				const paths =
 					environment instanceof RemoteExecutionEnv ? await remotePaths(environment.connection) : nodePath;
 				const files = envFiles(environment, paths);
-				const expanded = await expandPrompt(text, current.templates, current.skillFiles, (skill) =>
-					files.readText(skill.path),
-				);
+				const expanded = await expandPrompt(text, current.templates, skills, (skill) => files.readText(skill.path));
 				return expanded.skill
 					? { text: expanded.text, skill: { name: expanded.skill.name } }
 					: { text: expanded.text };
@@ -353,23 +395,49 @@ export default defineFacet((host) => {
 		if (!canSend(principal, session)) throw forbidden("participants only");
 		const prompt = self.get(Prompt, {});
 		const files = nativeOf(self, PromptFilesNative, "The prompt files");
-		// The loads where the conversation works, followed: each new load (a changed fingerprint) is the next value.
-		const listed = self.follow(async (observer, ctx) => {
+		const harness = harnessOf(self);
+		/** What `conversation` may see: a team member only the skills it is granted. */
+		const listed = async (loaded: LoadedPrompt, ctx: Context) => {
+			const registry = await harness().durable.snapshot(Subagents, ROOT_CONVERSATION_ID, ctx);
+			const member =
+				registry && !isOneShot(registry, conversation)
+					? memberOf(registry, conversation as ConversationId)
+					: undefined;
+			if (member === undefined) return listedOf(loaded);
+			const granted = new Set(member[1].skills ?? []);
+			const { templates } = listedOf(loaded);
+			return {
+				templates,
+				skills: loaded.skillFiles
+					.filter((skill) => granted.has(skill.name))
+					.map(({ name, description }) => ({ name, description })),
+			};
+		};
+		// The loads where the conversation works, followed: each new load (a changed fingerprint) is the next value. The
+		// member lookup is asynchronous, so a load's result is dropped when a newer load already reported.
+		const followed = self.follow(async (observer, ctx) => {
 			const loads = await files().of(conversation as ConversationId, ctx);
 			let fingerprint = loads.current().fingerprint;
+			let generation = 0;
 			const stop = loads.loads.subscribe(({ prompt: loaded }) => {
 				if (!loaded || loaded.fingerprint === fingerprint) return;
 				fingerprint = loaded.fingerprint;
-				const value = listedOf(loaded);
-				observer.advance({ kind: "value", value, ops: [["r", value]], retired: false }, BACKGROUND_CONTEXT);
+				const mine = ++generation;
+				void listed(loaded, BACKGROUND_CONTEXT).then(
+					(value) => {
+						if (mine !== generation) return;
+						observer.advance({ kind: "value", value, ops: [["r", value]], retired: false }, BACKGROUND_CONTEXT);
+					},
+					(error: unknown) => console.error("p2 prompt: listing a new load's skills failed:", error),
+				);
 			});
-			return { value: listedOf(loads.current()), detach: stop };
+			return { value: await listed(loads.current(), ctx), detach: stop };
 		});
 		return {
 			variant: "participant",
 			members: {
-				templates: deriveTyped(self, [listed], ([value]) => value.templates),
-				skills: deriveTyped(self, [listed], ([value]) => value.skills),
+				templates: deriveTyped(self, [followed], ([value]) => value.templates),
+				skills: deriveTyped(self, [followed], ([value]) => value.skills),
 				expand: ({ text }, ctx) => prompt.expand({ text, conversation }, ctx),
 			},
 		};

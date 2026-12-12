@@ -62,6 +62,28 @@ function escapeXml(text: string): string {
 }
 
 /**
+ * The `skills` section for `visible`: nothing without skills, else each skill's name, description and location (pi's
+ * `<available_skills>`). A team member gets the same block over only the skills it is granted. Skills with
+ * `disable-model-invocation` are left out (as in pi: `/skill:` still invokes them).
+ */
+export function renderSkills(
+	visible: readonly Pick<SkillFile, "name" | "description" | "path" | "disabled">[],
+): string {
+	const listed = visible.filter((skill) => !skill.disabled);
+	if (listed.length === 0) return "";
+	return [
+		"Use the read tool to load a skill's file when the task matches its description.",
+		"Resolve relative paths against the skill's directory.",
+		"<available_skills>",
+		...listed.map(
+			(skill) =>
+				`<skill><name>${escapeXml(skill.name)}</name><description>${escapeXml(skill.description)}</description><location>${escapeXml(skill.path)}</location></skill>`,
+		),
+		"</available_skills>",
+	].join("\n");
+}
+
+/**
  * pi's discovery (coding-agent core/skills.ts `loadSkillsFromDir`): a directory holding `SKILL.md` is one skill and is
  * not searched further; otherwise `.md` files directly in the skills root are skills, and subdirectories are searched
  * for `SKILL.md`. Hidden entries and `node_modules` are skipped. Unlike pi, symbolic links are not followed (the watch
@@ -180,24 +202,13 @@ export async function loadPromptResources(
 				.filter((entry) => all || !entry.global)
 				.map((entry) => entry.text)
 				.join("\n\n"),
-			skills:
-				visible.length === 0
-					? ""
-					: [
-							"Use the read tool to load a skill's file when the task matches its description.",
-							"Resolve relative paths against the skill's directory.",
-							"<available_skills>",
-							...visible.map(
-								(skill) =>
-									`<skill><name>${escapeXml(skill.name)}</name><description>${escapeXml(skill.description)}</description><location>${escapeXml(skill.path)}</location></skill>`,
-							),
-							"</available_skills>",
-						].join("\n"),
-			skillFiles: kept.map(({ name, description, path }) => ({
+			skills: renderSkills(visible),
+			skillFiles: kept.map(({ name, description, path, disabled }) => ({
 				name,
 				description,
 				path,
 				baseDir: files.paths.dirname(path),
+				disabled,
 			})),
 			templates: templates.filter((template) => all || template.source !== "global"),
 		};

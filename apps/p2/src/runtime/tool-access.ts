@@ -25,7 +25,15 @@ export type ToolAccess = {
 	 * tools by the sandbox), `never`, or only when the owner picked the capability.
 	 */
 	readonly locked?: "pass" | "never" | LockCapability;
+	/**
+	 * The MCP server this tool is one of, as the MCP plugin registers it: a team member gets an owner server's tools only
+	 * when its grants name the server (the subagents plugin filters by it); project servers are never filtered.
+	 */
+	readonly mcp?: McpServerOf;
 };
+
+/** Where an MCP tool comes from: its server's name and whether the owner's configuration or a project's names it. */
+export type McpServerOf = { readonly server: string; readonly source: "owner" | "project" };
 
 /** A tool as p2 plugins contribute it: a Durable tool with its requirements. */
 export type P2Tool<TParameters extends object = object, TDetails extends JsonValue = JsonValue> = ToolRegistration<

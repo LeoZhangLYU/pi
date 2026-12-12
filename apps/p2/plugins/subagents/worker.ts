@@ -25,9 +25,13 @@ import {
 	HarnessNative,
 	harnessOf,
 	locateConversation,
+	McpCatalogue,
+	McpTools,
+	MemberGrants,
 	mainConversation,
 	ReadOnlyConversations,
 	resolveDirectory,
+	SkillCatalogue,
 	toolsByName,
 	WorkerStarts,
 	workerOf,
@@ -37,12 +41,14 @@ import {
 	calledByModel,
 	DelegationStopped,
 	MemberRecordsRemoved,
+	memberOf,
+	oneShotMember,
 	Subagents as Registry,
 	roleOf,
 } from "./contract.worker.ts";
 import { teamFiles } from "./files.ts";
-import { createTeamExtension, ensureHrManager, type TeamDeps, teamPromptExtension } from "./member-tools.ts";
-import { memberOf, stoppedNotices } from "./team.ts";
+import { createTeamExtension, ensureHrManager, mcpGrant, type TeamDeps, teamPromptExtension } from "./member-tools.ts";
+import { stoppedNotices } from "./team.ts";
 import {
 	bindPurge,
 	bindRemovedHandlers,
@@ -127,6 +133,17 @@ export default defineFacet((host, self) => {
 			own: ownLocation,
 		} satisfies ConversationPlacement,
 	});
+	// Who answers to a member, for the base (a member's file tools stay out of p2's private data): the registry's members,
+	// and the members whose scripts run one-shot agents (a one-shot keeps its member's boundaries). Contributed by this
+	// facet; absent without the plugin, no conversation is a member.
+	self.contribute(MemberGrants, {
+		subagents: async (read, conversationId, context) => {
+			if (!read) return undefined;
+			const registry = await read.snapshot(Registry, ROOT_CONVERSATION_ID, context);
+			if (!registry) return undefined;
+			return memberOf(registry, conversationId)?.[0] ?? oneShotMember(registry, conversationId);
+		},
+	});
 	contribute(host, "p2.subagent-tools", (self) => {
 		const harness = harnessOf(self);
 		const worker = workerOf(self);
@@ -134,6 +151,9 @@ export default defineFacet((host, self) => {
 		const harnessValue = self.registry(HarnessNative);
 		const config = self.registry(HarnessConfig);
 		const feed = self.get(Subagents, {});
+		const skills = self.registry(SkillCatalogue);
+		const servers = self.registry(McpCatalogue);
+		const tools = self.registry(McpTools);
 		// Durable phases capture their tool registration, while model choices come from the live model observer.
 		const models = new Proxy({} as Models, {
 			get: (_target, key) => {
@@ -156,6 +176,21 @@ export default defineFacet((host, self) => {
 			},
 			access,
 			files,
+			// Grants are checked against the plugins that know the names: the prompt plugin's loaded skills, the MCP
+			// plugin's owner servers and their tools. Without those plugins the catalogue is undefined (no check) and
+			// no server's tools resolve (a member keeps nothing of MCP).
+			skills: async (context) => {
+				for (const catalogue of skills.value.values()) return await catalogue(context);
+				return undefined;
+			},
+			mcpServers: async (context) => {
+				for (const catalogue of servers.value.values()) return await catalogue(context);
+				return undefined;
+			},
+			mcpTools: async (server, context) => {
+				for (const lookup of tools.value.values()) return await lookup(server, context);
+				return undefined;
+			},
 			// Members start from the main agent's model, thinking level and tools, whoever hires or configures them.
 			main: async (context) => {
 				const durable = harness().durable;
@@ -185,7 +220,13 @@ export default defineFacet((host, self) => {
 					.sort(),
 		);
 		self.on(scriptTools, async ({ value }, ctx) => {
-			await enableScriptTools(harness().durable, value, ctx);
+			await enableScriptTools(
+				harness().durable,
+				value,
+				access(),
+				(agent, context) => mcpGrant(agent.mcp ?? [], team, context),
+				ctx,
+			);
 		});
 		// The stop flow tells the hooks which work it stopped; the HR manager's flow reads them here (a Harness task has no
 		// access to Chord registries).

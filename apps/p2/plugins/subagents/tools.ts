@@ -35,6 +35,7 @@ import {
 	type DelegationStoppedHandler,
 	InheritedLocation,
 	type MemberRecordsRemovedHandler,
+	mcpPermits,
 	type Role,
 	roleOf,
 	type StopNotice,
@@ -963,6 +964,9 @@ export type SubagentDetails = {
 	role?: Role;
 	/** A team executor's manager. */
 	manager?: string;
+	/** Its grants: skill names (`skills`) and owner MCP server names (`mcp`). */
+	skills?: string[];
+	mcp?: string[];
 	/** The delegation a hire or send opened. */
 	delegation?: number;
 	/**
@@ -997,6 +1001,8 @@ export const memberDetails = (agent: Subagent): Partial<SubagentDetails> => ({
 	model: agent.model,
 	thinkingLevel: agent.thinkingLevel,
 	tools: [...agent.tools],
+	skills: [...(agent.skills ?? [])],
+	mcp: [...(agent.mcp ?? [])],
 	role: roleOf(agent),
 	...(agent.manager === undefined ? {} : { manager: agent.manager }),
 	...locationDetails(agent.location),
@@ -1150,25 +1156,36 @@ export const agentTools = (choice: ToolChoice) => ({ tools: choice.tools, modelT
  * Adds the tools behind code mode installed now (`names`) to every subagent with code mode, by name: MCP tools come and
  * go with their servers, so the names written at spawn go stale. It runs between scripts, not inside one: a script's
  * call resolves the agent once, at its start. A name whose tool goes away is ignored by Durable and works again when it
- * returns, so none is removed.
+ * returns, so such a name stays; a member's MCP grants (`allowedFor`) leave un-granted owner servers' tools out (project
+ * servers' are never filtered), the ones `names` lacks and the ones already stored alike (a member from before the
+ * grants, or one whose servers' tool lists changed), and `configure` re-writes the exact tool array when grants change.
  */
 export async function enableScriptTools(
 	harness: Pick<Harness, "snapshot" | "commit">,
 	names: readonly string[],
+	access: ReadonlyMap<string, P2Tool>,
+	allowedFor: (agent: Subagent, context: Context) => Promise<ReadonlySet<string>>,
 	context: Context,
 ): Promise<void> {
 	const registry = await harness.snapshot(Subagents, ROOT_CONVERSATION_ID, context);
-	const lacking: ConversationId[] = [];
+	const rewrites = new Map<ConversationId, { allowed: ReadonlySet<string>; granted: readonly string[] }>();
 	for (const agent of Object.values(registry?.agents ?? {})) {
 		if (!agent.tools.includes(CODEMODE_TOOL)) continue;
+		const allowed = await allowedFor(agent, context);
+		const granted = names.filter((name) => mcpPermits(access, name, allowed));
 		const enabled = (await harness.snapshot(AgentDoc, agent.conversationId, context))?.tools;
-		if (Array.isArray(enabled) && names.some((name) => !enabled.includes(name))) lacking.push(agent.conversationId);
+		if (!Array.isArray(enabled)) continue;
+		const kept = enabled.filter((name) => mcpPermits(access, name, allowed));
+		if (kept.length !== enabled.length || granted.some((name) => !enabled.includes(name)))
+			rewrites.set(agent.conversationId, { allowed, granted });
 	}
-	if (lacking.length === 0) return;
+	if (rewrites.size === 0) return;
 	await harness.commit(async (tx) => {
-		for (const conversationId of lacking) {
+		for (const [conversationId, { allowed, granted }] of rewrites) {
 			const state = await tx.doc(AgentDoc, conversationId);
-			if (Array.isArray(state.tools)) state.tools = [...new Set([...state.tools, ...names])];
+			if (!Array.isArray(state.tools)) continue;
+			const kept = state.tools.filter((name) => mcpPermits(access, name, allowed));
+			state.tools = [...new Set([...kept, ...granted])];
 		}
 	}, context);
 }
