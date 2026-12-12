@@ -1,6 +1,6 @@
 ---
 name: p2-release
-description: Deploy p2 (apps/p2) to its host: cut an immutable release, switch current, restart, health-check, roll back. Use when deploying, rolling back, or inspecting p2's server releases.
+description: "Deploy p2 (apps/p2) to its host: cut an immutable release, switch current, restart, health-check, roll back. Use when deploying, rolling back, or inspecting p2's server releases."
 ---
 
 # Deploying p2 to its host
