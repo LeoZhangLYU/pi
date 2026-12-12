@@ -176,9 +176,32 @@ async function scanReplies(
 	return { ...(last ? { last } : {}) };
 }
 
-/** The latest completed ("stop") answer with text of a conversation. */
-export async function latestAnswer(api: ToolExecutionApi, conversationId: ConversationId, context: Context) {
-	return (await api.commit((tx) => scanReplies(tx, conversationId), context)).answer?.text;
+/**
+ * The latest completed ("stop") answer of a member's conversation, claimed for `reader`: the answer entry is marked as
+ * reported to that conversation, the key the reporter and the settle check before they send an answer as a message, so
+ * an `answer` hands a conversation what it was not told yet instead of a second copy. The text enters the tool's output
+ * before the claim, so a call cut off between the two still shows the answer in its interruption result.
+ */
+export async function claimAnswer(
+	api: ToolExecutionApi,
+	reader: ConversationId,
+	member: { readonly name: string; readonly conversationId: ConversationId },
+	context: Context,
+): Promise<{ readonly id: EntryId; readonly text: string } | undefined> {
+	const { answer } = await api.commit((tx) => scanReplies(tx, member.conversationId), context);
+	if (answer === undefined) return undefined;
+	api.output(answer.text);
+	await api.commit(async (tx) => {
+		const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
+		const agent = Object.hasOwn(state.agents, member.name) ? state.agents[member.name] : undefined;
+		if (agent !== undefined) {
+			const key = `${answer.id}:${reader}`;
+			if (agent.reportedTo === undefined) agent.reportedTo = [];
+			if (!agent.reportedTo.includes(key)) agent.reportedTo.push(key);
+			if (!agent.reported.includes(answer.id)) agent.reported.push(answer.id);
+		}
+	}, context);
+	return answer;
 }
 
 // Delivers one message, waits for the answer, then reports it to the conversation that sent the message
@@ -354,7 +377,8 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 				const end: End = { status: "done", result: text };
 				// Several messages can end in one answer: it is reported once per conversation that gave the work (two
 				// branches giving work that one run answers both hear of it). A registry without keys keeps the old rule.
-				const key = `${settled.answer}:${reporter.input.parent ?? "main"}`;
+				// A checkpoint without `parent` falls back to the main conversation, keyed as `answer` keys it.
+				const key = `${settled.answer}:${reporter.input.parent ?? ROOT_CONVERSATION_ID}`;
 				const already =
 					agent?.reportedTo === undefined
 						? agent.reported.includes(settled.answer)
@@ -418,7 +442,8 @@ type SettleState = { phase: "check"; round: number; stuck: number } | { phase: "
  * `waiting`) while the executors it gave work to may still be working: this task, at most one per manager, watches until
  * the manager is idle with nothing queued and none of the work it gave out or was newly given is open, then ends the
  * waiting delegations with the answer each got and reports every answer once per conversation that gave work, oldest
- * first. It ends when the team is not done yet: the delegations' next change creates it again (`ensureSettle`).
+ * first, unless that conversation took the answer with `answer` meanwhile. It ends when the team is not done yet: the
+ * delegations' next change creates it again (`ensureSettle`).
  */
 export const Settle = defineTask<{ manager: string }, SettleState, null>({
 	name: "p2.team-settle",
@@ -512,14 +537,28 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 				}
 				const now = runtime.now();
 				const reports: SettleReport[] = [];
+				// A registry without keys keeps the old rule: an answer listed there before this settle ran was reported
+				// everywhere already. Read once, before the loop: the pushes below mark this settle's own answers, which
+				// every parent still has to hear this time.
+				const reportedBefore = new Set(agent.reported);
 				for (const item of settled) {
-					if (!item.failed && item.answerId !== undefined && !agent.reported.includes(item.answerId))
-						agent.reported.push(item.answerId);
+					const answerId = item.failed ? undefined : item.answerId;
+					const takenEverywhere =
+						answerId !== undefined && agent.reportedTo === undefined && reportedBefore.has(answerId);
+					if (answerId !== undefined && !agent.reported.includes(answerId)) agent.reported.push(answerId);
 					const parents = new Set<ConversationId>();
 					for (const each of item.group) {
 						endDelegation(state, each.id, item.failed ? "failed" : "done", now, item.text);
 						if (parents.has(each.parent)) continue;
 						parents.add(each.parent);
+						// The parent took this answer with `answer` already: report it there no second time.
+						let taken = takenEverywhere;
+						if (!taken && answerId !== undefined) {
+							const key = `${answerId}:${each.parent}`;
+							taken = agent.reportedTo?.includes(key) === true;
+							if (!taken) agent.reportedTo?.push(key);
+						}
+						if (taken) continue;
 						reports.push({
 							parent: each.parent,
 							intent: item.failed ? "failed" : "answered",
@@ -1221,7 +1260,7 @@ const teamTool: P2Tool = defineP2Tool({
 		},
 		{ open: true },
 	),
-	// A send is admitted once per call (its request ID); list and answer only read.
+	// A send is admitted once per call (its request ID); list reads, and a rerun repeats an answer's claim idempotently.
 	replay: "safe",
 	deferred: true,
 	scope: "subagent",
@@ -1251,11 +1290,16 @@ const teamTool: P2Tool = defineP2Tool({
 			return reply(lines.length ? lines.join("\n") : "No one to message but whoever gave you work.");
 		}
 		if (args.action === "answer") {
-			const contact = contacts.find(([name]) => name === args.name)?.[1];
+			const contact = contacts.find(([name]) => name === args.name);
 			if (!contact)
 				return reply(`${args.name ?? "(none)"} is not one of your contacts.`, { refused: { contact: true } }, true);
-			const answer = await latestAnswer(api, contact.conversationId, context);
-			return reply(answer ?? `${args.name} has not answered yet.`);
+			const answer = await claimAnswer(
+				api,
+				api.conversationId,
+				{ name: contact[0], conversationId: contact[1].conversationId },
+				context,
+			);
+			return reply(answer?.text ?? `${args.name} has not answered yet.`);
 		}
 		if (!args.to) return reply('send needs to ("parent" or a contact\'s name).', {}, true);
 		if (!args.message?.trim()) return reply("send needs a message.", {}, true);

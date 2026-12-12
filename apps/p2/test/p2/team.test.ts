@@ -212,6 +212,42 @@ describe("the team (fake provider)", () => {
 		assert.ok(!(await status()).includes("Open work:"));
 	});
 
+	it("does not report an answer the main agent took with subagent answer", async () => {
+		const mark = newest(chat.view.value);
+		await sendTo("lead", `delegates ${JSON.stringify([{ action: "send", name: "exec-1", message: "slow-tool" }])}`);
+		// The manager has answered and its executor still works: the settle has not reported yet, and the main agent
+		// takes the answer itself, as `answer` is for when a report did not arrive.
+		let roster = await status();
+		for (let attempt = 0; attempt < 30 && !roster.includes("waiting for its team"); attempt++) {
+			await sleep(300);
+			roster = await status();
+		}
+		assert.match(roster, /main → lead: waiting for its team/);
+		await chat.send(
+			{ text: `subagent ${JSON.stringify({ action: "answer", name: "lead" })}`, requestId: `team-${++serial}` },
+			BACKGROUND_CONTEXT,
+		);
+		const answered = (view: ConversationView | null | undefined) =>
+			resultsSince(view, "subagent", mark).filter(
+				(each) => (each.details as { action?: string }).action === "answer",
+			);
+		const view = await until(chat.view, (value) => answered(value).length > 0);
+		assert.ok(text(answered(view).at(-1)).startsWith("Echo: delegates"), text(answered(view).at(-1)));
+		// Its team ends and the settle runs: it ends the delegation but sends no second copy of the answer.
+		for (let attempt = 0; attempt < 60; attempt++) {
+			const current = await status();
+			if (!current.includes("waiting for its team") && !current.includes("Open work:")) break;
+			await sleep(500);
+		}
+		await sleep(2_000);
+		const settledRoster = await status();
+		assert.ok(
+			!settledRoster.includes("waiting for its team") && !settledRoster.includes("Open work:"),
+			settledRoster,
+		);
+		assert.deepEqual(reportTexts(chat.view.value, "lead", mark), []);
+	});
+
 	it("lets an executor message only its manager and its team", async () => {
 		const first = member("exec-1");
 		const sub = await holdIn(fixture.browser(), Chat, { session, conversation: first.conversationId }, "participant");

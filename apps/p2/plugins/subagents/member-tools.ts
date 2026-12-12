@@ -57,8 +57,8 @@ import {
 	Anchor,
 	agentTools,
 	BACKGROUND,
+	claimAnswer,
 	Delete,
-	latestAnswer,
 	memberDetails,
 	placementRefusal,
 	placeTarget,
@@ -207,12 +207,12 @@ const stoppedText = (result: StopResult): string =>
 
 /** Text of a member's latest answer, for the answer actions. */
 async function answerText(api: ToolExecutionApi, name: string, agent: Subagent, context: Context): Promise<string> {
-	const answer = await latestAnswer(api, agent.conversationId, context);
+	const answer = await claimAnswer(api, api.conversationId, { name, conversationId: agent.conversationId }, context);
 	const busy = (await api.snapshot(LiveDoc, agent.conversationId, context))?.run !== undefined;
 	const state = busy ? `${name} is still working.` : "";
 	return answer === undefined
 		? `${name} has not answered yet.${state ? ` ${state}` : ""}`
-		: `${state ? `${state} Its latest answer:\n\n` : ""}${answer}`;
+		: `${state ? `${state} Its latest answer:\n\n` : ""}${answer.text}`;
 }
 
 /** The tools the HR manager gets from the main agent's: looking at environments and directories, nothing to work with. */

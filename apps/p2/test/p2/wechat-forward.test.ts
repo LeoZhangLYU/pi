@@ -13,11 +13,8 @@ import { ModelConfig } from "../../plugins/models/contract.ts";
 import { Scheduler } from "../../plugins/schedule/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
 import { Subagents } from "../../plugins/subagents/contract.ts";
-import { Weixin } from "../../plugins/wechat/contract.ts";
+import { WECHAT_SESSION_ID, Weixin } from "../../plugins/wechat/contract.ts";
 import { type Fixture, hire, holdIn, poll, startFixture, textsOf, until } from "./helpers.ts";
-
-/** The bot's fixed session ID (plugins/wechat/server.ts's `WECHAT_SESSION_ID`, not exported). */
-const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
 
 /** A JSON response as the fake backend sends it. */
 const json = (value: unknown): Response =>
@@ -26,6 +23,23 @@ const json = (value: unknown): Response =>
 /** Whether the conversation has no run going. */
 const idle = (view: ConversationView | null | undefined): boolean =>
 	(view?.docs["pi.live"] as { run?: unknown } | undefined)?.run === undefined;
+
+/** The system sections in effect: the latest value of each, replayed from `pi.system` entries. */
+function sections(view: ConversationView | null | undefined): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const entry of view?.entries ?? []) {
+		for (const message of entry.model ?? []) {
+			if (message.role !== "system" || !("sections" in message)) continue;
+			for (const [key, value] of Object.entries(
+				(message as { sections?: Record<string, string | null> }).sections ?? {},
+			)) {
+				if (value === null) delete result[key];
+				else result[key] = value;
+			}
+		}
+	}
+	return result;
+}
 
 describe("wechat answer forwarding (fake provider)", () => {
 	let fixture: Fixture;
@@ -139,6 +153,10 @@ describe("wechat answer forwarding (fake provider)", () => {
 			"the inbound answer forwarded",
 		);
 
+		// The bot session's main agent is told its answers go to the owner's WeChat; no other session gets that section.
+		const told = await until(chat.view, (value) => Boolean(sections(value)["wechat-bot"]));
+		assert.match(sections(told)["wechat-bot"] ?? "", /owner's WeChat/);
+
 		// The stranger's message was neither forwarded into the bot's conversation nor used as the reply context, and
 		// neither was the message that named no sender.
 		const view = await until(chat.view, (value) => Boolean(value));
@@ -197,6 +215,18 @@ describe("wechat answer forwarding (fake provider)", () => {
 			"the task's report forwarded",
 		);
 		assert.equal(inbound, 1);
+
+		// The guide is the main conversation's only: the manager hired in the bot session, a team member, is not told.
+		const lead = children.children.value![WECHAT_SESSION_ID]?.find((each) => each.name === "lead");
+		assert.ok(lead);
+		const leadChat = await holdIn(
+			app,
+			Chat,
+			{ session: WECHAT_SESSION_ID, conversation: lead.conversationId },
+			"participant",
+		);
+		const leadView = await until(leadChat.view, (value) => Boolean(sections(value).app));
+		assert.equal(sections(leadView)["wechat-bot"], undefined);
 
 		// Across several watch rounds no answer is posted again.
 		await until(chat.view, idle, 30_000);

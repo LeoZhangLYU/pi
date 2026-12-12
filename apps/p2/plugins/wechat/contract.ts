@@ -17,6 +17,12 @@ import {
 	ThinkingLevelSchema,
 } from "@p2/app/v1";
 
+/**
+ * The bot's own conversation, made once and reused: a fixed UUID-shaped ID keeps it the same one across restarts. Its
+ * main conversation is the owner's channel: every completed answer there is sent to the owner's WeChat.
+ */
+export const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
+
 /** Where the login stands; `need-pin` waits for the number Weixin shows on the phone. */
 export const WeixinStatusSchema = oneOf(["signed-out", "waiting-scan", "scaned", "need-pin", "connected", "error"]);
 

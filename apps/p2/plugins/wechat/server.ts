@@ -20,6 +20,7 @@ import {
 	ModelResources,
 	PeerConversation,
 	StatusStore,
+	WECHAT_SESSION_ID,
 	Weixin,
 	WeixinService,
 	type WeixinState,
@@ -104,10 +105,6 @@ export default defineFacet((host) => {
 			let awaitingAnswer = false;
 			/** When that message was admitted; past `ANSWER_WAIT_MS` the watch stops reading even without an answer. */
 			let sentAt = 0;
-
-			/** The bot's own conversation, made once and reused: a fixed ID keeps it stable across restarts. */
-			// A fixed UUID-shaped ID so the bot's conversation is the same one across restarts.
-			const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
 
 			/** The session the bot talks in, created on first use (the server knows every session's row). */
 			/** The owner's default model from the live resources; undefined before the configuration has been read. */

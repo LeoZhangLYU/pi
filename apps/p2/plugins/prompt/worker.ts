@@ -34,6 +34,7 @@ import {
 	Extensions,
 	harnessOf,
 	InputGates,
+	isTopLevel,
 	type Location,
 	type SessionLocation,
 	SkillCatalogue,
@@ -42,6 +43,7 @@ import {
 	workerOf,
 } from "@p2/app/v1/worker";
 import { isOneShot, memberOf, Subagents } from "../subagents/contract.worker.ts";
+import { WECHAT_SESSION_ID } from "../wechat/contract.ts";
 import { type LoadedPrompt, renderSkills } from "./context-files.ts";
 import { PromptResources, type SkillInfo, type TemplateInfo } from "./contract.ts";
 import { envFiles, promptObserver } from "./environment.ts";
@@ -235,6 +237,17 @@ function listedOf(loaded: LoadedPrompt): { templates: TemplateInfo[]; skills: Sk
 const grantedSkills = (loaded: { skillFiles: SkillFile[] }, granted: ReadonlySet<string>): SkillFile[] =>
 	loaded.skillFiles.filter((skill) => granted.has(skill.name));
 
+/**
+ * What the WeChat bot session's main agent must know about the channel: the bot forwards every answer it writes with
+ * text to the owner's WeChat, so a turn that only processes team messages has to end without text.
+ */
+const WECHAT_BOT_GUIDE = [
+	"This conversation is the owner's WeChat: the bot sends every non-empty answer you write here to the owner's WeChat automatically.",
+	"- Answer with no text when a turn has nothing the owner needs (a team message you are just processing): an empty answer is not sent. Never write acknowledgements, receipts, or notes about duplicate deliveries.",
+	"- Write a result for the owner once, as the final answer of that work; do not repeat it in later answers.",
+	"- Do not poll members' answers with subagent answer: they arrive as messages. Use it only when a report did not arrive.",
+].join("\n");
+
 export default defineFacet((host) => {
 	serveNative(host, PromptFilesNative);
 	host.serve(Prompt, (_params, self) => {
@@ -344,6 +357,12 @@ export default defineFacet((host) => {
 						worker().init.dataDir,
 						(await harness().environments.locate(input.conversationId, context, input.read)).env,
 					),
+				),
+				section("wechat-bot", async (input, context) =>
+					worker().init.values.session.id === WECHAT_SESSION_ID &&
+					(await isTopLevel(input.read, input.conversationId, context))
+						? WECHAT_BOT_GUIDE
+						: undefined,
 				),
 				section("agents-md", async (input, context) => (await visible(input, context)).agents || undefined, {
 					tag: false,
