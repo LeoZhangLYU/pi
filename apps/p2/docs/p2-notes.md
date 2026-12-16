@@ -21,7 +21,8 @@ P2_FAKE=1 npm start          # http://127.0.0.1:8788, data in ~/.pi/p2
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `P2_DATA_DIR` | `~/.pi/p2` | data directory: `catalog.sqlite`, `server/` and `sessions/<id>/` (see **Host stores and files**), `settings.json`, `models.json`, `envs.json`, `projects.json`, `mcp.json`, `mcp-auth.json`, `auth.json`, `radius.json`, `forwards.json`, `owner-account.json` |
+| `P2_DATA_DIR` | `~/.pi/p2` | data directory: `catalog.sqlite`, `telemetry.sqlite`, `server/` and `sessions/<id>/` (see **Host stores and files**), `settings.json`, `models.json`, `envs.json`, `projects.json`, `mcp.json`, `mcp-auth.json`, `auth.json`, `radius.json`, `forwards.json`, `owner-account.json` |
+| `P2_TELEMETRY` | on | `off`: record no telemetry (the server opens no `telemetry.sqlite` and serves no worker ingest object, session workers keep no recorder; they inherit the server's value) |
 | `PORT` | `8788` | listen port (loopback only), so p2 never collides with pi-mobile on 8787 |
 | `P2_USERNAME` | `owner` | owner account username; read only when `P2_PASSWORD` bootstraps a missing account |
 | `P2_PASSWORD` | unset | creates `<P2_DATA_DIR>/owner-account.json` when none exists; ignored once the account exists (unset it after the first start) |
@@ -231,6 +232,14 @@ p2 runs on Chord v2 (`packages/chord`, `docs/design.md` there); the port's notes
   yet (the artifact picker and transcript cards are on an open session's worker); a session row's file counts or a
   drive of an idle session could. A data directory in the older layout (`server.sqlite`, `sessions/<id>.sqlite`,
   `artifacts/`, `downloads/`) is refused at start: `npm run migrate-data` moves it (below).
+  Telemetry (`src/runtime/telemetry.ts`): `<data>/telemetry.sqlite` (Chord's telemetry store, 0600) is the one place
+  spans and metrics are written. The server records its own work into it (`createHost({ telemetry })`) and serves
+  Chord's worker telemetry object (`chord.telemetry`, `telemetryIngestFacet`); each session worker records in memory
+  (`TelemetryRecorder`) and sends its batches over its link (`sendWorkerTelemetry`, every second and on close), the
+  server stamping each worker span `chord.host: session|<id>`. The session's Durable Harness sends its submission and
+  phase spans and the provider requests under them to the same recorder. Reads are read-only
+  (`openTelemetryStore` from `@earendil-works/chord/telemetry-sqlite/node`, while writers run or after). `P2_TELEMETRY=off`
+  turns all of it off.
 - **Migration** (`npm run migrate-data -- [--dry-run] [--data <dir>]`, `scripts/migrate-data.ts`): offline (refused
   while a server holds the data directory's lock, which it takes). The server's store is copied to `server/store.sqlite`
   and verified (equal exports); each session is built in `sessions/.<id>.migrating/` from a copy of its old store:
@@ -660,6 +669,39 @@ Settings sheet's entry list.
   and `reset`. A blocking compaction failure that ended the run shows once (its compaction notice). p2 no longer
   writes `app.model-error` entries (they projected unanswered inputs before Durable had `runFailure`); stored ones
   still render.
+- **Model failure notices and WeChat forwarding**: Durable reports a generation's failed run once, after its terminal
+  commit, as `run_failed` with `reason` `model_error` or `no_model` (interrupted and restart-limit runs keep
+  `task_interrupted`; `turn_limit`, `nothing_to_answer`, `aborted`, `reset`, `faulted` and `orphaned` are not
+  `run_failed`). p2's worker logs it as one line `p2 worker: durable run failed: <reason>: <single-line error>`
+  (newlines collapsed, text bounded to 500 characters), and the session-worker stderr filter never drops that line for
+  containing `aborted:`; every other report keeps the `durable: <kind>:` line. Notices keep one slot per session
+  source (a newer failure replaces the shown notice; every failure keeps its log line), so the page shows the latest
+  failure per session. The WeChat bot gets failures too: `PeerConversation` v4 `answer` carries
+  `failure: { reason, text, taskId }` while the main conversation's newest run failed without an answer (every reason
+  except `aborted` and `reset`; `text` is the detail, else the reason; v3 pages/workers bind through `accepts` and
+  never see the field). The bot sends `运行失败（<reason>）：<text>` once per `taskId` (recorded in memory; its
+  baseline marks an existing failure as seen so a restart does not resend it; a failed send retries a few rounds, then
+  skips it). Known gaps: Durable keeps only the newest `pi.live.runFailure`, so a failure overwritten by a newer run
+  before the watch reads it is not sent; the web notice is still only the latest per session.
+  `test/p2` coverage: `worker-notices.test.ts`, `peer-failure.test.ts`, `wechat-failure.test.ts`,
+  `subagent-failure.test.ts`.
+- **WeChat answer watch** (`plugins/wechat/server.ts`, the gate in `plugins/wechat/watch-gate.ts`): each round forwards
+  the bot session's completed answers and run failures. A round reads only while the session's worker runs and a wake is
+  held: the session is busy, a message awaits its answer (up to `ANSWER_WAIT_MS`), the previous round was busy or is due
+  a send retry, or the bot session's own status changed (only that session's entry is compared; other sessions' status
+  churn never wakes a read). A wake is consumed only by a round that read: a round that could not read for want of an
+  account, a bindable row or a running worker keeps it and reads once it can (a status move that lands while the worker
+  is stopped, or while a round is reading, waits for the next round), and a round that threw keeps it and retries next
+  round (at most `WatchGate.RETRY_LIMIT` failed rounds in a row, then it waits for the next status change and leaves an
+  owner notice).
+  One transient store/worker error therefore no longer closes the gate until the next WeChat message (the missed-answer
+  bug: previously the wake was cleared before the read and the error swallowed). Bot logs go to the logs source
+  `wechat` (`processLogs`: events for sent answers/run failures and forwarded batches, errors for skipped sends, failed
+  rounds, failed forwards and an answer watch that ended with an error), never `console.error`. Logout forgets the
+  pending answer wait with the rest of the account. The restart baseline is unchanged (at-most-once: the first read
+  takes the newest answer as the cursor), so an answer completed while the server was down is still skipped by design. `test/p2` coverage:
+  `wechat-watch-gate.test.ts` (the gate's wake/retry semantics), `wechat-schedule.test.ts` (a scheduled task's answer
+  forwarded with no inbound message), `wechat-forward.test.ts`, `wechat-failure.test.ts`, `wechat-watch-idle.test.ts`.
 - **Sheet swipe** (`src/web/sheet-swipe.ts`, phones only, below 700px where sheets are bottom sheets): a downward
   drag on a sheet's top edge (a grip above its header, and the header; both `touch-action: none`) always moves
   it with the finger and fades its scrim; release closes it on a downward fling (> 0.3 px/ms) or past 30% of its
@@ -941,6 +983,20 @@ Settings sheet's entry list.
   observer (`WorkerModels`). `startServer({ resources: { createModels } })` injects a fixture provider (tests).
   Edit `settings.json` as a file; valid changes hot-reload and in-flight requests keep their configuration.
   Set the default model and thinking level with **Make default for new sessions** in the model picker; there is no Settings editor UI.
+- **Custom providers and thinking signatures** (`plugins/models`, `plugins/login`): custom providers (models.json
+  entries without a matching built-in provider) are edited in the login sheet's provider form; each model takes
+  `| reasoning` for a thinking model, and an `anthropic-messages` provider takes a thinking-signature mode:
+  automatic (leave `compat.allowEmptySignature` unset), on (replay empty signatures) or off (convert unsigned
+  thinking to text). The form's update keeps unmanaged provider fields (headers, `allowedFallbackModels`, other
+  compat keys) and unmanaged fields of models with the same ID; a compat object it does not manage is kept, and
+  `compat` is deleted only when empty. `CustomProviders` is version 2 with `accepts` for v1 (v1 pages see providers
+  without `compat` and models without `reasoning`). Only the load-time default sets a value: `modelFromJson` gives
+  an `anthropic-messages` model whose parsed hostname is not `api.anthropic.com` `allowEmptySignature: true` when
+  unset (explicit `false` wins; built-in catalog providers are untouched; no provider-name matching).
+  `compat.allowCrossModelThinkingReplay` is a models.json-only field (not in the form, experimental, default off and
+  forced off on `api.anthropic.com`): it replays other models' thinking blocks without signatures, drops redacted
+  and empty thinking, and also implies empty-signature replay. Tests: `custom-providers.test.ts`,
+  `contract-versions.test.ts`.
 - **Devices** (`plugins/devices`): `npm run owner-link [base-url]` signs in as the local owner, calls the local-owner
   `GET /owner-token` (same-origin or no Fetch Metadata only), then prints a private `/owner#<token>` link. At startup the
   server prints a one-time token for this machine, to paste into the sign-in page (added to the log redactor; only
@@ -1126,6 +1182,10 @@ Settings sheet's entry list.
   manager's waiting delegations are ended by its settle task each with the answer it got, reported oldest first, one
   message per answer and conversation that gave work. `team send` steers only a member: a message to the main agent (or
   a branch) always queues, and its result says `steered: false` (`team-tool.test.ts` reads the submission's `whenBusy`).
+  A failed member's report carries the failure's detail (`settled.detail`: a trimmed non-empty string, else a bounded
+  JSON string up to 200 characters, else the reason; `no_model` settlements carry the missing model's name as detail),
+  and the manager's settle task reads `pi.live.runFailure`'s reason and detail before falling back to the last error
+  reply. Tests: `subagent-reporter.test.ts`, `subagent-failure.test.ts`.
   Members stay for the session (until deleted); `remember` appends to `Subagent.notes` (newest 20, 500 characters
   each, in `instructionsFor`) and `staff agents` reads or replaces a member's own AGENTS.md, which
   `teamPromptExtension` adds to its prompt as the `member-agents` section: the files live at

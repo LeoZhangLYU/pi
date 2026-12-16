@@ -3,9 +3,12 @@
 // IPC, and loads the worker facets the server shipped beside the core facet, which owns the session's Durable Harness
 // (its records in that store), and the kit's `Files` over the session's files.
 
+import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isChordError } from "@earendil-works/chord";
 import { filesFacet } from "@earendil-works/chord/app/files";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { sendWorkerTelemetry, TelemetryRecorder } from "@earendil-works/chord/telemetry-ingest";
 import { workerMain } from "@earendil-works/chord/workers/child";
 import { registerLazyBedrockProvider } from "@earendil-works/pi-ai/lazy-bedrock-provider";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
@@ -15,6 +18,7 @@ import { hostFiles, openHostStore, sessionDirectory } from "../runtime/host-dirs
 import { captureProcessLogs, processLogs } from "../runtime/logs.ts";
 import { HOST, SERVER } from "../runtime/principals.ts";
 import { follow } from "../runtime/refs.ts";
+import { telemetryEnabled } from "../runtime/telemetry.ts";
 import {
 	HarnessHost,
 	HarnessNative,
@@ -34,6 +38,12 @@ configureFetch();
 registerLazyOAuthFlows();
 registerLazyBedrockProvider();
 
+/** How many spans and metric series a worker keeps in memory between sends (the app kit's worker queue). */
+const TELEMETRY_QUEUE = 10_000;
+
+/** How often a worker sends its telemetry to the server, and how long its close waits for the last batch. */
+const TELEMETRY_SEND_MS = 1_000;
+
 workerMain(
 	async ({ address, start, parent, plugins, onClose }, context) => {
 		const init = start as unknown as WorkerInit;
@@ -47,10 +57,15 @@ workerMain(
 		const dir = sessionDirectory(init.dataDir, init.values.session.id);
 		const store = await openHostStore(dir, { outbox: false }, context);
 		onClose(() => store.close(BACKGROUND_CONTEXT));
+		// This process's recorder (`P2_TELEMETRY=off`: none, the host stays on NOOP). Its span ids name this worker's
+		// incarnation (a restarted worker must not collide with the spans the store already holds).
+		const scope = randomUUID();
+		const recorder = telemetryEnabled() ? new TelemetryRecorder(() => scope, TELEMETRY_QUEUE) : undefined;
 		const host = createHost({
 			address,
 			principal: HOST,
 			store,
+			...(recorder === undefined ? {} : { telemetry: recorder }),
 			onError: (error) => {
 				if (!(error.kind === "activation_failed" && isChordError(error.failure.error, "released")))
 					console.error(`p2 worker: ${hostErrorText(error)}`, error);
@@ -73,7 +88,14 @@ workerMain(
 				core: [
 					{
 						name: "@p2/core",
-						facet: workerCore(init, liveness, location, store, (fn, rootContext) => host.root(fn, rootContext)),
+						facet: workerCore(
+							init,
+							liveness,
+							location,
+							store,
+							(fn, rootContext) => host.root(fn, rootContext),
+							recorder,
+						),
 					},
 					// The session's files (the kit's `Files`): `<data>/sessions/<id>/files/`.
 					{ name: "chord.app.files", facet: filesFacet(hostFiles(dir)) },
@@ -81,6 +103,18 @@ workerMain(
 			},
 			context,
 		);
+		if (recorder !== undefined) {
+			// The worker's spans and metrics to the server's telemetry object, once a second over the link; on close, the
+			// last batch with its partial metric intervals, before the host closes (closers run in reverse).
+			const sender = sendWorkerTelemetry(host, recorder, context);
+			const timer = setInterval(() => void sender.send(false), TELEMETRY_SEND_MS);
+			timer.unref();
+			onClose(async () => {
+				clearInterval(timer);
+				await Promise.race([sender.send(true), sleep(TELEMETRY_SEND_MS, undefined, { ref: false })]);
+				sender.stop();
+			});
+		}
 		// A Harness that cannot open fails the worker (its error, with Retry), as an unknown root model does: at its first
 		// failed attempt (`get` would retry it until its ready timeout, the start meanwhile hanging).
 		const harnessHost = host.hold(HarnessHost, {}, context);

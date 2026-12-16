@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Chord v2 exports `@earendil-works/chord/telemetry-ingest`: the recorder (`TelemetryRecorder`), the page and worker batch contracts and objects (`PageTelemetry`, `WorkerTelemetry`), the server's ingest facet (`telemetryIngestFacet`) and the senders (`sendPageTelemetry`, `sendWorkerTelemetry`), so a server outside the app kit can record its hosts' telemetry and ingest what its workers send.
+
 ## [1.5.1] - 2026-11-09
 
 ### Breaking Changes
