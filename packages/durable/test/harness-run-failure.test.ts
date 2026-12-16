@@ -67,9 +67,11 @@ describe("pi.live.runFailure", () => {
 		await root.configure({ model: { provider: "faux", modelId: "gone" } }, context);
 		const submission = await root.submit({ type: "input", content: "hi" }, context);
 		const settled = await submission.wait(context);
-		expect(settled).toMatchObject({ status: "unanswered", reason: "no_model" });
-		// The settlement is unchanged: no detail.
-		expect(settled).not.toHaveProperty("detail");
+		expect(settled).toMatchObject({
+			status: "unanswered",
+			reason: "no_model",
+			detail: "Model faux/gone is not available",
+		});
 		expect((await live(harness, root)).runFailure).toMatchObject({
 			inputs: [submission.id],
 			reason: "no_model",

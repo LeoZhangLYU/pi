@@ -614,7 +614,7 @@ async function failNoModel(runtime: Runtime, ref: ModelRef | undefined, context:
 			status: "unanswered",
 			reason: "no_model",
 			detail: message,
-			settlement: { status: "unanswered", reason: "no_model" },
+			settlement: { status: "unanswered", reason: "no_model", detail: message },
 		});
 		return { status: "terminal", outcome: { status: "failed", error: { message, detail: { reason: "no_model" } } } };
 	}, context);

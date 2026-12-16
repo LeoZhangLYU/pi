@@ -2705,6 +2705,7 @@ export class TaskScheduler {
 							readonly restarts: number;
 					  }
 					| undefined;
+				let failed: { readonly message: string; readonly reason: "model_error" | "no_model" } | undefined;
 				await this.#gated(
 					invocation,
 					async (tx, current) => {
@@ -2723,7 +2724,14 @@ export class TaskScheduler {
 								// A task that ended for crashes with another outcome says so itself, as a generation whose run
 								// answered ends `completed` without its after-run tasks.
 								const message = endedByCrashesStates.get(next);
-								if (message !== undefined) interrupted = { message, reason: "restart_limit", restarts };
+								if (message !== undefined) {
+									interrupted = { message, reason: "restart_limit", restarts };
+								} else if (next.outcome.status === "failed") {
+									const failedReason = runFailureOf(next.outcome.error);
+									if (failedReason !== undefined) {
+										failed = { message: next.outcome.error.message, reason: failedReason };
+									}
+								}
 							}
 						}
 					},
@@ -2739,6 +2747,13 @@ export class TaskScheduler {
 							reason: interrupted.reason,
 							restarts: interrupted.restarts,
 						},
+						invocation.context,
+					);
+				}
+				if (failed !== undefined) {
+					this.#report(
+						new Error(failed.message),
+						{ kind: "run_failed", task: reportTask(invocation), reason: failed.reason },
 						invocation.context,
 					);
 				}
@@ -3052,6 +3067,13 @@ function interruptionOf(error: TaskOutcomeError): "restart_limit" | "interrupted
 	const detail = error.detail;
 	if (typeof detail !== "object" || detail === null || !("reason" in detail)) return undefined;
 	return detail.reason === "restart_limit" || detail.reason === "interrupted" ? detail.reason : undefined;
+}
+
+/** Why a failed outcome is a run failure a host hears about (`detail.reason`), if it is. */
+function runFailureOf(error: TaskOutcomeError): "model_error" | "no_model" | undefined {
+	const detail = error.detail;
+	if (typeof detail !== "object" || detail === null || !("reason" in detail)) return undefined;
+	return detail.reason === "model_error" || detail.reason === "no_model" ? detail.reason : undefined;
 }
 
 function withAbortMark(record: AnyTaskRecord, reason?: "restart"): AnyTaskRecord {

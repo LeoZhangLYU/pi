@@ -8,6 +8,7 @@ import {
 	GenerationTask,
 	Harness,
 	hook,
+	LiveDoc,
 	MemoryStorage,
 	type ReportInfo,
 	type SetTimer,
@@ -225,5 +226,125 @@ describe("reports", () => {
 		await root.commit((tx) => tx.createConversation({ ownership: { kind: "ownerless" } }), context).catch(() => {});
 		await harness.closed;
 		expect(infoOf("disk gone")).toEqual({ kind: "storage_failed" });
+	});
+
+	it("report only model_error and no_model failures as run_failed, not other failed outcomes", async () => {
+		const reasons = [
+			"model_error",
+			"no_model",
+			"interrupted",
+			"restart_limit",
+			"aborted",
+			"reset",
+			"turn_limit",
+			"nothing_to_answer",
+			"faulted",
+			"orphaned",
+		] as const;
+		let reason: string = "model_error";
+		const Failed = defineTask<null, { phase: "run" }, null>({
+			name: "test.failed-outcome",
+			version: 1,
+			initial: () => ({ phase: "run" }),
+			phases: {
+				run: (_task, runtime, ctx) =>
+					runtime.commit(
+						() => ({
+							status: "terminal",
+							outcome: { status: "failed", error: { message: reason, detail: { reason } } },
+						}),
+						ctx,
+					),
+			},
+			abort: async () => {},
+		});
+		const { harness, reports } = await open([Failed]);
+		const root = await harness.root(context);
+		for (const next of reasons) {
+			reason = next;
+			const id = await root.commit(
+				(tx) => tx.createTask(Failed, null, { ownership: { kind: "conversation" } }),
+				context,
+			);
+			harness.resume();
+			await harness.waitForTask(id, context);
+		}
+		const task = { id: expect.any(Number), kind: "test.failed-outcome", conversationId: root.id };
+		await eventually(() => reports.filter((report) => report.info.kind === "run_failed").length === 2);
+		expect(reports.filter((report) => report.info.kind === "run_failed")).toEqual([
+			{ message: "model_error", info: { kind: "run_failed", task, reason: "model_error" } },
+			{ message: "no_model", info: { kind: "run_failed", task, reason: "no_model" } },
+		]);
+		// The crash-ended reasons keep their own report, once each; the rest report neither.
+		expect(reports.filter((report) => report.info.kind === "task_interrupted")).toEqual([
+			{
+				message: "interrupted",
+				info: {
+					kind: "task_interrupted",
+					task,
+					extension: "test",
+					reason: "interrupted",
+					restarts: 0,
+				},
+			},
+			{
+				message: "restart_limit",
+				info: {
+					kind: "task_interrupted",
+					task,
+					extension: "test",
+					reason: "restart_limit",
+					restarts: 0,
+				},
+			},
+		]);
+		await harness.close(context);
+	});
+
+	it("report a run that fails by the model once, with the task's identity and reason", async () => {
+		const setup = chatSetup();
+		const reports: Report[] = [];
+		const harness = await Harness.open(
+			new MemoryStorage(),
+			{
+				models: setup.models,
+				registry: setup.registry,
+				onReport: ({ error, ...info }) => reports.push({ message: (error as Error).message, info }),
+			},
+			context,
+		);
+		const root = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
+		setup.faux.setResponses([
+			fauxAssistantMessage([], { stopReason: "error", errorMessage: "Invalid request" }),
+			fauxAssistantMessage("answer"),
+		]);
+		await (await root.submit({ type: "input", content: "hi" }, context)).wait(context);
+		const first = (await harness.snapshot(LiveDoc, root.id, context))?.runFailure;
+		await eventually(() => reports.some((report) => report.info.kind === "run_failed"));
+		expect(reports).toContainEqual({
+			message: "Invalid request",
+			info: {
+				kind: "run_failed",
+				task: { id: first?.taskId, kind: "pi.generation", conversationId: root.id },
+				reason: "model_error",
+			},
+		});
+		// A later run that answers reports nothing more.
+		await (await root.submit({ type: "input", content: "again" }, context)).wait(context);
+		expect(reports.filter((report) => report.info.kind === "run_failed")).toHaveLength(1);
+
+		await root.configure({ model: { provider: "faux", modelId: "gone" } }, context);
+		await (await root.submit({ type: "input", content: "hi" }, context)).wait(context);
+		const second = (await harness.snapshot(LiveDoc, root.id, context))?.runFailure;
+		await eventually(() => reports.filter((report) => report.info.kind === "run_failed").length === 2);
+		expect(reports).toContainEqual({
+			message: "Model faux/gone is not available",
+			info: {
+				kind: "run_failed",
+				task: { id: second?.taskId, kind: "pi.generation", conversationId: root.id },
+				reason: "no_model",
+			},
+		});
+		await harness.close(context);
 	});
 });

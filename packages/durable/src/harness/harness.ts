@@ -489,6 +489,10 @@ function safeReport(
 				attributes.extension = info.extension;
 				attributes["task.id"] = info.task.id;
 				break;
+			case "run_failed":
+				attributes.reason = info.reason;
+				attributes["task.id"] = info.task.id;
+				break;
 			case "migration_failed":
 			case "task_error":
 			case "extension_error":
