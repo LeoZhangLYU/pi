@@ -38,6 +38,8 @@ interface ReplySpec {
 	model?: string;
 	text?: string;
 	thinking?: string;
+	/** Emit no signature_delta for the thinking block, as gateways that ignore signatures do. */
+	unsignedThinking?: boolean;
 	toolCalls?: Array<{ id: string; name: string; input: Record<string, unknown> }>;
 	stopReason?: string;
 	/** Event to emit instead of finishing normally. */
@@ -66,9 +68,11 @@ function reply(request: CapturedRequest, spec: ReplySpec = {}): Response {
 		events.push(
 			{ type: "content_block_start", index, content_block: { type: "thinking", thinking: "", signature: "" } },
 			{ type: "content_block_delta", index, delta: { type: "thinking_delta", thinking: spec.thinking } },
-			{ type: "content_block_delta", index, delta: { type: "signature_delta", signature: "sig" } },
-			{ type: "content_block_stop", index },
 		);
+		if (spec.unsignedThinking !== true) {
+			events.push({ type: "content_block_delta", index, delta: { type: "signature_delta", signature: "sig" } });
+		}
+		events.push({ type: "content_block_stop", index });
 		index++;
 	}
 	events.push(
@@ -337,6 +341,26 @@ describe("Anthropic message threads", () => {
 		await say(h, messages, after);
 		expect(threadOf(h.requests[1])).toEqual({ type: "create" });
 		expect(h.requests[1].body.messages).toHaveLength(3);
+	});
+
+	it("continues after an unsigned thinking reply when replay is enabled", async () => {
+		const model: Model<"anthropic-messages"> = {
+			...baseModel,
+			provider: "relay",
+			baseUrl: "https://relay.example.com/anthropic",
+			reasoning: true,
+			compat: { supportsMessageThreads: true, allowCrossModelThinkingReplay: true },
+		};
+		const h = harness();
+		h.queue.push((request) => reply(request, { id: "msg_thought", thinking: "thought", unsignedThinking: true }));
+		const messages: Message[] = [user("first")];
+		await say(h, messages, { model, options: { thinkingEnabled: true, thinkingBudgetTokens: 1024 } });
+		messages.push(user("second"));
+		await say(h, messages, { model, options: { thinkingEnabled: true, thinkingBudgetTokens: 1024 } });
+
+		const next = h.requests[1];
+		expect(next.body.thread).toEqual({ type: "continue", previous_message_id: "msg_thought" });
+		expect(next.body.messages).toHaveLength(1);
 	});
 
 	it("creates a new thread when the request has no messages beyond the stored prefix", async () => {

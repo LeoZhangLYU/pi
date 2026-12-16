@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `compat.allowCrossModelThinkingReplay` for Anthropic-compatible gateways that ignore thinking signatures: with it set, thinking blocks written by another model are replayed without their signature instead of being dropped, and empty signatures are sent instead of converting thinking to text. Redacted thinking is always dropped. Experimental, off by default, and refused on `api.anthropic.com`, which validates signatures
+
 ## [1.5.1] - 2026-11-09
 
 ### Breaking Changes

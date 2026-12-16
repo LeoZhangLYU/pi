@@ -35,7 +35,8 @@ describe("compatibility schemas", () => {
 		expect(defaults(OpenAIResponsesCompatSchema)).toMatchObject({ supportsDeveloperRole: true });
 		const anthropicDefaults = defaults(AnthropicMessagesCompatSchema);
 		expect(anthropicDefaults).not.toHaveProperty("sendSessionAffinityHeaders");
-		expect(anthropicDefaults).toMatchObject({ supportsLongCacheRetention: true });
+		expect(anthropicDefaults).not.toHaveProperty("allowCrossModelThinkingReplay");
+		expect(anthropicDefaults).toMatchObject({ supportsLongCacheRetention: true, allowEmptySignature: false });
 		expect(defaults(BedrockCompatSchema)).toMatchObject({ supportsStrictMode: false });
 	});
 
@@ -45,5 +46,6 @@ describe("compatibility schemas", () => {
 		expect(providerDefaults).not.toHaveProperty("sendSessionAffinityHeaders");
 		expect(providerDefaults).not.toHaveProperty("supportsLongCacheRetention");
 		expect(providerDefaults).not.toHaveProperty("supportsStrictMode");
+		expect(providerDefaults).not.toHaveProperty("allowCrossModelThinkingReplay");
 	});
 });

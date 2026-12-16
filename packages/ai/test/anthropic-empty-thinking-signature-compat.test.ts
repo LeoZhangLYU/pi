@@ -16,7 +16,7 @@ class PayloadCaptured extends Error {
 	}
 }
 
-function makeModel(allowEmptySignature?: boolean): Model<"anthropic-messages"> {
+function makeModel(compat?: Model<"anthropic-messages">["compat"]): Model<"anthropic-messages"> {
 	return {
 		id: "mimo-v2.6-pro",
 		name: "MiMo-V2.5-Pro",
@@ -28,7 +28,17 @@ function makeModel(allowEmptySignature?: boolean): Model<"anthropic-messages"> {
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: 1048576,
 		maxTokens: 1024,
-		...(allowEmptySignature === undefined ? {} : { compat: { allowEmptySignature } }),
+		...(compat === undefined ? {} : { compat }),
+	};
+}
+
+function makeOfficialModel(compat?: Model<"anthropic-messages">["compat"]): Model<"anthropic-messages"> {
+	return {
+		...makeModel(compat),
+		id: "claude-test",
+		name: "Test Claude",
+		provider: "anthropic",
+		baseUrl: "https://api.anthropic.com",
 	};
 }
 
@@ -92,9 +102,39 @@ describe("Anthropic empty thinking signature compat", () => {
 	});
 
 	it("preserves empty-signature thinking when allowEmptySignature is enabled", async () => {
-		const payload = await capturePayload(makeModel(true), makeContext(" "));
+		const payload = await capturePayload(makeModel({ allowEmptySignature: true }), makeContext(" "));
 		const assistant = payload.messages?.find((message) => message.role === "assistant");
 		expect(assistant?.content).toEqual([{ type: "thinking", thinking: "internal reasoning", signature: "" }]);
+	});
+
+	it("converts empty-signature thinking to text on api.anthropic.com", async () => {
+		const payload = await capturePayload(
+			makeOfficialModel(),
+			makeContext("", "internal reasoning", "anthropic", "claude-test"),
+		);
+		const assistant = payload.messages?.find((message) => message.role === "assistant");
+		expect(assistant?.content).toEqual([{ type: "text", text: "internal reasoning" }]);
+	});
+
+	it("replays foreign unsigned thinking when allowCrossModelThinkingReplay is enabled", async () => {
+		const model = makeModel({ allowCrossModelThinkingReplay: true });
+		const context = makeContext("foreign-signature", "foreign reasoning", "other-provider", "other-model");
+		const payload = await capturePayload(model, context);
+		const assistant = payload.messages?.find((message) => message.role === "assistant");
+		expect(assistant?.content).toEqual([{ type: "thinking", thinking: "foreign reasoning", signature: "" }]);
+	});
+
+	it("drops foreign thinking when allowCrossModelThinkingReplay is off", async () => {
+		const context = makeContext("foreign-signature", "foreign reasoning", "other-provider", "other-model");
+		const payload = await capturePayload(makeModel(), context);
+		expect(payload.messages?.find((message) => message.role === "assistant")).toBeUndefined();
+	});
+
+	it("refuses cross-model thinking replay on api.anthropic.com", async () => {
+		const model = makeOfficialModel({ allowCrossModelThinkingReplay: true });
+		const context = makeContext("foreign-signature", "foreign reasoning", "other-provider", "other-model");
+		const payload = await capturePayload(model, context);
+		expect(payload.messages?.find((message) => message.role === "assistant")).toBeUndefined();
 	});
 
 	// Regression for #9676: Vercel AI Gateway emits unsigned thinking for translated models.

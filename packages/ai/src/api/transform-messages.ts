@@ -87,11 +87,15 @@ function downgradeUnsupportedImages<TApi extends Api>(messages: Message[], model
  * Normalize tool call ID for cross-provider compatibility.
  * OpenAI Responses API generates IDs that are 450+ chars with special characters like `|`.
  * Anthropic APIs require IDs matching ^[a-zA-Z0-9_-]+$ (max 64 chars).
+ *
+ * `keepForeignThinking` keeps thinking blocks of other models, without their signatures, for endpoints that
+ * ignore signatures; redacted thinking is dropped regardless, since its signature is the opaque payload.
  */
 export function transformMessages<TApi extends Api>(
 	messages: Message[],
 	model: Model<TApi>,
 	normalizeToolCallId?: (id: string, model: Model<TApi>, source: AssistantMessage) => string,
+	options?: { readonly keepForeignThinking?: boolean },
 ): Message[] {
 	// Build a map of original tool call IDs to normalized IDs
 	const toolCallIdMap = new Map<string, string>();
@@ -129,7 +133,12 @@ export function transformMessages<TApi extends Api>(
 					// Thinking from another model is dropped. Signatures and encrypted reasoning are
 					// only valid for the model that produced them, and sending readable thinking as
 					// plain text makes the new model treat it as part of the visible reply.
-					if (!isSameModel) return [];
+					if (!isSameModel) {
+						if (options?.keepForeignThinking !== true || block.redacted) return [];
+						if (!block.thinking || block.thinking.trim() === "") return [];
+						// A new block: messages can be frozen (Durable), and the signature is not replayed.
+						return { type: "thinking" as const, thinking: block.thinking };
+					}
 					// Keep redacted and signed blocks even if the thinking text is empty
 					// (OpenAI encrypted reasoning); they are needed for replay.
 					if (block.redacted || block.thinkingSignature) return block;
