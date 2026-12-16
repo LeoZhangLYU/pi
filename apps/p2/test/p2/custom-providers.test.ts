@@ -48,6 +48,18 @@ test("normalizes custom provider input", () => {
 	assert.throws(() => normalizeCustomProvider({ ...input, models: [] }), /at least one model/);
 });
 
+test("normalizes compat and per-model reasoning, dropping unknown compat keys", () => {
+	const provider = normalizeCustomProvider({
+		...input,
+		compat: { allowEmptySignature: false, allowCrossModelThinkingReplay: true } as never,
+		models: [{ id: "thinking", reasoning: true }, { id: "plain" }],
+	});
+	assert.deepEqual(provider.compat, { allowEmptySignature: false });
+	assert.deepEqual(provider.models, [{ id: "thinking", reasoning: true }, { id: "plain" }]);
+	// An empty compat is kept as present: it means the form manages the managed keys, both unset.
+	assert.deepEqual(normalizeCustomProvider({ ...input, compat: {} }).compat, {});
+});
+
 test("adds, updates and removes a provider, keeping the rest of models.json", () => {
 	const doc = parseModelsDocument(
 		JSON.stringify({
@@ -86,6 +98,80 @@ test("adds, updates and removes a provider, keeping the rest of models.json", ()
 	assert.throws(() => removeCustomProvider(doc, "second"), /not defined/);
 });
 
+test("an update keeps unmanaged provider and model fields and clears compat keys the form unsets", () => {
+	const doc = parseModelsDocument(
+		JSON.stringify({
+			providers: {
+				relay: {
+					name: "Relay",
+					baseUrl: "https://old.example.com/anthropic",
+					api: "anthropic-messages",
+					headers: { "x-trace": "1" },
+					compat: { allowEmptySignature: true, supportsTemperature: false },
+					models: [
+						{ id: "m1", name: "M1", reasoning: true, contextWindow: 200000, input: ["text", "image"] },
+						{ id: "m2", name: "M2" },
+					],
+				},
+			},
+		}),
+	);
+	// The form sets compat.allowEmptySignature to false and keeps the other compat key.
+	updateCustomProvider(
+		doc,
+		"relay",
+		normalizeCustomProvider({
+			...input,
+			id: "relay",
+			api: "anthropic-messages",
+			compat: { allowEmptySignature: false },
+			models: [
+				{ id: "m1", name: "M1 renamed" },
+				{ id: "m3", reasoning: true },
+			],
+		}),
+	);
+	const relay = doc.providers.relay!;
+	assert.deepEqual(relay.headers, { "x-trace": "1" });
+	assert.deepEqual(relay.compat, { allowEmptySignature: false, supportsTemperature: false });
+	assert.deepEqual(relay.models, [
+		{ id: "m1", name: "M1 renamed", reasoning: true, contextWindow: 200000, input: ["text", "image"] },
+		{ id: "m3", reasoning: true },
+	]);
+	// The form unsets compat.allowEmptySignature: the key goes, the unmanaged one stays.
+	updateCustomProvider(
+		doc,
+		"relay",
+		normalizeCustomProvider({
+			...input,
+			id: "relay",
+			api: "anthropic-messages",
+			compat: {},
+			models: [{ id: "m1" }],
+		}),
+	);
+	assert.deepEqual(doc.providers.relay?.compat, { supportsTemperature: false });
+
+	const docOnly = parseModelsDocument(
+		JSON.stringify({
+			providers: {
+				relay: {
+					baseUrl: "https://old.example.com",
+					api: "anthropic-messages",
+					compat: { allowEmptySignature: true },
+					models: [{ id: "m1" }],
+				},
+			},
+		}),
+	);
+	updateCustomProvider(
+		docOnly,
+		"relay",
+		normalizeCustomProvider({ ...input, id: "relay", api: "anthropic-messages", compat: {}, models: [{ id: "m1" }] }),
+	);
+	assert.equal(Object.hasOwn(docOnly.providers.relay ?? {}, "compat"), false);
+});
+
 test("a view never carries the API key, and skips entries that are not plain custom providers", () => {
 	const view = customProviderView("relay", {
 		name: "Relay",
@@ -103,6 +189,23 @@ test("a view never carries the API key, and skips entries that are not plain cus
 	});
 	assert.equal(customProviderView("oauth", { oauth: "radius", models: [] }), undefined);
 	assert.equal(customProviderView("override", { modelOverrides: {} }), undefined);
+	// compat and per-model reasoning read back; unknown compat keys stay out of the view.
+	assert.deepEqual(
+		customProviderView("relay", {
+			baseUrl: "https://relay.example.com",
+			api: "anthropic-messages",
+			compat: { allowEmptySignature: true, supportsTemperature: false },
+			models: [{ id: "m1", name: "M1", reasoning: true, contextWindow: 100000 }],
+		}),
+		{
+			id: "relay",
+			name: "relay",
+			baseUrl: "https://relay.example.com",
+			api: "anthropic-messages",
+			compat: { allowEmptySignature: true },
+			models: [{ id: "m1", name: "M1", reasoning: true }],
+		},
+	);
 });
 
 async function endpoint(handler: (request: IncomingMessage, response: ServerResponse) => void): Promise<{
@@ -231,6 +334,53 @@ test("resources publish custom providers and count models.json keys as signed in
 		assert.ok(written.providers.relay);
 		assert.ok(written.providers.added);
 		assert.equal(written.providers.added?.apiKey, undefined);
+	} finally {
+		resources.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("custom Anthropic-compatible gateways default allowEmptySignature to true, Anthropic's endpoint keeps false", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "p2-custom-signature-default-"));
+	const modelsPath = join(dir, "models.json");
+	writeFileSync(
+		modelsPath,
+		JSON.stringify({
+			providers: {
+				relay: {
+					baseUrl: "https://relay.example.com/anthropic",
+					api: "anthropic-messages",
+					models: [{ id: "relay-model" }, { id: "explicit-off", compat: { allowEmptySignature: false } }],
+				},
+				official: {
+					baseUrl: "https://api.anthropic.com",
+					api: "anthropic-messages",
+					models: [{ id: "claude-through-relay" }],
+				},
+				openai: {
+					baseUrl: "https://relay.example.com/v1",
+					api: "openai-completions",
+					models: [{ id: "o1" }],
+				},
+				// A built-in provider's catalog compat stays authoritative.
+				anthropic: {
+					baseUrl: "https://api.anthropic.com",
+					compat: { supportsTemperature: false },
+					models: [{ id: "claude-test" }],
+				},
+			},
+		}),
+	);
+	const resources = await openResources(dir, false);
+	const allowEmptySignature = (provider: string, id: string) =>
+		(resources.models.getModel(provider, id)?.compat as { allowEmptySignature?: boolean } | undefined)
+			?.allowEmptySignature;
+	try {
+		assert.equal(allowEmptySignature("relay", "relay-model"), true);
+		assert.equal(allowEmptySignature("relay", "explicit-off"), false);
+		assert.equal(allowEmptySignature("official", "claude-through-relay"), undefined);
+		assert.equal(allowEmptySignature("openai", "o1"), undefined);
+		assert.equal(allowEmptySignature("anthropic", "claude-test"), undefined);
 	} finally {
 		resources.close();
 		rmSync(dir, { recursive: true, force: true });

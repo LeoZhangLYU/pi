@@ -1,4 +1,4 @@
-import { defineFacet, deriveTyped, followNative, forbidden, isOwner, nativeOf } from "@p2/app/v1";
+import { type AcceptsTable, defineFacet, deriveTyped, followNative, forbidden, isOwner, nativeOf } from "@p2/app/v1";
 import { Server, serverOf } from "@p2/app/v1/server";
 import { openResources, resourceState } from "./config.ts";
 import { CustomProviders, ModelConfig, ModelResources, Models } from "./contract.ts";
@@ -10,6 +10,33 @@ import {
 	updateCustomProvider,
 } from "./custom-providers.ts";
 import { resolveModelScope } from "./scope.ts";
+
+/** Pages built with version 1 of `CustomProviders`: they know neither compat nor a model's reasoning. */
+const CUSTOM_PROVIDERS_ACCEPTS: AcceptsTable<typeof CustomProviders> = {
+	1: {
+		state: {
+			owner: {
+				providers: (rows) =>
+					rows.map((provider) => {
+						const { compat: _compat, ...rest } = provider;
+						return {
+							...rest,
+							models: provider.models.map(({ reasoning: _reasoning, ...model }) => model),
+						};
+					}),
+			},
+		},
+		methods: {
+			add: { args: (old) => old },
+			update: { args: (old) => old },
+			discover: {
+				result: (result) => ({
+					models: result.models.map(({ reasoning: _reasoning, ...model }) => model),
+				}),
+			},
+		},
+	},
+};
 
 export default defineFacet((host) => {
 	host.serve(ModelResources, { compose: (table) => table[0]?.value });
@@ -51,68 +78,73 @@ export default defineFacet((host) => {
 		};
 	});
 
-	host.serve(CustomProviders, (_params, principal, self) => {
-		if (!isOwner(principal)) throw forbidden("Custom providers are only available to owners");
-		const config = self.get(ModelConfig, {});
-		const resources = nativeOf(self, ModelResources, "The model configuration");
-		const providers = deriveTyped(self, [config.snapshot], ([snapshot]) => {
-			const stored = new Set(snapshot.credentials.map((credential) => credential.providerId));
-			const configured = new Set(snapshot.configuredProviders ?? []);
-			return (snapshot.customProviders ?? []).map((provider) => ({
-				...provider,
-				storedKey: stored.has(provider.id),
-				configuredKey: configured.has(provider.id),
-			}));
-		});
-		return {
-			variant: "owner",
-			members: {
-				providers,
-				add: async ({ provider, apiKey }) => {
-					const opened = resources().resources;
-					const input = normalizeCustomProvider(provider);
-					const custom = opened.customProviderIds();
-					const builtin = new Set(
-						opened.models
-							.getProviders()
-							.map((entry) => entry.id)
-							.filter((id) => !custom.has(id)),
-					);
-					await opened.writeModels((doc) => addCustomProvider(doc, input, builtin));
-					if (apiKey !== undefined) {
-						try {
-							await opened.credentials.modify(input.id, async () => ({ type: "api_key", key: apiKey }));
-						} catch (error) {
-							// The provider is useless without its key: put models.json back as it was.
-							await opened.writeModels((doc) => removeCustomProvider(doc, input.id)).catch(() => {});
-							throw error;
+	host.serve(
+		CustomProviders,
+		(_params, principal, self) => {
+			if (!isOwner(principal)) throw forbidden("Custom providers are only available to owners");
+			const config = self.get(ModelConfig, {});
+			const resources = nativeOf(self, ModelResources, "The model configuration");
+			const providers = deriveTyped(self, [config.snapshot], ([snapshot]) => {
+				const stored = new Set(snapshot.credentials.map((credential) => credential.providerId));
+				const configured = new Set(snapshot.configuredProviders ?? []);
+				return (snapshot.customProviders ?? []).map((provider) => ({
+					...provider,
+					storedKey: stored.has(provider.id),
+					configuredKey: configured.has(provider.id),
+				}));
+			});
+			return {
+				variant: "owner",
+				members: {
+					providers,
+					add: async ({ provider, apiKey }) => {
+						const opened = resources().resources;
+						const input = normalizeCustomProvider(provider);
+						const custom = opened.customProviderIds();
+						const builtin = new Set(
+							opened.models
+								.getProviders()
+								.map((entry) => entry.id)
+								.filter((id) => !custom.has(id)),
+						);
+						await opened.writeModels((doc) => addCustomProvider(doc, input, builtin));
+						if (apiKey !== undefined) {
+							try {
+								await opened.credentials.modify(input.id, async () => ({ type: "api_key", key: apiKey }));
+							} catch (error) {
+								// The provider is useless without its key: put models.json back as it was.
+								await opened.writeModels((doc) => removeCustomProvider(doc, input.id)).catch(() => {});
+								throw error;
+							}
 						}
-					}
-					return null;
+						return null;
+					},
+					update: async ({ provider, apiKey, clearKey }) => {
+						const opened = resources().resources;
+						const id = provider.id.trim();
+						if (!opened.customProviderIds().has(id))
+							throw new Error(`Provider ${id} is not defined in models.json`);
+						const input = normalizeCustomProvider(provider);
+						await opened.writeModels((doc) => updateCustomProvider(doc, id, input));
+						if (apiKey !== undefined)
+							await opened.credentials.modify(id, async () => ({ type: "api_key", key: apiKey }));
+						else if (clearKey) await opened.credentials.delete(id);
+						return null;
+					},
+					remove: async ({ id }) => {
+						const opened = resources().resources;
+						await opened.writeModels((doc) => removeCustomProvider(doc, id));
+						await opened.credentials.delete(id);
+						return null;
+					},
+					discover: async ({ baseUrl, api, apiKey }) => ({
+						models: await discoverModels({ baseUrl, api, apiKey }),
+					}),
 				},
-				update: async ({ provider, apiKey, clearKey }) => {
-					const opened = resources().resources;
-					const id = provider.id.trim();
-					if (!opened.customProviderIds().has(id)) throw new Error(`Provider ${id} is not defined in models.json`);
-					const input = normalizeCustomProvider(provider);
-					await opened.writeModels((doc) => updateCustomProvider(doc, id, input));
-					if (apiKey !== undefined)
-						await opened.credentials.modify(id, async () => ({ type: "api_key", key: apiKey }));
-					else if (clearKey) await opened.credentials.delete(id);
-					return null;
-				},
-				remove: async ({ id }) => {
-					const opened = resources().resources;
-					await opened.writeModels((doc) => removeCustomProvider(doc, id));
-					await opened.credentials.delete(id);
-					return null;
-				},
-				discover: async ({ baseUrl, api, apiKey }) => ({
-					models: await discoverModels({ baseUrl, api, apiKey }),
-				}),
-			},
-		};
-	});
+			};
+		},
+		{ accepts: CUSTOM_PROVIDERS_ACCEPTS },
+	);
 
 	host.serve(Models, (_params, principal, self) => {
 		if (!isOwner(principal)) throw forbidden("models are owner-only");

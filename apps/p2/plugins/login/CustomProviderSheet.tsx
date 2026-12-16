@@ -25,23 +25,43 @@ import { loginMessages } from "./messages.ts";
 
 const NO_AUTOCORRECT = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false } as const;
 
-/** `id = display name` per line, as the textarea edits models. */
-function modelsText(models: readonly { id: string; name?: string }[]): string {
-	return models.map((model) => (model.name ? `${model.id} = ${model.name}` : model.id)).join("\n");
+/** `id = display name | reasoning` per line, as the textarea edits models. */
+function modelsText(models: readonly { id: string; name?: string; reasoning?: boolean }[]): string {
+	return models
+		.map((model) => {
+			const label = model.name ? `${model.id} = ${model.name}` : model.id;
+			return model.reasoning ? `${label} | reasoning` : label;
+		})
+		.join("\n");
 }
 
-function parseModels(text: string): { id: string; name?: string }[] {
-	const models: { id: string; name?: string }[] = [];
+function parseModels(text: string): { id: string; name?: string; reasoning?: boolean }[] {
+	const models: { id: string; name?: string; reasoning?: boolean }[] = [];
 	const seen = new Set<string>();
 	for (const line of text.split("\n")) {
-		const [rawId, ...rest] = line.split("=");
+		const [head, ...flags] = line.split("|");
+		const [rawId, ...rest] = (head ?? "").split("=");
 		const id = rawId?.trim() ?? "";
 		if (!id || seen.has(id)) continue;
 		seen.add(id);
 		const name = rest.join("=").trim();
-		models.push({ id, ...(name && name !== id ? { name } : {}) });
+		const reasoning = flags.some((flag) => flag.trim().toLowerCase() === "reasoning");
+		models.push({
+			id,
+			...(name && name !== id ? { name } : {}),
+			...(reasoning ? { reasoning: true } : {}),
+		});
 	}
 	return models;
+}
+
+type ThinkingSignatures = "auto" | "on" | "off";
+
+function thinkingSignaturesOf(
+	existing: { compat?: { allowEmptySignature?: boolean } } | undefined,
+): ThinkingSignatures {
+	const value = existing?.compat?.allowEmptySignature;
+	return value === true ? "on" : value === false ? "off" : "auto";
 }
 
 /** One custom provider's form; `existing` undefined creates one. */
@@ -66,6 +86,7 @@ function CustomProviderForm({
 	const [apiKey, setApiKey] = useState("");
 	const [clearKey, setClearKey] = useState(false);
 	const [models, setModels] = useState(modelsText(existing?.models ?? []));
+	const [thinkingSignatures, setThinkingSignatures] = useState<ThinkingSignatures>(thinkingSignaturesOf(existing));
 	const [error, setError] = useState<string>();
 	const [busy, setBusy] = useState<"saving" | "fetching" | "removing">();
 	const creating = existing === undefined;
@@ -103,6 +124,7 @@ function CustomProviderForm({
 			...(name.trim() ? { name: name.trim() } : {}),
 			baseUrl: baseUrl.trim(),
 			api,
+			compat: thinkingSignatures === "auto" ? {} : { allowEmptySignature: thinkingSignatures === "on" },
 			models: parseModels(models),
 		};
 		try {
@@ -187,6 +209,21 @@ function CustomProviderForm({
 						))}
 					</select>
 				</label>
+				{api === "anthropic-messages" && (
+					<label className="field">
+						<span className="label">{t("thinkingSignatures")}</span>
+						<select
+							className="input"
+							value={thinkingSignatures}
+							onChange={(event) => setThinkingSignatures(event.target.value as ThinkingSignatures)}
+						>
+							<option value="auto">{t("thinkingSignaturesAuto")}</option>
+							<option value="on">{t("thinkingSignaturesOn")}</option>
+							<option value="off">{t("thinkingSignaturesOff")}</option>
+						</select>
+						<span className="muted small">{t("thinkingSignaturesHint")}</span>
+					</label>
+				)}
 				<label className="field">
 					<span className="label">{t("apiKey")}</span>
 					<input
