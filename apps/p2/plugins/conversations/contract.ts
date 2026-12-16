@@ -1,5 +1,5 @@
 import { arr, bool, nul, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
-import { literal, local, method, param, propertiesOf, remote, serverHost, sessionHost } from "@p2/app/v1";
+import { evolve, literal, local, method, param, propertiesOf, remote, serverHost, sessionHost } from "@p2/app/v1";
 import { ProjectSchema } from "../projects/contract.ts";
 
 export type { ConversationOrigin } from "@p2/app/v1";
@@ -41,8 +41,16 @@ export const AnswerSchema = obj({
 	truncated: bool(),
 	limited: bool(),
 });
+/** A run that ended without an answer, as a remote watcher hears of it: its reason, its detail or reason, and task. */
+const PeerFailureSchema = obj({ reason: str(), text: str(), taskId: num() });
 /** `PeerConversation.answer`: the latest completed answer and the transcript entry it is (a watcher's cursor). */
-const PeerAnswerSchema = obj({ ...propertiesOf(AnswerSchema), entryId: opt(num()) });
+const PeerAnswerSchema = obj({
+	...propertiesOf(AnswerSchema),
+	entryId: opt(num()),
+	failure: opt(PeerFailureSchema),
+});
+/** v3's answer result: before the run failure. */
+const PeerAnswerSchemaV3 = obj({ ...propertiesOf(AnswerSchema), entryId: opt(num()) });
 const ReplySchema = union([
 	obj({
 		action: literal("list"),
@@ -115,12 +123,12 @@ export const Conversations = remote("p2.conversations", {
 /**
  * Server-to-worker ingress; the server has already authorized and attributed the sender. `origin` is the sending turn's,
  * which the recipient's entry records (`originOf`).
+ * 2: `stop`. 3: `answer` takes a cursor (`after`) and carries the entry id of the answer it returns. 4: `answer` carries
+ * the run failure (`failure`: reason, text, taskId) while the conversation's newest run failed without an answer, except
+ * for a Stop or a reset. The provider still serves 3 (its `accepts`).
  */
-export const PeerConversation = remote("p2.peer-conversation", {
-	/**
-	 * 2: `stop`. 3: `answer` takes a cursor (`after`) and carries the entry id of the answer it returns. Only the
-	 * server holds it, and workers reload with it: no `accepts`.
-	 */
+const PeerConversationV3 = remote("p2.peer-conversation", {
+	/** 2: `stop`. 3: `answer` takes a cursor (`after`) and carries the entry id of the answer it returns. */
 	version: 3,
 	params: { session: param.str() },
 	hostAddress: sessionHost,
@@ -145,10 +153,11 @@ export const PeerConversation = remote("p2.peer-conversation", {
 				 * `entryId` is the answer's entry id; with `limited` and no answer, the last entry scanned, so a caller may
 				 * advance its cursor past an answerless stretch.
 				 */
-				answer: method(obj({ after: opt(num()) }), PeerAnswerSchema),
+				answer: method(obj({ after: opt(num()) }), PeerAnswerSchemaV3),
 				/** Stops the main conversation's run (as Stop in the chat); `stopped`: one was in progress. */
 				stop: method(undefined, obj({ stopped: bool() })),
 			},
 		},
 	},
 });
+export const PeerConversation = evolve(PeerConversationV3, (e) => e.result("answer", PeerAnswerSchema));

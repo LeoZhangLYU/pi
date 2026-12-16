@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ConversationHandle, SettledSubmissionRecord, Submission } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT, type Context } from "@p2/app/v1";
-import { settledOrWithdrawn } from "../../plugins/subagents/tools.ts";
+import { failureText, settledOrWithdrawn, settleFailure } from "../../plugins/subagents/tools.ts";
 
 type Status = "queued" | "placed";
 
@@ -84,4 +85,41 @@ test("subagent reporter: a message placed meanwhile is awaited, not withdrawn", 
 	setTimeout(() => f.settle(answered), 10);
 	assert.equal(await result, answered);
 	assert.deepEqual(f.aborts, []);
+});
+
+test("subagent failure text prefers a trimmed, bounded detail and falls back to the reason", () => {
+	assert.equal(failureText("model_error", " 400 Invalid request \n"), "400 Invalid request");
+	assert.equal(failureText("no_model", "Model faux/gone is not available"), "Model faux/gone is not available");
+	assert.equal(failureText("model_error", "   "), "model_error");
+	assert.equal(failureText("model_error", undefined), "model_error");
+	assert.equal(failureText("model_error", null), "model_error");
+	assert.equal(failureText("interrupted", { reason: "restart_limit" }), '{"reason":"restart_limit"}');
+	const bounded = failureText("model_error", { message: "x".repeat(500) });
+	assert.equal(bounded.length, 200);
+	assert(bounded.startsWith('{"message":"xxx'));
+	assert(bounded.endsWith("…"));
+	assert(!bounded.includes("[object Object]"));
+});
+
+test("manager settle failures read the run failure detail before the last reply", () => {
+	const errorReply = { stopReason: "error", errorMessage: "last error" } as unknown as AssistantMessage;
+	const blankError = { stopReason: "error", errorMessage: undefined } as unknown as AssistantMessage;
+	const stopReply = { stopReason: "stop" } as unknown as AssistantMessage;
+	assert.equal(settleFailure(false, { reason: "model_error", detail: "400 upstream" }, stopReply), "400 upstream");
+	assert.equal(
+		settleFailure(false, { reason: "no_model", detail: "Model faux/gone is not available" }, stopReply),
+		"Model faux/gone is not available",
+	);
+	assert.equal(settleFailure(false, { reason: "model_error" }, errorReply), "model_error");
+	assert.equal(settleFailure(false, undefined, errorReply), "last error");
+	assert.equal(settleFailure(false, undefined, blankError), "its last run failed");
+	assert.equal(settleFailure(false, undefined, stopReply), undefined);
+	assert.equal(
+		settleFailure(true, { reason: "model_error", detail: "400 upstream" }, stopReply),
+		"its previous run failed before this message was delivered; send it again (400 upstream)",
+	);
+	assert.equal(
+		settleFailure(true, undefined, stopReply),
+		"its previous run failed before this message was delivered; send it again",
+	);
 });

@@ -128,6 +128,32 @@ function textOf(message: AssistantMessage | undefined): string {
 	return (message?.content ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 }
 
+const FAILURE_TEXT_LIMIT = 200;
+
+/** Why a failed submission or run ended: its detail when there is one, bounded; otherwise its reason. */
+export function failureText(reason: string, detail: JsonValue | undefined): string {
+	let text: string | undefined;
+	if (typeof detail === "string") text = detail.trim();
+	else if (detail !== undefined && detail !== null) text = JSON.stringify(detail);
+	if (text === undefined || text === "") return reason;
+	return text.length > FAILURE_TEXT_LIMIT ? `${text.slice(0, FAILURE_TEXT_LIMIT - 1)}…` : text;
+}
+
+/**
+ * The failure a manager's waiting delegations end with, if any: with input still queued, its previous run failed
+ * before taking it (with the run failure when one is recorded); otherwise the manager's newest run failure, or its
+ * last reply when that ended in an error.
+ */
+export function settleFailure(
+	queued: boolean,
+	runFailure: { readonly reason: string; readonly detail?: JsonValue } | undefined,
+	last: AssistantMessage | undefined,
+): string | undefined {
+	const failed = runFailure === undefined ? undefined : failureText(runFailure.reason, runFailure.detail);
+	if (queued) return failed === undefined ? undelivered : `${undelivered} (${failed})`;
+	return failed ?? (last?.stopReason === "error" ? last.errorMessage || "its last run failed" : undefined);
+}
+
 /**
  * A subagent's message as an input: the structural entry readers use, and what the model reads: the sender block, then
  * the intent and the text. `replyWith` is the tool call that answers a question (the main agent's `subagent send`, a
@@ -395,7 +421,8 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 						return next();
 					}
 					if (waits) return wait();
-					return next(failed(settled.reason), { status: "failed", result: settled.reason });
+					const text = failureText(settled.reason, settled.detail);
+					return next(failed(text), { status: "failed", result: text });
 				}
 				// A continue settles like an input (it has no placed entry): its run's answer is reported the same way.
 				if (settled.type !== "input" && settled.type !== "continue") return next(undefined, { status: "done" });
@@ -531,17 +558,13 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 						(each.to === manager && each.status === "working"),
 				);
 				if (open) return done();
-				const running = (await tx.doc(LiveDoc, agent.conversationId)).run !== undefined;
-				if (running) return again(0);
+				const live = await tx.doc(LiveDoc, agent.conversationId);
+				if (live.run !== undefined) return again(0);
 				const queued = (await tx.doc(InboxDoc, agent.conversationId)).items.some((item) => item.mode !== "write");
 				// Idle with input still queued, twice running: its last run failed before taking it.
 				if (queued && stuck < 1) return again(stuck + 1);
 				const replies = await scanReplies(tx, agent.conversationId);
-				const failure = queued
-					? undelivered
-					: replies.last?.stopReason === "error"
-						? replies.last.errorMessage || "its last run failed"
-						: undefined;
+				const failure = settleFailure(queued, live.runFailure, replies.last);
 				// The answer each waiting delegation got, not the manager's newest reply: a `team send` question it answered
 				// meanwhile belongs to its sender, not to the work that waits. Work that waited behind another piece got a turn of
 				// its own, so each answer is reported on its own, oldest first (delegations one run answered share it).

@@ -21,6 +21,7 @@ import {
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Connection, LocalExecutionEnv, localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
+import type { TelemetryContext } from "@earendil-works/pi-telemetry";
 import {
 	type Ctx,
 	defineFacet,
@@ -37,6 +38,7 @@ import { isRooted, type Location, type LocationInput, sameLocation } from "./loc
 import { topLevelConversations } from "./main-conversation.ts";
 import { deniedForMember } from "./member-env.ts";
 import { McpCatalogue, McpTools, MemberGrants, SkillCatalogue } from "./member-grants.ts";
+import { runFailedLine } from "./report-log.ts";
 import { purgeConversations } from "./session-purge.ts";
 import { durableStorage } from "./session-store.ts";
 import { type SessionInit, WorkerBoundary } from "./session-worker.ts";
@@ -433,6 +435,7 @@ export function workerCore(
 	location: SessionLocation,
 	store: Store,
 	root: WorkerParts["root"],
+	telemetry?: TelemetryContext,
 ): Facet {
 	return defineFacet((host, self) => {
 		serveWorkerRegistries(host);
@@ -450,7 +453,7 @@ export function workerCore(
 		});
 		host.serve(HarnessNative, { compose: (table) => table[0]?.value });
 		host.serve(HarnessHost, (_params, self) => {
-			self.contribute(HarnessNative, openHarness(self, init, location, store));
+			self.contribute(HarnessNative, openHarness(self, init, location, store, telemetry));
 			return {};
 		});
 		host.serve(WorkerBoundary, (_params, principal, self) => {
@@ -707,7 +710,13 @@ async function followSession(
  * with the root conversation created from the session's model and cwd. Scheduling starts with `resume()` once the
  * worker's plugins are loaded (the worker entry). Returns the contribution: the natives, read at each use.
  */
-function openHarness(self: Self, init: WorkerInit, location: SessionLocation, store: Store): HarnessParts {
+function openHarness(
+	self: Self,
+	init: WorkerInit,
+	location: SessionLocation,
+	store: Store,
+	telemetry?: TelemetryContext,
+): HarnessParts {
 	const { values } = init;
 	const session = values.session;
 	const config = self.registry(HarnessConfig);
@@ -792,6 +801,8 @@ function openHarness(self: Self, init: WorkerInit, location: SessionLocation, st
 					models,
 					registry: durableRegistry(extensions, switches, durableContext(observing.signal)),
 					settings,
+					// The worker's recorder: Durable's submission and phase spans and the provider requests under them.
+					...(telemetry === undefined ? {} : { telemetry }),
 					// The conversation's location, not its agent cwd alone: a subagent's own may be on another machine.
 					env: async (target, context) => {
 						const env = await execution.value.at(
@@ -805,7 +816,13 @@ function openHarness(self: Self, init: WorkerInit, location: SessionLocation, st
 							read === undefined ? undefined : await lookupMember(read, target.conversationId, context);
 						return name === undefined ? env : deniedForMember(env, init.dataDir, init.values.session.id, name);
 					},
-					onReport: (report) => console.error(`durable: ${report.kind}:`, report.error),
+					onReport: (report) => {
+						if (report.kind === "run_failed") {
+							console.error(runFailedLine(report));
+							return;
+						}
+						console.error(`durable: ${report.kind}:`, report.error);
+					},
 				},
 				ctx,
 			);

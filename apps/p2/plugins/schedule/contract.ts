@@ -2,7 +2,7 @@
 // belong to, the remote that manages them from a session worker, and the remote the server uses to trigger one.
 
 import { arr, bool, int, num, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-schema";
-import { literal, local, method, param, remote, serverHost, sessionHost } from "@p2/app/v1";
+import { evolve, literal, local, method, param, propertiesOf, remote, serverHost, sessionHost } from "@p2/app/v1";
 
 /** Local wall-clock time, `HH:MM` (the scheduler runs in the server's time zone). */
 const ClockSchema = str({ pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$" });
@@ -119,10 +119,19 @@ export const Scheduler = local("p2.scheduler", {
 
 /**
  * Server-to-worker ingress, declared here because plugins may not import one another's files: the same
- * `p2.peer-conversation` v3 the conversations plugin serves, with the members the scheduler uses. `send` admits one
- * input to the session's main conversation.
+ * `p2.peer-conversation` v4 the conversations plugin serves, with the members the scheduler uses. `send` admits one
+ * input to the session's main conversation; `answer` carries the run failure while the newest run failed without an
+ * answer (except for a Stop or a reset).
  */
-export const PeerConversation = remote("p2.peer-conversation", {
+const PeerFailureSchema = obj({ reason: str(), text: str(), taskId: num() });
+const PeerAnswerSchemaV3 = obj({
+	text: opt(str()),
+	busy: bool(),
+	truncated: bool(),
+	limited: bool(),
+	entryId: opt(num()),
+});
+const PeerConversationV3 = remote("p2.peer-conversation", {
 	/** 2: `stop`. 3: `answer` takes a cursor (`after`) and carries the entry id of the answer it returns. */
 	version: 3,
 	params: { session: param.str() },
@@ -148,15 +157,15 @@ export const PeerConversation = remote("p2.peer-conversation", {
 				 * `entryId` is the answer's entry id; with `limited` and no answer, the last entry scanned, so a caller may
 				 * advance its cursor past an answerless stretch.
 				 */
-				answer: method(
-					obj({ after: opt(num()) }),
-					obj({ text: opt(str()), busy: bool(), truncated: bool(), limited: bool(), entryId: opt(num()) }),
-				),
+				answer: method(obj({ after: opt(num()) }), PeerAnswerSchemaV3),
 				stop: method(undefined, obj({ stopped: bool() })),
 			},
 		},
 	},
 });
+export const PeerConversation = evolve(PeerConversationV3, (e) =>
+	e.result("answer", obj({ ...propertiesOf(PeerAnswerSchemaV3), failure: opt(PeerFailureSchema) })),
+);
 
 /**
  * Firing one task, asked of the session worker that owns it: the worker hands the prompt to the manager through
