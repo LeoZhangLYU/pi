@@ -217,6 +217,9 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 							),
 						]);
 					const text = userText(transcript.messages.findLast((message) => message.role === "user"));
+					// `model-error`: the model request fails, for the error paths (`run_failed` notices and failure forwarding).
+					if (text === "model-error")
+						return fauxAssistantMessage([], { stopReason: "error", errorMessage: "fixture model error" });
 					// A one-shot agent answers a small value matching its schema, unless its task is a `json …` or `slow…`
 					// test prompt (exact answers, retries with non-JSON echoes, a long stream to stop).
 					const schema = oneShotSchema(transcript.messages);

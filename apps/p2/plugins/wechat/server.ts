@@ -14,6 +14,7 @@ import {
 	signalOf,
 	untilAborted,
 } from "@p2/app/v1";
+import { processLogs } from "@p2/app/v1/node";
 import { Hosts, Server, serverOf } from "@p2/app/v1/server";
 import {
 	Catalog,
@@ -29,6 +30,7 @@ import {
 import { group, makeCurator, nextPollDelay, type PricedModel, resolveCurateModel } from "./curate.ts";
 import { fetchQrTicket, getUpdates, parseQrStatus, qrStatusUrl, sendText } from "./protocol.ts";
 import { type Account, WechatStore } from "./store.ts";
+import { WatchGate } from "./watch-gate.ts";
 
 /** QR tickets expire; the backend's own long poll is 35 s. */
 const POLL_TIMEOUT_MS = 35_000;
@@ -332,7 +334,11 @@ export default defineFacet((host) => {
 					handled.clear();
 					for (const id of keep) handled.add(id);
 				}
-				console.error("p2 wechat: forwarding batch", batch.messageIds, "text:", batch.text.slice(0, 40));
+				processLogs.append(
+					"wechat",
+					"event",
+					`forwarding batch ${batch.messageIds.join(",")}: ${batch.text.slice(0, 40)}`,
+				);
 				const model = curateModel();
 				const text = model
 					? await makeCurator({
@@ -356,11 +362,11 @@ export default defineFacet((host) => {
 				// Logout or a settled scope during the curator await: this batch must not touch the store, the memory state
 				// or the session afterwards.
 				if (controller.signal.aborted) return;
-				console.error("p2 wechat: tidied:", text.slice(0, 60));
+				processLogs.append("wechat", "event", `tidied: ${text.slice(0, 60)}`);
 				latestContext = batch.contextToken ?? latestContext;
 				if (batch.contextToken !== undefined) await storeRef.value.saveContext(batch.contextToken).catch(() => {});
 				const session = await wechatSession(ctx);
-				console.error("p2 wechat: session", session.id);
+				processLogs.append("wechat", "event", `session ${session.id}`);
 				await withPeer(ctx, async (peer, peerCtx) => {
 					await peer.send(
 						{
@@ -387,12 +393,16 @@ export default defineFacet((host) => {
 			 * poll is the baseline, so a restart does not repeat answers sent before it (a session created while the
 			 * watch runs has nothing before it, so its first answer goes out); after that the broker's cursor drains
 			 * every answer in order, including ones completed while the conversation kept running.
+			 *
+			 * A round reads only while the worker runs and something woke it (see `WatchGate`), and only a round that
+			 * read consumes its wake: a round that threw keeps it and the next round retries, so one transient error
+			 * cannot close the gate until the next WeChat message.
 			 */
 			const watchAnswers = async (controller: AbortController, ctx: Ctx): Promise<void> => {
 				let baseline = false;
 				let lastSent: number | undefined;
-				/** Whether the session had foreground work in the previous round: the round that sees it settle still reads. */
-				let wasBusy = false;
+				/** The newest run failure already sent (or seen at the baseline), so each task's failure goes out once. */
+				let lastFailureTask: number | undefined;
 				/** When this watch began: a session created before it may hold answers forwarded in an earlier run. */
 				const watchingSince = Date.now();
 				/** Whether such a session existed, decided the first time its row is decidable (see `firstLook`). */
@@ -401,105 +411,171 @@ export default defineFacet((host) => {
 				let firstLook = true;
 				/** Failed sends per answer: after a few, the answer is skipped so it cannot hold the later ones back. */
 				const failures = new Map<number, number>();
+				/** Failed sends per run failure: after a few, the failure is skipped so later answers are not held back. */
+				const failureFailures = new Map<number, number>();
 				const stopped = () => controller.signal.aborted || signalOf(ctx).aborted;
-				/** A status change since the last round's read: foreground work can start and settle inside one round. */
-				let statusMoved = false;
+				/** Sends a run failure once, recording its task once sent or skipped; false while a retry is due next round. */
+				const sendFailure = async (
+					account: Account,
+					failure: { readonly reason: string; readonly text: string; readonly taskId: number },
+				): Promise<boolean> => {
+					const sent = await sendText(fetch, account, account.userId, failureMessage(failure), latestContext);
+					if (sent.ok) {
+						lastFailureTask = failure.taskId;
+						awaitingAnswer = false;
+						failureFailures.delete(failure.taskId);
+						await set({ lastMessageAt: Date.now() }, ctx);
+						processLogs.append("wechat", "event", `sent run failure ${failure.taskId}`);
+						return true;
+					}
+					const attempts = (failureFailures.get(failure.taskId) ?? 0) + 1;
+					await set({ error: sent.message }, ctx);
+					if (attempts < SEND_ATTEMPTS) {
+						failureFailures.set(failure.taskId, attempts);
+						return false;
+					}
+					processLogs.append("wechat", "error", `skipping run failure ${failure.taskId}: ${sent.message}`);
+					failureFailures.delete(failure.taskId);
+					lastFailureTask = failure.taskId;
+					awaitingAnswer = false;
+					return true;
+				};
+				const gate = new WatchGate();
+				/** The bot session's own status, as last seen: a change in another session's status never wakes a read. */
+				let seenStatus = JSON.stringify(statuses.statuses.value[WECHAT_SESSION_ID]);
 				const statusWatch = await statuses.statuses.watch(ctx);
-				statusWatch.start(async () => {
-					statusMoved = true;
+				statusWatch.start(async (call) => {
+					if (call.kind !== "value") return;
+					const next = JSON.stringify(call.value[WECHAT_SESSION_ID]);
+					if (next === seenStatus) return;
+					seenStatus = next;
+					gate.moved();
 				});
-				while (!stopped()) {
-					try {
-						const account = await storeRef.value.read();
-						const row = catalog.sessions.value.find((candidate) => candidate.id === WECHAT_SESSION_ID);
-						// The watcher binds an existing, unarchived session only, and only once its model can be decided:
-						// before the host's activation settles, neither the owner's default (which replaces one this
-						// machine cannot run) nor the model catalog is readable, and a start with an unknown model fails
-						// its address for good. A row is decidable when its own model resolves, or when the owner's default
-						// does (the heal then leaves a runnable row). The forward path creates the session on the first
-						// message instead.
-						const resources = modelResources.value?.resources;
-						const chosen = ownerModel();
-						const resolves = (model: { provider: string; modelId: string } | undefined) =>
-							model !== undefined && resources?.models.getModel?.(model.provider, model.modelId) !== undefined;
-						const binds =
-							row !== undefined && row.archivedAt === null && (resolves(row.model) || resolves(chosen?.model));
-						if (firstLook && row !== undefined && binds) {
-							firstLook = false;
-							// Its row's age decides, not when it became visible: the catalog is read from SQLite
-							// asynchronously and may arrive rounds late, which must not make an old session look like one
-							// created while watching (its earlier answers would go out again).
-							existed = row.createdAt < watchingSince;
+				/** One watch round: reads the bot session when woken; a throw hands the wake to the next round. */
+				const round = async (): Promise<void> => {
+					const account = await storeRef.value.read();
+					const row = catalog.sessions.value.find((candidate) => candidate.id === WECHAT_SESSION_ID);
+					// The watcher binds an existing, unarchived session only, and only once its model can be decided:
+					// before the host's activation settles, neither the owner's default (which replaces one this
+					// machine cannot run) nor the model catalog is readable, and a start with an unknown model fails
+					// its address for good. A row is decidable when its own model resolves, or when the owner's default
+					// does (the heal then leaves a runnable row). The forward path creates the session on the first
+					// message instead.
+					const resources = modelResources.value?.resources;
+					const chosen = ownerModel();
+					const resolves = (model: { provider: string; modelId: string } | undefined) =>
+						model !== undefined && resources?.models.getModel?.(model.provider, model.modelId) !== undefined;
+					const binds =
+						row !== undefined && row.archivedAt === null && (resolves(row.model) || resolves(chosen?.model));
+					if (firstLook && row !== undefined && binds) {
+						firstLook = false;
+						// Its row's age decides, not when it became visible: the catalog is read from SQLite
+						// asynchronously and may arrive rounds late, which must not make an old session look like one
+						// created while watching (its earlier answers would go out again).
+						existed = row.createdAt < watchingSince;
+					}
+					// A hold restarts the worker's idle clock, so a round that holds an idle worker keeps it (and all
+					// the conversation state a team's session holds) resident for good. The first round holds it once,
+					// for the baseline; afterwards it is held only while it has foreground work (an answer is on its
+					// way), in the round that sees that work settle, or while a message just admitted awaits its answer.
+					// A round without any of those lets the worker idle out.
+					const busy = (statuses.statuses.value[WECHAT_SESSION_ID]?.busy.length ?? 0) > 0;
+					const awaiting = awaitingAnswer && Date.now() - sentAt < ANSWER_WAIT_MS;
+					const running = hosts.workers.value[WECHAT_SESSION_ID]?.running === true;
+					const reading = gate.reading(baseline, running, busy, awaiting);
+					if (!reading) {
+						// Nothing can be read this round (no wake, or the worker is stopped): nothing is consumed, so a
+						// move or a send retry waits for the worker to run.
+						gate.idle();
+						return;
+					}
+					// A round that cannot read for want of an account or a bindable row consumes nothing: the wake
+					// stays for the round that can.
+					if (!account || !binds) return;
+					// Moves the row to a model and place this machine can run before anything is asked of it.
+					await wechatSession(ctx);
+					if (!baseline) {
+						if (existed) {
+							// The baseline is only taken once the call returns: a failed round must not look like one.
+							const answer = await withPeer(ctx, (peer, peerCtx) => peer.answer({}, peerCtx));
+							baseline = true;
+							lastSent = answer.entryId;
+							lastFailureTask = answer.failure?.taskId;
+						} else {
+							// Created while watching: the conversation is new, so its first answer is forwarded too.
+							baseline = true;
 						}
-						// A hold restarts the worker's idle clock, so a round that holds an idle worker keeps it (and all
-						// the conversation state a team's session holds) resident for good. The first round holds it once,
-						// for the baseline; afterwards it is held only while it has foreground work (an answer is on its
-						// way), in the round that sees that work settle, or while a message just admitted awaits its answer.
-						// A round without any of those lets the worker idle out.
-						const busy = (statuses.statuses.value[WECHAT_SESSION_ID]?.busy.length ?? 0) > 0;
-						const awaiting = awaitingAnswer && Date.now() - sentAt < ANSWER_WAIT_MS;
-						const running = hosts.workers.value[WECHAT_SESSION_ID]?.running === true;
-						// A status change wakes a read even when no round saw its busy pulse: a fast task starts and
-						// settles between two rounds.
-						const watching = !baseline || (running && (busy || wasBusy || awaiting || statusMoved));
-						statusMoved = false;
-						wasBusy = busy;
-						if (account && binds && watching) {
-							// Moves the row to a model and place this machine can run before anything is asked of it.
-							await wechatSession(ctx);
-							if (!baseline) {
-								if (existed) {
-									// The baseline is only taken once the call returns: a failed round must not look like one.
-									const answer = await withPeer(ctx, (peer, peerCtx) => peer.answer({}, peerCtx));
-									baseline = true;
-									lastSent = answer.entryId;
-								} else {
-									// Created while watching: the conversation is new, so its first answer is forwarded too.
-									baseline = true;
-								}
-							} else {
-								for (;;) {
-									if (stopped()) break;
-									const answer = await withPeer(ctx, (peer, peerCtx) =>
-										peer.answer({ after: lastSent ?? 0 }, peerCtx),
-									);
-									if (answer.text === undefined || answer.entryId === undefined) {
-										// A scan that hit its cap with no answer still names the last entry it read: move the
-										// cursor past that answerless stretch instead of rescanning it forever.
-										if (answer.text === undefined && answer.entryId !== undefined && answer.limited) {
-											lastSent = answer.entryId;
-											continue;
-										}
-										break;
-									}
-									if (stopped()) break;
-									const sent = await sendText(fetch, account, account.userId, answer.text, latestContext);
-									if (sent.ok) {
-										lastSent = answer.entryId;
-										awaitingAnswer = false;
-										failures.delete(answer.entryId);
-										await set({ lastMessageAt: Date.now() }, ctx);
-										continue;
-									}
-									const attempts = (failures.get(answer.entryId) ?? 0) + 1;
-									await set({ error: sent.message }, ctx);
-									if (attempts < SEND_ATTEMPTS) {
-										failures.set(answer.entryId, attempts);
-										break;
-									}
-									console.error("p2 wechat: skipping answer", answer.entryId, sent.message);
-									failures.delete(answer.entryId);
-									lastSent = answer.entryId;
-									awaitingAnswer = false;
-								}
+						gate.read(busy);
+						return;
+					}
+					let retrySend = false;
+					for (;;) {
+						if (stopped()) break;
+						const answer = await withPeer(ctx, (peer, peerCtx) => peer.answer({ after: lastSent ?? 0 }, peerCtx));
+						if (answer.text !== undefined && answer.entryId !== undefined) {
+							if (stopped()) break;
+							const sent = await sendText(fetch, account, account.userId, answer.text, latestContext);
+							if (sent.ok) {
+								lastSent = answer.entryId;
+								awaitingAnswer = false;
+								failures.delete(answer.entryId);
+								await set({ lastMessageAt: Date.now() }, ctx);
+								processLogs.append("wechat", "event", `sent answer ${answer.entryId}`);
+								continue;
+							}
+							const attempts = (failures.get(answer.entryId) ?? 0) + 1;
+							await set({ error: sent.message }, ctx);
+							if (attempts < SEND_ATTEMPTS) {
+								failures.set(answer.entryId, attempts);
+								retrySend = true;
+								break;
+							}
+							processLogs.append("wechat", "error", `skipping answer ${answer.entryId}: ${sent.message}`);
+							failures.delete(answer.entryId);
+							lastSent = answer.entryId;
+							awaitingAnswer = false;
+							continue;
+						}
+						// No answer in this window: send the run failure once, then advance past an answerless
+						// stretch or stop.
+						const failure = answer.failure;
+						if (failure !== undefined && failure.taskId !== lastFailureTask) {
+							if (!(await sendFailure(account, failure))) {
+								retrySend = true;
+								break;
 							}
 						}
-					} catch {
-						// The worker or the store went away under this round: the next one tries again.
+						// A scan that hit its cap with no answer still names the last entry it read: move the
+						// cursor past that answerless stretch instead of rescanning it forever.
+						if (answer.entryId !== undefined && answer.limited) {
+							lastSent = answer.entryId;
+							continue;
+						}
+						break;
 					}
-					await sleep(ANSWER_WATCH_MS);
+					gate.read(busy, retrySend);
+				};
+				try {
+					while (!stopped()) {
+						try {
+							await round();
+						} catch (error) {
+							// A wake belongs to the round that reads: a failed round hands it to the next one, so a
+							// transient error (a worker restart under the read, a store hiccup) cannot close the gate
+							// until the next WeChat message.
+							processLogs.append("wechat", "error", `answer watch round failed: ${errorMessage(error)}`);
+							if (gate.failed()) {
+								processLogs.notice(
+									"wechat",
+									`The answer watch failed ${WatchGate.RETRY_LIMIT} rounds in a row and waits for the session's status to change again: ${errorMessage(error)}`,
+								);
+							}
+						}
+						await sleep(ANSWER_WATCH_MS);
+					}
+				} finally {
+					await statusWatch.stop();
 				}
-				await statusWatch.stop();
 			};
 
 			/** The receive loop: wait for a signed-in account, then long-poll, group, forward, until the scope ends. */
@@ -507,7 +583,9 @@ export default defineFacet((host) => {
 				loop?.abort();
 				const controller = new AbortController();
 				loop = controller;
-				void watchAnswers(controller, ctx);
+				void watchAnswers(controller, ctx).catch((error: unknown) => {
+					processLogs.append("wechat", "error", `answer watch ended: ${errorMessage(error)}`);
+				});
 				try {
 					let buf = await storeRef.value.readBuf();
 					latestContext = (await storeRef.value.readContext()) ?? latestContext;
@@ -541,7 +619,7 @@ export default defineFacet((host) => {
 							Date.now(),
 						))
 							await forward(ctx, controller, batch).catch((error: unknown) => {
-								console.error("p2 wechat: forward failed", error);
+								processLogs.append("wechat", "error", `forward failed: ${errorMessage(error)}`);
 							});
 					}
 				} finally {
@@ -568,10 +646,12 @@ export default defineFacet((host) => {
 					loop?.abort();
 					loop = undefined;
 					await storeRef.value.clear();
-					// Nothing of the previous account may survive into the next login: the reply context and the
-					// deduplicated message ids belong to it.
+					// Nothing of the previous account may survive into the next login: the reply context, the
+					// deduplicated message ids and the pending answer wait belong to it.
 					latestContext = undefined;
 					handled.clear();
+					awaitingAnswer = false;
+					sentAt = 0;
 					await set({ status: "signed-out", qr: undefined, account: undefined, error: undefined }, ctx);
 					return null;
 				},
@@ -599,3 +679,16 @@ export default defineFacet((host) => {
 
 /** The session's worker as the bot holds it: the server's own peer reference (the broker's, from this side). */
 const holdPeer = (session: string, ctx: Ctx) => awaitWithContext(ctx.get(PeerConversation, { session }), ctx);
+
+/** The Weixin text for a run failure: its reason, and its detail when that says more than the reason. */
+function failureMessage(failure: { readonly reason: string; readonly text: string }): string {
+	const text = failure.text.trim();
+	return text === "" || text === failure.reason
+		? `运行失败（${failure.reason}）`
+		: `运行失败（${failure.reason}）：${text}`;
+}
+
+/** An error as one log line: its message, or its text when it is not an `Error`. */
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
