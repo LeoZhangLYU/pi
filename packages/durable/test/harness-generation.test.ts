@@ -219,6 +219,28 @@ describe("generation", () => {
 		await harness.close(context);
 	});
 
+	it("retries a DeepSeek thinking-mode pass-back rejection like any transient upstream error", async () => {
+		const setup = chatSetup();
+		addSection(setup.registry, "preamble", () => "p", { tag: false });
+		const thinkingModeError = fauxAssistantMessage([], {
+			stopReason: "error",
+			errorMessage:
+				'400 {"error":{"message":"The `content[].thinking` in the thinking mode must be passed back to the API. (request_id: f5980a14-d36d-465a-8eaa-b77b01350e4f)","type":"upstream_error"},"type":"error"}',
+		});
+		setup.faux.setResponses([thinkingModeError, fauxAssistantMessage("recovered")]);
+		setup.settings.retry = { enabled: true, maxRetries: 3, baseDelayMs: 1 };
+		const { harness, root } = await openChat(new MemoryStorage(), setup);
+		const values = livePublications(harness);
+		harness.resume();
+		const settled = await (await root.submit({ type: "input", content: "hi" }, context)).wait(context);
+		expect(settled.status).toBe("done");
+		expect(
+			values.some((value) => value.generation?.retry?.error?.includes("thinking mode must be passed back")),
+		).toBe(true);
+		expect(values.some((value) => value.generation?.attempt === 2)).toBe(true);
+		await harness.close(context);
+	});
+
 	it("fails with model_error once retries are exhausted", async () => {
 		const setup = chatSetup();
 		setup.faux.setResponses([ERROR_503, ERROR_503, fauxAssistantMessage("never")]);

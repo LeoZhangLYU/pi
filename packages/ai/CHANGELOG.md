@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A DeepSeek thinking-mode rejection (`The content[].thinking / reasoning_content / reasoning_text in the thinking mode must be passed back to the API`) is now classified as retryable. Behind a gateway that routes one model to several upstreams, one upstream can reject a history whose reasoning it cannot recover while the next attempt succeeds; a thinking-budget 400 does not match and stays non-retryable
+
 ### Added
 
 - Added `compat.allowCrossModelThinkingReplay` for Anthropic-compatible gateways that ignore thinking signatures: with it set, thinking blocks written by another model are replayed without their signature instead of being dropped, and empty signatures are sent instead of converting thinking to text. Redacted thinking is always dropped. Experimental, off by default, and refused on `api.anthropic.com`, which validates signatures
