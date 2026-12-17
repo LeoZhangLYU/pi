@@ -217,6 +217,23 @@ describe("one-shot agents and subagent archiving in the browser", { skip: !brows
 		);
 		assert.equal(members[0], "hr", "the HR manager first");
 		assert.deepEqual(members.toSorted(), ["helper", "hr"]);
+		// The main conversation is listed with its state above the members; it is idle after its turns.
+		assert.equal(
+			await browser.evaluate(`document.querySelector('.team-members-panel .team-list .team-row')?.dataset.testid`),
+			"team-member-main",
+		);
+		assert.equal(
+			await browser.evaluate(`document.querySelector('[data-testid=team-member-main] strong')?.textContent`),
+			"Main conversation",
+		);
+		assert.equal(
+			await browser.evaluate(`document.querySelector('[data-testid=team-member-main]')?.dataset.status`),
+			"idle",
+		);
+		assert.equal(
+			await browser.evaluate(`document.querySelector('[data-testid=team-member-main] > small')?.textContent`),
+			"Idle",
+		);
 		// Read only: no buttons inside but Close.
 		assert.equal(
 			await browser.evaluate(`document.querySelectorAll('${TEAM_PANEL} button:not(.side-panel-resize)').length`),
@@ -255,5 +272,28 @@ describe("one-shot agents and subagent archiving in the browser", { skip: !brows
 		await browser.click(".team-members-panel button[aria-label=Close]");
 		await browser.wait(`document.querySelector(${JSON.stringify(TEAM_PANEL)})===null`);
 		await browser.metrics(1280, 900);
+	});
+
+	it("shows the main conversation working in the team sidebar while its turn runs", async () => {
+		await browser.open(`http://127.0.0.1:${fixture.server.port}/s/${session}`);
+		await browser.wait(`document.querySelector(${JSON.stringify(TEAM_BUTTON)})`);
+		if (await browser.evaluate(`document.querySelector(${JSON.stringify(TEAM_PANEL)})===null`)) {
+			await browser.click(TEAM_BUTTON);
+		}
+		const main = `document.querySelector('[data-testid=team-member-main]')`;
+		await browser.wait(main);
+		const chat = await holdIn(owner, Chat, { session, conversation: 1 }, "participant");
+		await chat.send({ text: "slow-tool", requestId: "slow-main" }, BACKGROUND_CONTEXT);
+		// The main agent's turn is foreground work in the main conversation: its row says so while every member stays idle.
+		await browser.wait(`${main}?.dataset.status==='working' && ${main}.textContent.includes('Working')`);
+		assert.equal(
+			await browser.evaluate(
+				`[...document.querySelectorAll('[data-testid=team-member]')].every((e)=>e.dataset.status==='idle')`,
+			),
+			true,
+		);
+		await until(chat.view, (view) => !live(view)?.run, 30_000);
+		await browser.wait(`${main}?.dataset.status==='idle'`);
+		chat.release();
 	});
 });

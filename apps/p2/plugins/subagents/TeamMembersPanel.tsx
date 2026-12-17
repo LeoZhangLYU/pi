@@ -3,7 +3,16 @@ import { CloseIcon, Slot, setMultiSidebarOpen, toggleShowArchived, useMessages, 
 import { type Child, isTeamExecutor, roleOfChild, teamRows } from "./contract.ts";
 import { teamMessages } from "./messages.ts";
 
-export function TeamMembersPanel({ members, busy }: { members: readonly Child[]; busy: readonly number[] }) {
+export function TeamMembersPanel({
+	members,
+	busy,
+	main,
+}: {
+	members: readonly Child[];
+	busy: readonly number[];
+	/** The session's main conversation, which works without being one of its members. */
+	main?: number;
+}) {
 	const { t } = useMessages(teamMessages);
 	const showArchived = useShowArchived();
 	const rows = teamRows(members);
@@ -11,6 +20,7 @@ export function TeamMembersPanel({ members, busy }: { members: readonly Child[];
 	// Separate active and archived members
 	const activeMembers = rows.filter((child) => !child.archived);
 	const archivedMembers = rows.filter((child) => child.archived);
+	const mainWorking = main !== undefined && busy.includes(main);
 
 	const roleLabel = (child: Child): string => {
 		const role = roleOfChild(child);
@@ -34,9 +44,22 @@ export function TeamMembersPanel({ members, busy }: { members: readonly Child[];
 			</header>
 
 			<div className="side-panel-body">
-				{/* Active members */}
-				{activeMembers.length ? (
+				{/* The main conversation, then the active members */}
+				{(main !== undefined || activeMembers.length > 0) && (
 					<div className="team-list">
+						{main !== undefined && (
+							<div
+								className="team-row"
+								data-testid="team-member-main"
+								data-status={mainWorking ? "working" : "idle"}
+							>
+								<span>
+									<strong>{t("mainConversation")}</strong>
+									<small>{t("roleMain")}</small>
+								</span>
+								<small>{mainWorking ? t("working") : t("idle")}</small>
+							</div>
+						)}
 						{activeMembers.map((child) => {
 							const isWorking = busy.includes(child.conversationId);
 							const role = roleLabel(child);
@@ -67,9 +90,8 @@ export function TeamMembersPanel({ members, busy }: { members: readonly Child[];
 							);
 						})}
 					</div>
-				) : (
-					<p className="empty-note">{t("noMembers")}</p>
 				)}
+				{activeMembers.length === 0 && <p className="empty-note">{t("noMembers")}</p>}
 
 				{/* Members that are channels rather than agents (the wechat plugin's bot). */}
 				<Slot name="team-members-extra" />
