@@ -6,6 +6,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { DocumentReader } from "@earendil-works/pi-durable";
 import { keyedRegistry } from "./chord.ts";
+import type { Location } from "./location.ts";
 
 /**
  * The name of the team member conversation `conversationId` belongs to, or undefined when it belongs to no member (the
@@ -19,7 +20,9 @@ export const MemberGrants =
 
 /** The skills a session's conversations can be granted, by name; `undefined` when they cannot be read now. */
 export const SkillCatalogue =
-	keyedRegistry<(context: Context) => Promise<readonly string[] | undefined>>("p2.skill-catalogue");
+	keyedRegistry<(location: Location | undefined, context: Context) => Promise<readonly string[] | undefined>>(
+		"p2.skill-catalogue",
+	);
 
 /** The owner MCP servers that can be granted, by name; `undefined` when they cannot be read now. */
 export const McpCatalogue =

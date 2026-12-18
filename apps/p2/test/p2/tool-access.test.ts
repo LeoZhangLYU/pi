@@ -19,6 +19,7 @@ import {
 	Subagents,
 	stillGiven,
 } from "../../plugins/subagents/contract.worker.ts";
+import { refreshedTools } from "../../plugins/subagents/member-tools.ts";
 import { enableScriptTools } from "../../plugins/subagents/tools.ts";
 import { guardTool, type P2Tool } from "../../src/runtime/tool-access.ts";
 
@@ -299,6 +300,14 @@ describe("tools given to agents", () => {
 			"read",
 			"mcp__files__echo",
 		]);
+		const renamed = { ...member, tools: ["read", "mcp__files__old"] };
+		const replacement = refreshedTools(caller, local, renamed, new Set([reachable.name]));
+		assert.ok(replacement && typeof replacement !== "string");
+		assert.deepEqual(replacement.chosen, ["read", reachable.name]);
+		assert.equal(
+			refreshedTools(caller, local, { ...member, tools: replacement.chosen }, new Set([reachable.name])),
+			undefined,
+		);
 		// No grant: nothing is added, and a name the grants no longer allow is dropped.
 		assert.deepEqual(stillGiven(caller, local, member, { allowed: new Set() }), ["read"]);
 		assert.deepEqual(

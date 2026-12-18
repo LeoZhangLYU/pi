@@ -22,38 +22,9 @@ import {
 	sanitizeProviderId,
 } from "../models/custom-providers.ts";
 import { loginMessages } from "./messages.ts";
+import { modelsText, parseModels } from "./model-lines.ts";
 
 const NO_AUTOCORRECT = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false } as const;
-
-/** `id = display name | reasoning` per line, as the textarea edits models. */
-function modelsText(models: readonly { id: string; name?: string; reasoning?: boolean }[]): string {
-	return models
-		.map((model) => {
-			const label = model.name ? `${model.id} = ${model.name}` : model.id;
-			return model.reasoning ? `${label} | reasoning` : label;
-		})
-		.join("\n");
-}
-
-function parseModels(text: string): { id: string; name?: string; reasoning?: boolean }[] {
-	const models: { id: string; name?: string; reasoning?: boolean }[] = [];
-	const seen = new Set<string>();
-	for (const line of text.split("\n")) {
-		const [head, ...flags] = line.split("|");
-		const [rawId, ...rest] = (head ?? "").split("=");
-		const id = rawId?.trim() ?? "";
-		if (!id || seen.has(id)) continue;
-		seen.add(id);
-		const name = rest.join("=").trim();
-		const reasoning = flags.some((flag) => flag.trim().toLowerCase() === "reasoning");
-		models.push({
-			id,
-			...(name && name !== id ? { name } : {}),
-			...(reasoning ? { reasoning: true } : {}),
-		});
-	}
-	return models;
-}
 
 type ThinkingSignatures = "auto" | "on" | "off";
 
@@ -107,7 +78,7 @@ function CustomProviderForm({
 				BACKGROUND_CONTEXT,
 			);
 			if (!found.length) setError(t("fetchFailed"));
-			else setModels(modelsText(found));
+			else setModels((current) => modelsText(found, current));
 		} catch (reason) {
 			setError(`${t("fetchFailed")} ${errorText(reason)}`);
 		} finally {

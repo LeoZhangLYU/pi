@@ -10,6 +10,7 @@ import { BACKGROUND_CONTEXT } from "@p2/app/v1";
 import { Chat } from "../../plugins/chat/contract.ts";
 import { PromptResources } from "../../plugins/prompt/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
+import { SessionStatus } from "../../plugins/status/contract.ts";
 import { type Child, Subagents } from "../../plugins/subagents/contract.ts";
 import type { RefIn } from "../../src/runtime/chord.ts";
 import { type Fixture, holdIn, startFixture, until } from "./helpers.ts";
@@ -168,6 +169,49 @@ describe("member-level isolation (fake provider)", () => {
 		sub.release();
 	});
 
+	it("refreshes an open skill list on grants and revocations without a file change", async () => {
+		const resources = await holdIn(
+			fixture.browser(),
+			PromptResources,
+			{ session, conversation: member(children.children.value, "plain")!.conversationId },
+			"participant",
+		);
+		try {
+			await until(resources.skills, (skills) => skills.some((skill) => skill.name === "deploy"));
+			for (const skills of [["audit", "deploy"], ["audit", "audit"], []]) {
+				const expected = [...new Set(skills)];
+				const changed = await staff({ action: "configure", name: "plain", skills });
+				assert.equal(changed.isError, false, text(changed));
+				await until(resources.skills, (list) => list.length === expected.length, 5000);
+				assert.deepEqual(resources.skills.value.map((skill) => skill.name).sort(), expected);
+			}
+		} finally {
+			resources.release();
+		}
+	});
+
+	it("checks project skills at the new or retained member location", async () => {
+		const cwd = join(fixture.workspace, "other");
+		const directory = join(cwd, ".pi", "skills", "local-only");
+		await mkdir(directory, { recursive: true });
+		await writeFile(
+			join(directory, "SKILL.md"),
+			"---\nname: local-only\ndescription: Local only.\n---\nLocal instructions.",
+		);
+		const name = "local";
+		const skills = ["local-only"];
+		const hired = await staff({ action: "hire", name, role: "executor", duty: "helps", cwd, skills });
+		assert.equal(hired.isError, false, text(hired));
+		const configured = await staff({ action: "configure", name, skills });
+		assert.equal(configured.isError, false, text(configured));
+		const sub = await memberChat(name);
+		const view = await give(sub, name, "hi");
+		assert.match(sections(view).skills ?? "", /<name>local-only<\/name>/);
+		const refused = await staff({ action: "configure", name, followSession: true, skills });
+		assert.match(text(refused), /Unknown skills: local-only/);
+		sub.release();
+	});
+
 	it("denies a member's file tools the data directory; the main agent reads it", async () => {
 		const sub = await memberChat("plain");
 		const reading = async (path: string) => {
@@ -195,5 +239,41 @@ describe("member-level isolation (fake provider)", () => {
 		);
 		assert.notEqual(main?.isError, true, text(main));
 		sub.release();
+	});
+
+	it("keeps a fixed member's open resources at its directory when the session moves away", async () => {
+		const owner = fixture.browser();
+		const sessions = await holdIn(owner, Sessions, {}, "owner");
+		const status = await holdIn(owner, SessionStatus, {}, "reader");
+		const cwd = join(fixture.workspace, "other");
+		await until(status.statuses, (value) => value?.[session]?.tasks === 0);
+		const root = await holdIn(owner, PromptResources, { session, conversation: 1 }, "participant");
+		const hasLocal = (skills: readonly { name: string }[]) => skills.some((skill) => skill.name === "local-only");
+		await sessions.relocate({ id: session, cwd, env: null }, BACKGROUND_CONTEXT);
+		await until(root.skills, hasLocal);
+		const resources = await holdIn(
+			owner,
+			PromptResources,
+			{
+				session,
+				conversation: member(children.children.value, "local")!.conversationId,
+			},
+			"participant",
+		);
+		try {
+			await until(resources.skills, (list) => list.some((skill) => skill.name === "local-only"));
+			await sessions.relocate({ id: session, cwd: fixture.workspace, env: null }, BACKGROUND_CONTEXT);
+			await until(root.skills, (skills) => !hasLocal(skills) && skills.length > 0);
+			await writeFile(
+				join(cwd, ".pi", "skills", "local-only", "SKILL.md"),
+				"---\nname: local-only\ndescription: Updated.\n---\nNew instructions.",
+			);
+			await until(resources.skills, (list) => list.some((skill) => skill.description === "Updated."), 6000);
+		} finally {
+			root.release();
+			resources.release();
+			sessions.release();
+			status.release();
+		}
 	});
 });

@@ -228,7 +228,7 @@ describe("reports", () => {
 		expect(infoOf("disk gone")).toEqual({ kind: "storage_failed" });
 	});
 
-	it("report only model_error and no_model failures as run_failed, not other failed outcomes", async () => {
+	it("do not report non-generation task failures as run_failed even when they carry model errors", async () => {
 		const reasons = [
 			"model_error",
 			"no_model",
@@ -270,11 +270,7 @@ describe("reports", () => {
 			await harness.waitForTask(id, context);
 		}
 		const task = { id: expect.any(Number), kind: "test.failed-outcome", conversationId: root.id };
-		await eventually(() => reports.filter((report) => report.info.kind === "run_failed").length === 2);
-		expect(reports.filter((report) => report.info.kind === "run_failed")).toEqual([
-			{ message: "model_error", info: { kind: "run_failed", task, reason: "model_error" } },
-			{ message: "no_model", info: { kind: "run_failed", task, reason: "no_model" } },
-		]);
+		expect(reports.filter((report) => report.info.kind === "run_failed")).toEqual([]);
 		// The crash-ended reasons keep their own report, once each; the rest report neither.
 		expect(reports.filter((report) => report.info.kind === "task_interrupted")).toEqual([
 			{

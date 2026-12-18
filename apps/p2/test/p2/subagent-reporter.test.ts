@@ -3,7 +3,51 @@ import { test } from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ConversationHandle, SettledSubmissionRecord, Submission } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT, type Context } from "@p2/app/v1";
-import { failureText, settledOrWithdrawn, settleFailure } from "../../plugins/subagents/tools.ts";
+import { failureText, Reporter, Settle, settledOrWithdrawn, settleFailure } from "../../plugins/subagents/tools.ts";
+
+for (const task of [Reporter, Settle]) {
+	test(`${task.definition.name}: a claim committed before admission wins over an older snapshot`, async () => {
+		const report = { intent: "answered", text: "done", answer: 42 };
+		const member = { conversationId: 2, tools: [] };
+		const sent: string[] = [];
+		const tx = {
+			doc: async () => ({ agents: { bob: { ...member, claimed: ["42:1"] } }, items: [] }),
+		};
+		const runtime = {
+			snapshot: async () => ({ agents: { bob: member } }),
+			conversation: async () => ({
+				id: 1,
+				submit: async (first: { requestId?: string }, second: { requestId: string }) => {
+					sent.push(first.requestId ?? second.requestId);
+				},
+			}),
+			commit: async (change: (current: typeof tx) => Promise<unknown>) => change(tx),
+		};
+		const checkpoint = {
+			phase: "report",
+			report,
+			reports: [
+				{ ...report, parent: 1 },
+				{ ...report, parent: 1, answer: 43 },
+			],
+		};
+		const run = task.definition.phases.report;
+		const record = {
+			id: 7,
+			input: { name: "bob", manager: "bob", conversationId: 2, parent: 1 },
+			state: { checkpoint },
+		};
+		// 两个阶段只读检查点和会话标识，测试运行时只实现投递用到的操作。
+		type Direct = Parameters<typeof Reporter.definition.phases.report>;
+		type Batch = Parameters<typeof Settle.definition.phases.report>;
+		await run(
+			record as unknown as Direct[0] & Batch[0],
+			runtime as unknown as Direct[1] & Batch[1],
+			BACKGROUND_CONTEXT,
+		);
+		assert.deepEqual(sent, task === Settle ? ["team-settle:7:1:1"] : []);
+	});
+}
 
 type Status = "queued" | "placed";
 

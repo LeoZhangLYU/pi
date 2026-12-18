@@ -49,7 +49,8 @@ export const loginMessages = defineMessages("p2.login", {
 		apiKeyKeep: "Leave empty to keep the saved key.",
 		clearKey: "Clear the saved key",
 		models: "Models",
-		modelsHint: "One model per line: an ID, or ID = display name. Add | reasoning for a thinking model.",
+		modelsHint:
+			"One model per line: an ID, or ID = display name. Add | reasoning for a thinking model. Escape literal pipes as \\|.",
 		thinkingSignatures: "Thinking signatures",
 		thinkingSignaturesAuto: "Automatic",
 		thinkingSignaturesOn: "Replay empty signatures",
@@ -116,7 +117,7 @@ export const loginMessages = defineMessages("p2.login", {
 		apiKeyKeep: "留空表示保留已保存的密钥。",
 		clearKey: "清除已保存的密钥",
 		models: "模型",
-		modelsHint: "每行一个：模型 ID，或 ID = 显示名称；思考模型再加 | reasoning。",
+		modelsHint: "每行一个：模型 ID，或 ID = 显示名称；思考模型在行尾加 | reasoning。名称或 ID 中的竖线可写成 \\|。",
 		thinkingSignatures: "Thinking 签名",
 		thinkingSignaturesAuto: "自动",
 		thinkingSignaturesOn: "回放空签名",

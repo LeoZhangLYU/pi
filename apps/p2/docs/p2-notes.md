@@ -679,29 +679,32 @@ Settings sheet's entry list.
   failure per session. The WeChat bot gets failures too: `PeerConversation` v4 `answer` carries
   `failure: { reason, text, taskId }` while the main conversation's newest run failed without an answer (every reason
   except `aborted` and `reset`; `text` is the detail, else the reason; v3 pages/workers bind through `accepts` and
-  never see the field). The bot sends `运行失败（<reason>）：<text>` once per `taskId` (recorded in memory; its
-  baseline marks an existing failure as seen so a restart does not resend it; a failed send retries a few rounds, then
-  skips it). Known gaps: Durable keeps only the newest `pi.live.runFailure`, so a failure overwritten by a newer run
-  before the watch reads it is not sent; the web notice is still only the latest per session.
+  never see the field). The bot keeps `运行失败（<reason>）：<text>` in memory by `taskId` for the current watch only
+  (at most five send attempts, never in the answer outbox). It marks an existing failure as seen on startup.
+  Known gaps: Durable keeps only the newest `pi.live.runFailure`, so a failure overwritten by a newer run before
+  the watch reads it is not sent; the web notice is still only the latest per session.
   `test/p2` coverage: `worker-notices.test.ts`, `peer-failure.test.ts`, `wechat-failure.test.ts`,
   `subagent-failure.test.ts`.
-- **WeChat answer watch** (`plugins/wechat/server.ts`, the gate in `plugins/wechat/watch-gate.ts`): each round forwards
-  the bot session's completed answers and run failures. A round reads only while the session's worker runs and a wake is
-  held: the session is busy, a message awaits its answer (up to `ANSWER_WAIT_MS`), the previous round was busy or is due
-  a send retry, or the bot session's own status changed (only that session's entry is compared; other sessions' status
-  churn never wakes a read). A wake is consumed only by a round that read: a round that could not read for want of an
-  account, a bindable row or a running worker keeps it and reads once it can (a status move that lands while the worker
-  is stopped, or while a round is reading, waits for the next round), and a round that threw keeps it and retries next
-  round (at most `WatchGate.RETRY_LIMIT` failed rounds in a row, then it waits for the next status change and leaves an
-  owner notice).
-  One transient store/worker error therefore no longer closes the gate until the next WeChat message (the missed-answer
-  bug: previously the wake was cleared before the read and the error swallowed). Bot logs go to the logs source
-  `wechat` (`processLogs`: events for sent answers/run failures and forwarded batches, errors for skipped sends, failed
-  rounds, failed forwards and an answer watch that ended with an error), never `console.error`. Logout forgets the
-  pending answer wait with the rest of the account. The restart baseline is unchanged (at-most-once: the first read
-  takes the newest answer as the cursor), so an answer completed while the server was down is still skipped by design. `test/p2` coverage:
-  `wechat-watch-gate.test.ts` (the gate's wake/retry semantics), `wechat-schedule.test.ts` (a scheduled task's answer
-  forwarded with no inbound message), `wechat-forward.test.ts`, `wechat-failure.test.ts`, `wechat-watch-idle.test.ts`.
+- **WeChat answer watch** (`plugins/wechat/server.ts`, the gate in `plugins/wechat/watch-gate.ts`): completed answers
+  from the main conversation go into an outbox bound to the account (`botId`, `userId`) and the fixed WeChat session's
+  `createdAt`. Before sending, the bot writes the scan cursor `after` and the `pending` array together to
+  `<data>/wechat-outbox.json` (atomic write, mode 0600). It removes an answer only after WeChat acknowledges it.
+  Retries keep the original `context_token` and `client_id`. Delivery is at least once: a lost acknowledgement can
+  mean a duplicate. The first retries are quick; after the fifth failure the delay doubles up to 5 minutes without
+  holding up newer messages. At 128 pending answers the watch pauses the scan; Durable keeps later answers until
+  there is room.
+  On restart with the same account and session, the watch catches up from `after`. Pending answers can retry without
+  starting a worker. Only the first time the watch is enabled for an existing session does it start at the newest
+  answer rather than forward old history. Logout or a change of account clears the outbox and the pending answer wait.
+  Reading the conversation needs a running worker and a wake: the session is busy, a message awaits its answer (up to
+  `ANSWER_WAIT_MS`), the previous round was busy or the bot session's own status changed (other sessions never wake
+  a read). Only a successful read consumes its wake. A missing account, session row or running worker leaves it pending,
+  as does a status change during a read. After `WatchGate.RETRY_LIMIT` consecutive failed rounds the gate leaves an
+  owner notice and waits for the next status change. This limit does not drop pending answers. Bot logs go to the
+  `wechat` source (`processLogs`), never `console.error`.
+  `test/p2` coverage: `wechat-outbox.test.ts`, `wechat-store.test.ts`, `wechat-schedule.test.ts` (a scheduled task's
+  answer forwarded with no inbound message), `wechat-watch-gate.test.ts`, `wechat-forward.test.ts`,
+  `wechat-failure.test.ts`, `wechat-watch-idle.test.ts`.
 - **Sheet swipe** (`src/web/sheet-swipe.ts`, phones only, below 700px where sheets are bottom sheets): a downward
   drag on a sheet's top edge (a grip above its header, and the header; both `touch-action: none`) always moves
   it with the finger and fades its scrim; release closes it on a downward fling (> 0.3 px/ms) or past 30% of its

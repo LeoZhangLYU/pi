@@ -22,6 +22,7 @@ import { arr, bool, nul, obj, opt, str, union } from "@earendil-works/pi-schema"
 import { type Context, type Location, literal } from "@p2/app/v1";
 import { defineP2Tool, originOf, type P2Tool } from "@p2/app/v1/worker";
 import {
+	type CallerTools,
 	choosableTools,
 	DELEGATE_TOOL,
 	type Giver,
@@ -90,7 +91,7 @@ export type TeamDeps = {
 	/** Each member's AGENTS.md, kept by the HR manager (`staff agents`) and added to that member's prompt. */
 	readonly files: TeamFiles;
 	/** The skills a member can be granted, by name; undefined when they cannot be read now (the check is skipped). */
-	readonly skills: (context: Context) => Promise<readonly string[] | undefined>;
+	readonly skills: (location: Location | undefined, context: Context) => Promise<readonly string[] | undefined>;
 	/** The owner MCP servers a member can be granted, by name; undefined when they cannot be read now. */
 	readonly mcpServers: (context: Context) => Promise<readonly string[] | undefined>;
 	/** The tool names an owner MCP server's tools have here (collision suffixes included), for a member's grant. */
@@ -299,6 +300,18 @@ function withStopNote(agent: Subagent, message: string): string {
 	return `${note}\n\nPlan again before you continue.\n\n${message}`;
 }
 
+export function refreshedTools(
+	main: CallerTools,
+	access: ReadonlyMap<string, P2Tool>,
+	agent: Subagent,
+	allowed: ReadonlySet<string>,
+): ToolChoice | string | undefined {
+	const kept = stillGiven(main, access, agent, { allowed });
+	return kept && (kept.length !== agent.tools.length || kept.some((name, index) => name !== agent.tools[index]))
+		? resolveTools(main, access, kept, [], roleOf(agent), { allowed })
+		: undefined;
+}
+
 /** The main agent's subagent tool: the team's only entry. */
 function subagentTool(deps: TeamDeps): P2Tool {
 	const { access } = deps;
@@ -422,11 +435,7 @@ function subagentTool(deps: TeamDeps): P2Tool {
 			// What it was given that the main agent can no longer give is taken away (the main agent's tools changed).
 			const own = await deps.main(context);
 			const allowed = await mcpGrant(agent.mcp ?? [], deps, context);
-			const kept = stillGiven(own, access(), agent, { allowed });
-			const narrowed =
-				kept && kept.length !== agent.tools.length
-					? resolveTools(own, access(), kept, [], roleOf(agent), { allowed })
-					: undefined;
+			const narrowed = refreshedTools(own, access(), agent, allowed);
 			const origin = await originOf(api, context);
 			// Before the commit: the work it opens may start the member's turn, and that is no reason to call it busy.
 			const delivery = await deliveryOf(api, agent, steer, context);
@@ -549,11 +558,7 @@ function delegateTool(deps: TeamDeps): P2Tool {
 			// What it was given that the main agent can no longer give is taken away (the main agent's tools changed).
 			const main = await deps.main(context);
 			const allowed = await mcpGrant(agent.mcp ?? [], deps, context);
-			const kept = stillGiven(main, access(), agent, { allowed });
-			const narrowed =
-				kept && kept.length !== agent.tools.length
-					? resolveTools(main, access(), kept, [], "executor", { allowed })
-					: undefined;
+			const narrowed = refreshedTools(main, access(), agent, allowed);
 			const origin = await originOf(api, context);
 			// Before the commit: the work it opens may start the member's turn, and that is no reason to call it busy.
 			const delivery = await deliveryOf(api, agent, steer, context);
@@ -853,16 +858,6 @@ function staffTool(deps: TeamDeps): P2Tool {
 					true,
 				);
 			// Grants are validated only when given: a member whose granted skill was deleted stays configurable.
-			if (args.skills !== undefined) {
-				const known = await deps.skills(context);
-				const unknown = known === undefined ? [] : args.skills.filter((each) => !known.includes(each));
-				if (unknown.length)
-					return reply(
-						`Unknown skills: ${unknown.join(", ")}.${known?.length ? ` Choose from: ${known.join(", ")}.` : " None are loaded."}`,
-						{},
-						true,
-					);
-			}
 			if (args.mcp !== undefined) {
 				const known = await deps.mcpServers(context);
 				const unknown = known === undefined ? [] : args.mcp.filter((each) => !known.includes(each));
@@ -917,6 +912,19 @@ function staffTool(deps: TeamDeps): P2Tool {
 				const next = location ?? (await locator.locate(ROOT_CONVERSATION_ID, api, context));
 				if (next.env !== sandbox)
 					return reply(`${name} works in sandbox ${sandbox} and cannot leave it.`, { refused: { sandbox } }, true);
+			}
+			if (args.skills !== undefined) {
+				const known = await deps.skills(
+					location === undefined ? agent?.location : (location ?? undefined),
+					context,
+				);
+				const unknown = known === undefined ? [] : args.skills.filter((each) => !known.includes(each));
+				if (unknown.length)
+					return reply(
+						`Unknown skills: ${unknown.join(", ")}.${known?.length ? ` Choose from: ${known.join(", ")}.` : " None are loaded."}`,
+						{},
+						true,
+					);
 			}
 			// A member following the session works at its cwd.
 			const session = location === null ? await locator.locate(ROOT_CONVERSATION_ID, api, context) : undefined;

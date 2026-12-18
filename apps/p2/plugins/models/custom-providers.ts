@@ -179,8 +179,9 @@ export function updateCustomProvider(doc: ModelsDocument, id: string, provider: 
 		(current.models ?? []).filter((model) => managed.has(model.id)).map((model) => [model.id, model] as const),
 	);
 	next.models = (next.models ?? []).map((model) => {
-		const previous = kept.get(model.id);
-		return previous ? { ...previous, ...model } : model;
+		const merged = { ...kept.get(model.id), ...model };
+		if (!model.name) delete merged.name;
+		return merged;
 	});
 	doc.providers[id] = next;
 }

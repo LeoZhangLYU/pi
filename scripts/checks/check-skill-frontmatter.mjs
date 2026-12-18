@@ -24,12 +24,16 @@ function collectSkillFiles(root) {
 		} catch {
 			return;
 		}
+		if (entries.some((entry) => entry.isFile() && entry.name === "SKILL.md")) {
+			files.push(join(directory, "SKILL.md"));
+			return;
+		}
 		for (const entry of entries) {
 			if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
 			const path = join(directory, entry.name);
 			if (entry.isDirectory()) {
 				visit(path);
-			} else if (entry.isFile() && entry.name.endsWith(".md")) {
+			} else if (directory === root && entry.isFile() && entry.name.endsWith(".md")) {
 				files.push(path);
 			}
 		}

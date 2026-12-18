@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT, constant } from "@p2/app/v1";
 import { Server } from "@p2/app/v1/server";
+import { modelsText, parseModels } from "../../plugins/login/model-lines.ts";
 import { openResources, summarize } from "../../plugins/models/config.ts";
 import { CustomProviders } from "../../plugins/models/contract.ts";
 import {
@@ -29,6 +30,37 @@ const input = {
 	api: "openai-completions",
 	models: [{ id: "m1" }, { id: "m2", name: "Model Two" }],
 };
+
+test("removing the alias and reasoning flag clears both but retains unmanaged fields", () => {
+	const models = [{ id: "m1", name: "Alias", reasoning: true, contextWindow: 200000 }];
+	const doc = parseModelsDocument(JSON.stringify({ providers: { relay: { ...input, models } } }));
+	updateCustomProvider(doc, "relay", normalizeCustomProvider({ ...input, models: parseModels("m1") }));
+	assert.deepEqual(doc.providers.relay?.models, [{ id: "m1", reasoning: false, contextWindow: 200000 }]);
+});
+
+test("the model editor preserves pipes, including a literal trailing reasoning marker", () => {
+	const models = [
+		{ id: "relay|fast", name: "A | B", reasoning: true },
+		{ id: "relay|large", name: "A | reasoning", reasoning: false },
+		{ id: "model | reasoning", reasoning: false },
+		{ id: "a=b\\c", name: "literal \\| reasoning", reasoning: true },
+	];
+	assert.deepEqual(parseModels(modelsText(models)), models);
+	assert.deepEqual(parseModels("relay|fast = A | B | reasoning\nrelay|large = A | B"), [
+		models[0],
+		{ id: "relay|large", name: "A | B", reasoning: false },
+	]);
+});
+
+test("rediscovery retains the current edits on matching model IDs", () => {
+	const current = "m1 = Alias | reasoning\nm2\nremoved";
+	const found = [{ id: "m1" }, { id: "m2", name: "Remote" }, { id: "new", name: "New" }];
+	assert.deepEqual(parseModels(modelsText(found, current)), [
+		{ id: "m1", name: "Alias", reasoning: true },
+		{ id: "m2", reasoning: false },
+		{ id: "new", name: "New", reasoning: false },
+	]);
+});
 
 test("normalizes custom provider input", () => {
 	const provider = normalizeCustomProvider({

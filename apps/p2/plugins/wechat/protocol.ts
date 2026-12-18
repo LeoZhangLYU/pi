@@ -167,9 +167,12 @@ export async function sendText(
 	to: string,
 	text: string,
 	contextToken?: string,
+	options?: { clientId?: string; signal?: AbortSignal },
 ): Promise<ApiResult<void>> {
 	try {
+		const timeout = AbortSignal.timeout(15_000);
 		const response = await fetchImpl(`${credentials.baseUrl}/ilink/bot/sendmessage`, {
+			signal: options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
 			method: "POST",
 			headers: {
 				...headers(VERSION),
@@ -180,7 +183,7 @@ export async function sendText(
 				msg: {
 					from_user_id: "",
 					to_user_id: to,
-					client_id: randomUUID(),
+					client_id: options?.clientId ?? randomUUID(),
 					message_type: 2,
 					message_state: 2,
 					...(contextToken === undefined ? {} : { context_token: contextToken }),

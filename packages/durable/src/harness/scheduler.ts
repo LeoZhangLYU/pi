@@ -240,6 +240,7 @@ export type TaskSchedulerOptions = {
 	 * built-in tasks, from `TaskRecord.restarts`); the scheduler ends a task of any other kind `faulted` instead.
 	 */
 	readonly limitsRestarts: (kind: string) => boolean;
+	readonly runTaskKinds: ReadonlySet<string>;
 	/** Harness cleanup staged in the commit that makes an outcome the scheduler wrote itself terminal. */
 	readonly settleOutcome: (tx: Transaction, record: AnyTaskRecord, outcome: SchedulerOutcome) => Promise<void>;
 	/** Withdraw a conversation's queued inputs, for conversation abort and abort cascades. */
@@ -313,6 +314,7 @@ export class TaskScheduler {
 	readonly #writeAtClose: (writes: () => readonly StorageWrite[]) => Promise<void>;
 	readonly #report: (error: unknown, info: ReportInfo, context?: Context) => void;
 	readonly #settleOutcome: TaskSchedulerOptions["settleOutcome"];
+	readonly #runTaskKinds: ReadonlySet<string>;
 	readonly #limitsRestarts: TaskSchedulerOptions["limitsRestarts"];
 	readonly #withdrawInputs: TaskSchedulerOptions["withdrawInputs"];
 	readonly #conversation: TaskSchedulerOptions["conversation"];
@@ -438,6 +440,7 @@ export class TaskScheduler {
 		this.#report = options.report;
 		this.#settleOutcome = options.settleOutcome;
 		this.#limitsRestarts = options.limitsRestarts;
+		this.#runTaskKinds = options.runTaskKinds;
 		this.#withdrawInputs = options.withdrawInputs;
 		this.#conversation = options.conversation;
 		this.#context = options.context;
@@ -2726,7 +2729,7 @@ export class TaskScheduler {
 								const message = endedByCrashesStates.get(next);
 								if (message !== undefined) {
 									interrupted = { message, reason: "restart_limit", restarts };
-								} else if (next.outcome.status === "failed") {
+								} else if (next.outcome.status === "failed" && this.#runTaskKinds.has(invocation.kind)) {
 									const failedReason = runFailureOf(next.outcome.error);
 									if (failedReason !== undefined) {
 										failed = { message: next.outcome.error.message, reason: failedReason };

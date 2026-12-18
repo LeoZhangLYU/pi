@@ -26,6 +26,7 @@ describe("wechat run failure forwarding (fake provider)", () => {
 	let chat: RefIn<typeof Chat, "participant">;
 	/** The texts the bot posted to Weixin (`sendmessage`). */
 	const sent: string[] = [];
+	let onFailure: (() => Promise<Response>) | undefined;
 	/** How many polls the fake backend answered; the first carries the owner's message. */
 	let polls = 0;
 	const originalFetch = globalThis.fetch;
@@ -76,7 +77,9 @@ describe("wechat run failure forwarding (fake provider)", () => {
 				const body = JSON.parse(String(init?.body)) as {
 					msg: { item_list: { text_item: { text: string } }[] };
 				};
-				sent.push(body.msg.item_list[0]!.text_item.text);
+				const text = body.msg.item_list[0]!.text_item.text;
+				if (text.startsWith("运行失败") && onFailure) return onFailure();
+				sent.push(text);
 				return json({ ret: 0 });
 			}
 			throw new Error(`unexpected fetch ${url}`);
@@ -116,5 +119,59 @@ describe("wechat run failure forwarding (fake provider)", () => {
 		await poll(() => failures() === 2, 60_000, "the second run failure forwarded");
 		await sleep(4_000);
 		assert.equal(failures(), 2);
+	});
+
+	it("retries a failure even after a new run clears the live failure", { timeout: 40_000 }, async () => {
+		const start = sent.length;
+		const first = Promise.withResolvers<void>();
+		onFailure = async () => {
+			onFailure = undefined;
+			first.resolve();
+			return new Response(null, { status: 503 });
+		};
+		await chat.send({ text: "model-error", requestId: "retry-error" }, BACKGROUND_CONTEXT);
+		await first.promise;
+		await chat.send({ text: "recovered", requestId: "recover" }, BACKGROUND_CONTEXT);
+		await poll(() => sent.slice(start).includes("Echo: recovered"), 20_000, "the subsequent answer");
+		assert.deepEqual(sent.slice(start), ["运行失败（model_error）：fixture model error", "Echo: recovered"]);
+	});
+
+	it("observes new failures while an earlier notification is retrying", { timeout: 30_000 }, async () => {
+		const start = sent.length;
+		let attempts = 0;
+		const first = Promise.withResolvers<void>();
+		const third = Promise.withResolvers<void>();
+		const ready = Promise.withResolvers<Response>();
+		onFailure = async () => {
+			if (++attempts === 1) first.resolve();
+			if (attempts < 3) return new Response(null, { status: 503 });
+			onFailure = undefined;
+			third.resolve();
+			return ready.promise;
+		};
+		await chat.send({ text: "model-error", requestId: "pending-a" }, BACKGROUND_CONTEXT);
+		await first.promise;
+		await chat.send({ text: "model-error", requestId: "pending-b" }, BACKGROUND_CONTEXT);
+		await third.promise;
+		await chat.send({ text: "recovery-c", requestId: "pending-c" }, BACKGROUND_CONTEXT);
+		ready.resolve(json({ ret: 0 }));
+		await poll(() => sent.includes("Echo: recovery-c"), 15_000, "the next answer");
+		assert.deepEqual(sent.slice(start), ["运行失败（model_error）：fixture model error", "Echo: recovery-c"]);
+	});
+
+	it("ignores a failure send that returns after logout", { timeout: 20_000 }, async () => {
+		const started = Promise.withResolvers<void>();
+		const response = Promise.withResolvers<Response>();
+		onFailure = () => {
+			started.resolve();
+			return response.promise;
+		};
+		await chat.send({ text: "model-error", requestId: "logout-error" }, BACKGROUND_CONTEXT);
+		await started.promise;
+		await bot.logout(BACKGROUND_CONTEXT);
+		await until(bot.bot, (value) => value.status === "signed-out");
+		response.resolve(new Response(null, { status: 502 }));
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		assert.equal(bot.bot.value.error, undefined);
 	});
 });

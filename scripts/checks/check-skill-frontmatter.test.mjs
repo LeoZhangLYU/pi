@@ -28,6 +28,19 @@ test("passes for valid flat and directory skills", async (t) => {
 	assert.match(result.stdout, /0 skill problems/);
 });
 
+test("ignores attachments and ordinary nested markdown but validates nested skill roots", async (t) => {
+	const result = await check(t, {
+		".pi/skills/example/SKILL.md": valid,
+		".pi/skills/example/references/examples.md": "# Examples",
+		".pi/skills/example/fixtures/SKILL.md": "# Not a separate skill",
+		".agents/skills/group/notes.md": "# Notes",
+		".agents/skills/group/other/SKILL.md": "# Missing metadata",
+	});
+	assert.equal(result.status, 1);
+	assert.match(result.stdout, /other[/\\]SKILL\.md: missing YAML frontmatter/);
+	assert.match(result.stdout, /^1 skill problems/m);
+});
+
 test("reports an unquoted colon in a plain scalar description", async (t) => {
 	const result = await check(t, {
 		".pi/skills/broken.md": "---\nname: broken\ndescription: Build p2 (apps/p2): its UI.\n---\n",

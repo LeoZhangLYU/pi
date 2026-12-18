@@ -83,6 +83,7 @@ type PromptLoads = {
 /** Where conversations find their prompt resources: the session's (following its moves) or their own location's. */
 type PromptFiles = {
 	readonly session: MovingPromptLoads;
+	at: (location: Location) => PromptLoads;
 	of: (id: ConversationId, context: Context, read?: DocumentReader) => Promise<PromptLoads>;
 };
 
@@ -264,7 +265,10 @@ export default defineFacet((host) => {
 					session,
 					of: async (id, context, read) => {
 						const at = await environments.locate(id, context, read);
-						if (sameLocation(at, environments.session)) return session;
+						return sameLocation(at, environments.session) ? session : files.at(at);
+					},
+					// 固定目录的订阅不能复用会随主会话迁移的观察器，即使当前路径相同。
+					at: (at) => {
 						const key = JSON.stringify([at.env, at.cwd]);
 						let loads = own.get(key);
 						if (!loads) {
@@ -310,6 +314,7 @@ export default defineFacet((host) => {
 			get session() {
 				return filesResource.value.files.session;
 			},
+			at: (location) => filesResource.value.files.at(location),
 			of: (id, context, read) => filesResource.value.files.of(id, context, read),
 		});
 		/**
@@ -377,8 +382,11 @@ export default defineFacet((host) => {
 		// ones included: `/skill:` invokes those). Nothing loaded yet is unknown, not empty: a remote-location session
 		// loads behind its first turn, and the staff tool skips the check rather than refusing a valid name.
 		self.contribute(SkillCatalogue, {
-			prompt: async () => {
-				const current = filesResource.value.files.session.current();
+			prompt: async (location) => {
+				const files = filesResource.value.files;
+				const loads = location ? files.at(location) : files.session;
+				if (!(location ?? worker().location.value).env) await loads.started();
+				const current = loads.current();
 				return current.fingerprint === "" ? undefined : current.skillFiles.map((skill) => skill.name);
 			},
 		});
@@ -415,42 +423,60 @@ export default defineFacet((host) => {
 		const prompt = self.get(Prompt, {});
 		const files = nativeOf(self, PromptFilesNative, "The prompt files");
 		const harness = harnessOf(self);
-		/** What `conversation` may see: a team member only the skills it is granted. */
-		const listed = async (loaded: LoadedPrompt, ctx: Context) => {
-			const registry = await harness().durable.snapshot(Subagents, ROOT_CONVERSATION_ID, ctx);
-			const member =
-				registry && !isOneShot(registry, conversation)
-					? memberOf(registry, conversation as ConversationId)
-					: undefined;
-			if (member === undefined) return listedOf(loaded);
-			const granted = new Set(member[1].skills ?? []);
-			const { templates } = listedOf(loaded);
-			return {
-				templates,
-				skills: loaded.skillFiles
-					.filter((skill) => granted.has(skill.name))
-					.map(({ name, description }) => ({ name, description })),
-			};
-		};
-		// The loads where the conversation works, followed: each new load (a changed fingerprint) is the next value. The
-		// member lookup is asynchronous, so a load's result is dropped when a newer load already reported.
 		const followed = self.follow(async (observer, ctx) => {
-			const loads = await files().of(conversation as ConversationId, ctx);
-			let fingerprint = loads.current().fingerprint;
-			let generation = 0;
-			const stop = loads.loads.subscribe(({ prompt: loaded }) => {
-				if (!loaded || loaded.fingerprint === fingerprint) return;
-				fingerprint = loaded.fingerprint;
-				const mine = ++generation;
-				void listed(loaded, BACKGROUND_CONTEXT).then(
-					(value) => {
-						if (mine !== generation) return;
-						observer.advance({ kind: "value", value, ops: [["r", value]], retired: false }, BACKGROUND_CONTEXT);
-					},
-					(error: unknown) => console.error("p2 prompt: listing a new load's skills failed:", error),
-				);
-			});
-			return { value: await listed(loads.current(), ctx), detach: stop };
+			const resources = files();
+			const initial = await resources.of(conversation as ConversationId, ctx);
+			const watch =
+				conversation === ROOT_CONVERSATION_ID
+					? undefined
+					: await harness().durable.watchDoc(Subagents, ROOT_CONVERSATION_ID, ctx);
+			const member = watch && memberOf(watch.value, conversation)?.[1];
+			let loads = member ? (member.location ? resources.at(member.location) : resources.session) : initial;
+			let grants = member ? new Set(member.skills ?? []) : undefined;
+			const listed = () => {
+				const loaded = loads.current();
+				return listedOf(grants ? { ...loaded, skillFiles: grantedSkills(loaded, grants) } : loaded);
+			};
+			const publish = () => {
+				const value = listed();
+				observer.advance({ kind: "value", value, ops: [["r", value]], retired: false }, BACKGROUND_CONTEXT);
+			};
+			const subscribe = (source: PromptLoads) => {
+				let fingerprint = source.current().fingerprint;
+				return source.loads.subscribe(({ prompt }) => {
+					if (!prompt || source !== loads || prompt.fingerprint === fingerprint) return;
+					fingerprint = prompt.fingerprint;
+					publish();
+				});
+			};
+			let stop = subscribe(loads);
+			if (watch && member) {
+				watch.start(async (call) => {
+					if (call.kind !== "value") return;
+					const next = memberOf(call.value, conversation)?.[1];
+					const skills = new Set(next?.skills ?? []);
+					const source = next?.location ? resources.at(next.location) : resources.session;
+					if (source === loads && grants?.size === skills.size && [...skills].every((name) => grants?.has(name)))
+						return;
+					grants = skills;
+					if (source !== loads) {
+						stop();
+						loads = source;
+						stop = subscribe(source);
+					}
+					publish();
+				});
+				void watch.closed.then((end) => {
+					if (end.kind === "failed" || end.kind === "listener_error") observer.end(end);
+				});
+			} else if (watch) void watch.stop();
+			return {
+				value: listed(),
+				detach: () => {
+					stop();
+					void watch?.stop();
+				},
+			};
 		});
 		return {
 			variant: "participant",

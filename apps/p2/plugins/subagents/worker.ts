@@ -179,8 +179,8 @@ export default defineFacet((host, self) => {
 			// Grants are checked against the plugins that know the names: the prompt plugin's loaded skills, the MCP
 			// plugin's owner servers and their tools. Without those plugins the catalogue is undefined (no check) and
 			// no server's tools resolve (a member keeps nothing of MCP).
-			skills: async (context) => {
-				for (const catalogue of skills.value.values()) return await catalogue(context);
+			skills: async (location, context) => {
+				for (const catalogue of skills.value.values()) return await catalogue(location, context);
 				return undefined;
 			},
 			mcpServers: async (context) => {

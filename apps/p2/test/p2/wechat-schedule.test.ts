@@ -5,7 +5,7 @@
 // deterministic failing read cannot be injected here without a test-only seam in the plugin.
 
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -31,6 +31,9 @@ describe("wechat scheduled-task answer forwarding without inbound (fake provider
 	let chat: RefIn<typeof Chat, "participant">;
 	/** The texts the bot posted to Weixin (`sendmessage`). */
 	const sent: string[] = [];
+	const attempts: { id: string; at: number }[] = [];
+	const inFlight = Promise.withResolvers<AbortSignal>();
+	const late = Promise.withResolvers<Response>();
 	const originalFetch = globalThis.fetch;
 
 	before(async () => {
@@ -63,9 +66,19 @@ describe("wechat scheduled-task answer forwarding without inbound (fake provider
 			}
 			if (url.endsWith("/ilink/bot/sendmessage")) {
 				const body = JSON.parse(String(init?.body)) as {
-					msg: { item_list: { text_item: { text: string } }[] };
+					msg: { client_id: string; item_list: { text_item: { text: string } }[] };
 				};
-				sent.push(body.msg.item_list[0]!.text_item.text);
+				const text = body.msg.item_list[0]!.text_item.text;
+				if (text === "Echo: logout") {
+					assert.ok(init?.signal);
+					inFlight.resolve(init.signal);
+					return late.promise;
+				}
+				if (text === "Echo: weather") {
+					attempts.push({ id: body.msg.client_id, at: Date.now() });
+					if (attempts.length <= 5) return new Response(null, { status: 503 });
+				}
+				sent.push(text);
 				return json({ ret: 0 });
 			}
 			throw new Error(`unexpected fetch ${url}`);
@@ -134,5 +147,37 @@ describe("wechat scheduled-task answer forwarding without inbound (fake provider
 		await sleep(4_000);
 		assert.equal(sent.filter((text) => text.startsWith("Echo: [定时任务]")).length, 1);
 		assert.equal(sent.length, count);
+	});
+
+	it(
+		"retries past five failures with the same client ID without blocking newer answers",
+		{ timeout: 40_000 },
+		async () => {
+			const start = sent.length;
+			await chat.send({ text: "weather", requestId: "weather" }, BACKGROUND_CONTEXT);
+			await poll(() => attempts.length > 0, 10_000, "first failed send");
+			await chat.send({ text: "later", requestId: "later" }, BACKGROUND_CONTEXT);
+			await poll(() => sent.includes("Echo: later"), 12_000, "later answer");
+			await poll(() => sent.includes("Echo: weather"), 15_000, "weather report retry");
+			await sleep(1800);
+			assert.deepEqual(sent.slice(start), ["Echo: later", "Echo: weather"]);
+			assert.equal(attempts.length, 6);
+			assert.equal(new Set(attempts.map(({ id }) => id)).size, 1);
+			assert.ok(attempts[5]!.at - attempts[4]!.at >= 2900);
+		},
+	);
+
+	it("aborts a pending send and cannot restore the outbox after logout", { timeout: 20_000 }, async () => {
+		await chat.send({ text: "logout", requestId: "logout" }, BACKGROUND_CONTEXT);
+		const signal = await inFlight.promise;
+		const path = join(fixture.dataDir, "wechat-outbox.json");
+		assert.match(await readFile(path, "utf8"), /Echo: logout/);
+		await bot.logout(BACKGROUND_CONTEXT);
+		assert.equal(signal.aborted, true);
+		late.resolve(new Response(null, { status: 503 }));
+		await sleep(1800);
+		assert.equal(JSON.parse(await readFile(path, "utf8")), null);
+		assert.equal(bot.bot.value.status, "signed-out");
+		assert.equal(bot.bot.value.error, undefined);
 	});
 });
