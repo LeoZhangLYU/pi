@@ -13,6 +13,7 @@ import {
 	type EntryId,
 	type ModelRef,
 	ROOT_CONVERSATION_ID,
+	type SubmissionId,
 	type TaskId,
 	type ToolRegistration,
 	type Tx,
@@ -77,6 +78,8 @@ export type Delegation = {
 	 * task reports it, not whatever the manager answered last in the meantime.
 	 */
 	answer?: EntryId;
+	/** 失败的原始提交；后续轮次会清空管理者的 runFailure。 */
+	unanswered?: SubmissionId;
 	/** Who stopped it: "main", "owner", "hr", "system" or a manager's name. */
 	stoppedBy?: string;
 };

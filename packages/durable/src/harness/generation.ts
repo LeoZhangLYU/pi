@@ -91,6 +91,13 @@ export type GenerationCheckpoint =
 			cutoff: EntryId;
 	  }
 	| {
+			phase: "finalize";
+			model: ModelRef;
+			cutoff: EntryId;
+			instruction: string;
+			streamOptions: ConversationStreamOptions;
+	  }
+	| {
 			phase: "retry";
 			attempt: number;
 			compacted?: TaskId<CompactionResult>;
@@ -163,8 +170,9 @@ const DEFAULT_POLL_AFTER_MS = 5000;
  */
 export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, GenerationResult, GenerationHooks>({
 	name: "pi.generation",
-	version: 2,
+	version: 3,
 	initial: () => ({ phase: "prepare", attempt: 1 }),
+	// 旧版本不能执行 finalize；旧检查点无需转换，仍按原阶段恢复。
 	// Version 2 leaves calls to tools not offered in a sequential round's `pending`, flagged `unoffered` in their slots.
 	// A version 1 Harness would start their tool tasks unflagged, resolving the name, so it leaves version 2 blocked
 	// instead. A version 1 checkpoint has no such calls and is kept as it is.
@@ -288,11 +296,7 @@ export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, 
 			const model = runtime.models.getModel(ref.provider, ref.modelId);
 			if (model === undefined) return failNoModel(runtime, ref, context);
 			const view = await runtime.context(conversationId, context, { at: cutoff });
-			let messages = view.messages;
-			await runtime.hooks.each("beforeRequest", async (hook) => {
-				const replaced = await hook({ messages }, runtime, context);
-				if (replaced !== undefined) messages = replaced.messages;
-			});
+			const messages = await requestMessages(runtime, view.messages, context);
 			const options: SimpleStreamOptions = {
 				...streamOptions,
 				signal: runtime.signal,
@@ -304,6 +308,48 @@ export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, 
 			const message = await streamResponse(runtime, model, messages, options, attempt, context);
 			const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, messages: view.messages };
 			await classify(runtime, request, message, context);
+		},
+		finalize: async (task, runtime, context) => {
+			if (cutOffTooOften(task, runtime)) return endCutOff(runtime, task, context);
+			// 正常关闭也可能打断请求，不一定增加 restarts。发送前持久化占位，重开时不再发第二次。
+			if (task.memos?.["pi.finalize"] !== undefined)
+				return failModelError(runtime, "Text-only follow-up interrupted; not repeated", context);
+			const { model: ref, cutoff, instruction, streamOptions } = task.state.checkpoint;
+			const model = runtime.models.getModel(ref.provider, ref.modelId);
+			if (!model) return failNoModel(runtime, ref, context);
+			const view = await runtime.context(runtime.conversationId, context, { at: cutoff });
+			const messages = await requestMessages(runtime, view.messages, context);
+			// 工具定义在历史 system 消息中；只改本次请求，不影响后续轮次的授权。
+			const transcript = messages.map((message) => {
+				if (message.role !== "system") return message;
+				const { toolsAdded: _added, toolsRemoved: _removed, ...prompt } = message;
+				return prompt;
+			});
+			transcript.push({ role: "user", content: instruction, timestamp: runtime.now() });
+			await runtime.memo("pi.finalize", true, context);
+			runtime.signal.throwIfAborted();
+			const message = await runtime.models
+				.streamSimple(
+					model,
+					{ messages: transcript },
+					{
+						...streamOptions,
+						deferred: false,
+						maxRetries: 0,
+						signal: runtime.signal,
+						telemetry: context.telemetry,
+						onPayload: (payload) => providerPayload(runtime, model, payload, context),
+					},
+				)
+				.result();
+			runtime.signal.throwIfAborted();
+			if (message.stopReason === "deferred" && message.deferred !== undefined)
+				await cancelDeferred(runtime, { model: ref, handle: message.deferred }, context);
+			await runtime.hooks.each("afterResponse", (hook) => hook(message, runtime, context));
+			// 不走常规分类：工具调用即失败，不执行、不重试、不再触发 onYield。
+			const failure = textOnlyFailure(message);
+			if (failure) return failModelError(runtime, `Text-only follow-up failed: ${failure}`, context, message);
+			return settleAnswer(runtime, message, undefined, context);
 		},
 		/** After the backoff's sleep; a run before `until` (an early wake, or a record of an earlier version) sleeps again. */
 		retry: async (task, runtime, context) => {
@@ -488,9 +534,22 @@ function compactionFailure(outcome: Exclude<TaskOutcome<CompactionResult>, { sta
 }
 
 /** Settle the run's inputs `unanswered` with `model_error` and fail with `text`. */
-async function failModelError(runtime: Runtime, text: string, context: Context): Promise<void> {
+async function failModelError(
+	runtime: Runtime,
+	text: string,
+	context: Context,
+	response?: AssistantMessage,
+): Promise<void> {
 	await runtime.commit(async (tx) => {
 		const failure = await prepareFailure(tx, runtime);
+		if (response)
+			await recordUsage(
+				tx,
+				runtime.conversationId,
+				"models",
+				`${response.provider}/${response.model}`,
+				response.usage,
+			);
 		const live = await tx.doc(LiveDoc, runtime.conversationId);
 		await endFailedRun(tx, runtime, live, failure, { status: "unanswered", reason: "model_error", detail: text });
 		return {
@@ -672,6 +731,26 @@ export async function convertPartial(tx: Tx, live: Draft<LiveState>, conversatio
 	await appendAssistant(tx, conversationId, { ...message, stopReason: "aborted" });
 }
 
+function textOnlyFailure(message: AssistantMessage): string | undefined {
+	if (message.content.some((part) => part.type === "toolCall")) return "tool calls are not allowed";
+	if (message.stopReason !== "stop") return message.errorMessage || message.stopReason;
+	if (!message.content.some((part) => part.type === "text" && part.text.trim())) return "no text returned";
+	return undefined;
+}
+
+async function requestMessages(
+	runtime: Runtime,
+	initial: readonly Message[],
+	context: Context,
+): Promise<readonly Message[]> {
+	let messages = initial;
+	await runtime.hooks.each("beforeRequest", async (hook) => {
+		const replaced = await hook({ messages }, runtime, context);
+		if (replaced !== undefined) messages = replaced.messages;
+	});
+	return messages;
+}
+
 /** The `beforeProviderRequest` replacement chain over one provider request body. */
 async function providerPayload(
 	runtime: Runtime,
@@ -802,7 +881,24 @@ async function classify(
 		return startToolRound(runtime, request, message, calls, context);
 	}
 	if (message.stopReason === "stop" || message.stopReason === "length" || message.stopReason === "toolUse") {
-		return answer(runtime, message, context);
+		let decision: Awaited<ReturnType<GenerationHooks["onYield"]>>;
+		await runtime.hooks.each("onYield", async (hook) => {
+			decision ??= await hook(message, runtime, context);
+		});
+		if (decision && "finalize" in decision) {
+			const instruction = decision.finalize;
+			const streamOptions = runtime.settings.stream;
+			// 仅最终结果是轮次边界。空回复计费用，但不能隔断原输入的归属或让排队任务混入。
+			return runtime.commit(async (tx): Promise<Next> => {
+				await recordUsage(tx, conversationId, "models", `${message.provider}/${message.model}`, message.usage);
+				delete (await tx.doc(LiveDoc, conversationId)).generation;
+				return {
+					status: "running",
+					checkpoint: { phase: "finalize", model: ref, cutoff, instruction, streamOptions },
+				};
+			}, context);
+		}
+		return settleAnswer(runtime, message, decision?.continue, context);
 	}
 	// The retry and compaction policies govern the next attempt, so they are read now rather than pinned at preparation.
 	const settings = runtime.settings;
@@ -865,12 +961,12 @@ async function classify(
  * Otherwise the run's inputs settle `done`; with `afterRun` hooks selected the run waits for the tasks they ask for,
  * in `finish` and `drain`, before the final boundary; without, selected user items start the next run now.
  */
-async function answer(runtime: Runtime, message: AssistantMessage, context: Context): Promise<void> {
-	let continuation: UserInput | undefined;
-	await runtime.hooks.each("onYield", async (hook) => {
-		if (continuation !== undefined) return;
-		continuation = (await hook(message, runtime, context))?.continue;
-	});
+async function settleAnswer(
+	runtime: Runtime,
+	message: AssistantMessage,
+	continuation: UserInput | undefined,
+	context: Context,
+): Promise<void> {
 	const afterRun = await asksAfterRun(runtime, context);
 	const conversationId = runtime.conversationId;
 	await runtime.commit(async (tx): Promise<Next> => {

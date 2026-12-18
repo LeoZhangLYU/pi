@@ -322,7 +322,7 @@ export default defineFacet((host, self) => {
 				delegations: deriveTyped(self, [registry], ([value]) =>
 					Object.values(value.delegations ?? {})
 						.toSorted((a, b) => b.id - a.id)
-						.map(({ parent: _parent, ...delegation }) => delegation),
+						.map(({ parent: _parent, unanswered: _unanswered, ...delegation }) => delegation),
 				),
 			},
 		};

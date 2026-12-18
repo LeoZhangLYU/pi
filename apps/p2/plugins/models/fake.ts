@@ -217,6 +217,26 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 							),
 						]);
 					const text = userText(transcript.messages.findLast((message) => message.role === "user"));
+					if (text.startsWith("empty-result ")) {
+						if (text === "empty-result delegate" && transcript.messages.at(-1)?.role === "user")
+							return fauxAssistantMessage(
+								[fauxToolCall("delegate", { action: "send", name: "runner", message: "slow-tool" })],
+								{ stopReason: "toolUse" },
+							);
+						if (text === "empty-result read" && transcript.messages.at(-1)?.role === "user")
+							return fauxAssistantMessage([SCRIPTED.tool!()], { stopReason: "toolUse" });
+						return fauxAssistantMessage(text === "empty-result whitespace" ? [fauxText(" \n")] : []);
+					}
+					if (text.startsWith("[补交结果]")) {
+						const previous = userText(transcript.messages.filter((message) => message.role === "user").at(-2));
+						if (previous === "empty-result twice" || previous === "empty-result delegate")
+							return fauxAssistantMessage([]);
+						if (previous === "empty-result tool")
+							return fauxAssistantMessage([SCRIPTED.write!()], { stopReason: "toolUse" });
+						if (previous === "empty-result slow")
+							return fauxAssistantMessage([fauxText("waiting ".repeat(2000))]);
+						return fauxAssistantMessage([fauxText(`Result: ${previous}`)]);
+					}
 					// `model-error`: the model request fails, for the error paths (`run_failed` notices and failure forwarding).
 					if (text === "model-error")
 						return fauxAssistantMessage([], { stopReason: "error", errorMessage: "fixture model error" });

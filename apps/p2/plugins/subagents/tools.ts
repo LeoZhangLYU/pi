@@ -13,7 +13,9 @@ import {
 	defineExtension,
 	defineTask,
 	type EntryId,
+	GenerationTask,
 	type Harness,
+	hook,
 	InboxDoc,
 	LiveDoc,
 	ROOT_CONVERSATION_ID,
@@ -370,7 +372,7 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 				{
 					type: "input",
 					content: message,
-					...(origin ? { entry: { kind: SUBAGENT_TASK_ENTRY, data: { origin } } } : {}),
+					entry: { kind: SUBAGENT_TASK_ENTRY, data: origin ? { origin } : {} },
 					whenBusy: followUp ? "followUp" : "steer",
 					requestId: `subagent:${reporter.id}`,
 				},
@@ -410,14 +412,12 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 				// settle task reports once the team is done (a message that never reached it, or a stop, is reported now).
 				const agent = state.agents[name];
 				const waits = delegation !== undefined && agent !== undefined && roleOf(agent) === "manager";
-				const wait = async (answer?: EntryId) => {
-					// Before the writes below: it reads the manager's claimed settle task.
+				const wait = async (result: { answer: EntryId } | { unanswered: Submission["id"] }) => {
 					await ensureSettle(tx, state, name);
 					if (delegation) {
 						delegation.status = "waiting";
-						// The delegation keeps its own answer: the settle task reports that, not a later or earlier turn of the
-						// manager (a `team send` question it answers meanwhile).
-						if (answer !== undefined) delegation.answer = answer;
+						// 管理者等待下属期间可能开始下一轮，必须保留这次委派自己的终态。
+						Object.assign(delegation, result);
 					}
 					return next();
 				};
@@ -428,13 +428,13 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 						await startStop(tx, { member: name, by: "system" });
 						return next();
 					}
-					if (waits) return wait();
+					if (waits) return wait({ unanswered: settled.id });
 					const text = failureText(settled.reason, settled.detail);
 					return next(failed(text), { status: "failed", result: text });
 				}
 				// A continue settles like an input (it has no placed entry): its run's answer is reported the same way.
 				if (settled.type !== "input" && settled.type !== "continue") return next(undefined, { status: "done" });
-				if (waits) return wait(settled.answer);
+				if (waits) return wait({ answer: settled.answer });
 				const answer = (await tx.entry(AssistantEntry, settled.answer))?.model?.[0] as AssistantMessage | undefined;
 				const text = textOf(answer);
 				const end: End = { status: "done", result: text };
@@ -552,13 +552,12 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 				// Idle with input still queued, twice running: its last run failed before taking it.
 				if (queued && stuck < 1) return again(stuck + 1);
 				const replies = await scanReplies(tx, agent.conversationId);
-				const failure = settleFailure(queued, live.runFailure, replies.last);
-				// The answer each waiting delegation got, not the manager's newest reply: a `team send` question it answered
-				// meanwhile belongs to its sender, not to the work that waits. Work that waited behind another piece got a turn of
-				// its own, so each answer is reported on its own, oldest first (delegations one run answered share it).
-				// Delegations from before the answer was recorded fall back to the conversation's latest answer. A failure ends
-				// every waiting delegation as failed. All reads first: the writes below come after them.
-				type Candidate = { group: Delegation[]; answerId?: EntryId; answerText: string };
+				const ownFailure = waiting.some(
+					(each) => each.unanswered !== undefined && live.runFailure?.inputs.includes(each.unanswered),
+				);
+				const failure = ownFailure && !queued ? undefined : settleFailure(queued, live.runFailure, replies.last);
+				// 只有没有记录终态的旧委派才使用最近的回复。团队后续运行失败仍沿用整体失败规则。
+				type Candidate = { group: Delegation[]; answerId?: EntryId; answerText: string; failure?: string };
 				const candidates: Candidate[] = [];
 				if (failure !== undefined) candidates.push({ group: waiting, answerText: "" });
 				else {
@@ -573,7 +572,19 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 								(await tx.entry(AssistantEntry, id))?.model?.[0] as AssistantMessage | undefined,
 							),
 						});
-					const lacking = waiting.filter((each) => each.answer === undefined);
+					for (const each of waiting) {
+						if (each.unanswered === undefined) continue;
+						const submission = await tx.submission(each.unanswered);
+						candidates.push({
+							group: [each],
+							answerText: "",
+							failure:
+								submission?.status === "unanswered"
+									? failureText(submission.reason, submission.detail)
+									: undelivered,
+						});
+					}
+					const lacking = waiting.filter((each) => each.answer === undefined && each.unanswered === undefined);
 					if (lacking.length > 0)
 						candidates.push({
 							group: lacking,
@@ -583,8 +594,10 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 				}
 				type Settled = Candidate & { text: string; failed: boolean; origin?: "owner" };
 				const settled: Settled[] = [];
+				candidates.sort((a, b) => a.group[0]!.id - b.group[0]!.id);
 				for (const candidate of candidates) {
-					const reason = failure ?? (candidate.answerText.trim() ? undefined : "it gave no answer");
+					const reason =
+						candidate.failure ?? failure ?? (candidate.answerText.trim() ? undefined : "it gave no answer");
 					const origin =
 						reason === undefined && candidate.answerId !== undefined
 							? await answerOrigin(tx, agent.conversationId, candidate.answerId)
@@ -1404,4 +1417,37 @@ const teamTool: P2Tool = defineP2Tool({
 });
 
 /** The `team` tool's extension: installed for every conversation, given to subagents only (its `scope: "subagent"`). */
-export const teamExtension = defineExtension<P2Tool>({ name: "p2-subagent-team", tools: [teamTool] });
+export const teamExtension = defineExtension<P2Tool>({
+	name: "p2-subagent-team",
+	tools: [teamTool],
+	hooks: [
+		hook(GenerationTask, {
+			onYield: async (answer, api, context) => {
+				if (
+					answer.stopReason !== "stop" ||
+					textOf(answer).trim() ||
+					answer.content.some((part) => part.type === "toolCall")
+				)
+					return undefined;
+				const state = await api.snapshot(Subagents, ROOT_CONVERSATION_ID, context);
+				const member = state && memberOf(state, api.conversationId)?.[1];
+				if (!member || member.stopping !== undefined || member.deleting !== undefined) return undefined;
+				// 普通团队通知可以不回复。只处理当前轮次接收的委派，包括中途加入的 steer。
+				const run = (await api.snapshot(LiveDoc, api.conversationId, context))?.run;
+				if (run?.first === undefined || run.taskId !== api.taskId) return undefined;
+				let cursor: Cursor | undefined;
+				do {
+					const page = await api.entries({ minEntryId: run.first, order: "ascending" }, 100, cursor, context);
+					if (page.items.some((entry) => entry.kind === SUBAGENT_TASK_ENTRY)) {
+						return {
+							finalize:
+								"[补交结果] 上一轮没有返回有效文本。仅依据本次委派已有的对话和工具结果，说明已完成的工作、验证结果及未完成事项。不确定的请明确说明。不要重新执行任务、调用工具或再次委派。",
+						};
+					}
+					cursor = page.next;
+				} while (cursor);
+				return undefined;
+			},
+		}),
+	],
+});
