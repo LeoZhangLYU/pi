@@ -11,8 +11,9 @@ import type {
 	SimpleStreamOptions,
 	ToolCall,
 } from "@earendil-works/pi-ai";
+import { appendAssistantMessageDiagnostic } from "@earendil-works/pi-ai/utils/diagnostics";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
-import { isRetryableAssistantError, retryDelayMs } from "@earendil-works/pi-ai/utils/retry";
+import { isRetryableAssistantError, retryDelayMs, shouldRetryWithoutThinking } from "@earendil-works/pi-ai/utils/retry";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../entries.ts";
 import type { ExecutionEnv } from "../env/index.ts";
@@ -72,6 +73,8 @@ export type GenerationCheckpoint =
 	| {
 			phase: "prepare";
 			attempt: number;
+			/** 退避期间可能换模型，降级只适用于拒绝上次请求的模型。 */
+			withoutThinking?: ModelRef;
 			/** The blocking compaction this generation waited for; it starts no other compaction (spec §8.3). */
 			compacted?: TaskId<CompactionResult>;
 			/** Error text of the overflow that started `compacted`; checked once when `prepare` resumes. */
@@ -85,6 +88,7 @@ export type GenerationCheckpoint =
 			compacted?: TaskId<CompactionResult>;
 			model: ModelRef;
 			thinkingLevel: ModelThinkingLevel;
+			thinkingFallback?: true;
 			/** The settings' request options when preparation committed; a resend after recovery uses them unchanged. */
 			streamOptions: ConversationStreamOptions;
 			/** Newest entry included in the request. */
@@ -100,6 +104,7 @@ export type GenerationCheckpoint =
 	| {
 			phase: "retry";
 			attempt: number;
+			withoutThinking?: ModelRef;
 			compacted?: TaskId<CompactionResult>;
 			until: number;
 			/**
@@ -195,7 +200,14 @@ export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, 
 			const { model, thinkingLevel } = agent;
 			const resolved = model === undefined ? undefined : runtime.models.getModel(model.provider, model.modelId);
 			if (model === undefined || resolved === undefined) return failNoModel(runtime, model, context);
-			const { attempt, compacted, overflow, threshold: blocked } = task.state.checkpoint;
+			const { attempt, compacted, overflow, threshold: blocked, withoutThinking } = task.state.checkpoint;
+			const fallback =
+				withoutThinking?.provider === model.provider &&
+				withoutThinking.modelId === model.modelId &&
+				thinkingLevel !== "off" &&
+				resolved.api === "anthropic-messages" &&
+				resolved.reasoning &&
+				resolved.thinkingLevelMap?.off !== null;
 			if (compacted !== undefined && overflow !== undefined) {
 				const [outcome] = await runtime.outcomes([compacted], context);
 				if (outcome?.status !== "completed" || outcome.result.entryId === undefined) {
@@ -250,7 +262,7 @@ export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, 
 				// Compact first and prepare again; the transcript is unchanged until the compaction appends.
 				await runtime.commit(async (tx): Promise<Next> => {
 					const child = await createCompaction(tx, conversationId, { reason: "threshold" }, runtime.taskId);
-					const checkpoint = { phase: "prepare", attempt, compacted: child, threshold: true } as const;
+					const checkpoint = { ...task.state.checkpoint, compacted: child, threshold: true } as const;
 					return { status: "waiting", checkpoint, on: [child], policy: "allSettled" };
 				}, context);
 				return;
@@ -267,7 +279,7 @@ export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, 
 					attempt,
 					...(compacted === undefined ? {} : { compacted }),
 					model,
-					thinkingLevel,
+					...(fallback ? { thinkingLevel: "off" as const, thinkingFallback: true as const } : { thinkingLevel }),
 					streamOptions: settings.stream,
 					cutoff,
 				};
@@ -306,6 +318,9 @@ export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, 
 				onPayload: (payload) => providerPayload(runtime, model, payload, context),
 			};
 			const message = await streamResponse(runtime, model, messages, options, attempt, context);
+			if (task.state.checkpoint.thinkingFallback) {
+				appendAssistantMessageDiagnostic(message, { type: "thinking_replay_fallback", timestamp: runtime.now() });
+			}
 			const request = { attempt, compacted, model: ref, thinkingLevel, cutoff, messages: view.messages };
 			await classify(runtime, request, message, context);
 		},
@@ -353,7 +368,7 @@ export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, 
 		},
 		/** After the backoff's sleep; a run before `until` (an early wake, or a record of an earlier version) sleeps again. */
 		retry: async (task, runtime, context) => {
-			const { attempt, compacted, until, poll } = task.state.checkpoint;
+			const { attempt, compacted, until, poll, withoutThinking } = task.state.checkpoint;
 			if (cutOffTooOften(task, runtime)) return endCutOff(runtime, task, context);
 			if (until > runtime.now()) return runtime.sleepUntil(until, task.state.checkpoint, context);
 			await runtime.commit(async (tx) => {
@@ -369,7 +384,15 @@ export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, 
 					};
 				}
 				live.generation = { attempt: attempt + 1 };
-				return { status: "running", checkpoint: { phase: "prepare", attempt: attempt + 1, ...kept } };
+				return {
+					status: "running",
+					checkpoint: {
+						phase: "prepare",
+						attempt: attempt + 1,
+						...kept,
+						...(withoutThinking ? { withoutThinking } : {}),
+					},
+				};
 			}, context);
 		},
 		/** After the sleep until `pollAt`; a run before it (an early wake, or a record of an earlier version) sleeps again. */
@@ -938,9 +961,16 @@ async function classify(
 		await appendAssistant(tx, conversationId, message);
 		if (failure === undefined) {
 			live.generation = { attempt, retry: { at: until, error: message.errorMessage ?? "" } };
+			// 上游没有给出可回传的思考块时，原样重发可能一直失败。只使用预算内的最后一次重试。
+			const fallback =
+				attempt === policy.maxRetries &&
+				request.pollAt === undefined &&
+				thinkingLevel !== "off" &&
+				shouldRetryWithoutThinking(message);
 			const checkpoint = {
 				phase: "retry",
 				attempt,
+				...(fallback ? { withoutThinking: ref } : {}),
 				...(compacted === undefined ? {} : { compacted }),
 				until,
 			} as const;

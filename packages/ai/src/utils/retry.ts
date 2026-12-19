@@ -133,6 +133,18 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	"subscription_sharing_user_unavailable",
 ]);
 
+/** 只在支持显式关闭思考的协议上降级；其他协议的回传错误仍按普通重试处理。 */
+export function shouldRetryWithoutThinking(message: AssistantMessage): boolean {
+	return (
+		message.stopReason === "error" &&
+		message.api === "anthropic-messages" &&
+		/(?:^|\/)deepseek-[^/]+$/i.test(message.model) &&
+		message.errorMessage !== undefined &&
+		/^400\b/.test(message.errorMessage) &&
+		/\bcontent\[\]\.thinking`? in the thinking mode must be passed back to the API\b/i.test(message.errorMessage)
+	);
+}
+
 /**
  * Retry policy: bounded attempts with exponential backoff (`baseDelayMs * 2^(attempt-1)`).
  * `maxAgentDelayMs` caps each computed delay and defaults to 60 seconds.
