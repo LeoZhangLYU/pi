@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { arr, compile, int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import { processLogs } from "@p2/app/v1/node";
 import { privateWrite } from "@p2/app/v1/server";
 import type { Credentials } from "./protocol.ts";
 
@@ -12,6 +13,12 @@ export type Account = Credentials & { savedAt: number };
 const ACCOUNT_FILE = "wechat-account.json";
 const CURSOR_FILE = "wechat-cursor.json";
 const OUTBOX_FILE = "wechat-outbox.json";
+const RECEIPTS_FILE = "wechat-receipts.json";
+const MAX_RECEIPTS = 512;
+const ReceiptSchema = obj({ entryId: int({ minimum: 1 }), attempts: int({ minimum: 1 }), acceptedAt: int() });
+type Receipt = Static<typeof ReceiptSchema>;
+type DeliveryScope = Pick<Outbox, "botId" | "userId" | "createdAt">;
+const isLedger = compile(obj({ botId: str(), userId: str(), createdAt: int(), receipts: arr(ReceiptSchema) })).check;
 
 const OutboxSchema = obj({
 	botId: str(),
@@ -94,6 +101,32 @@ export class WechatStore {
 	private async resetDelivery(): Promise<void> {
 		await privateWrite(this.path(OUTBOX_FILE), "null");
 		await privateWrite(this.path(CURSOR_FILE), "{}");
+		// 诊断文件不可写时，账号和投递队列仍须完成切换。
+		try {
+			await privateWrite(this.path(RECEIPTS_FILE), "null");
+		} catch {
+			processLogs.append("wechat", "error", "could not clear delivery receipts");
+		}
+	}
+
+	/** 仅供诊断，缺失或不可信的历史不能作为发送成功的证据。 */
+	async readReceipts({ botId, userId, createdAt }: DeliveryScope): Promise<Receipt[]> {
+		const value = await readJson(this.path(RECEIPTS_FILE));
+		if (!isLedger(value) || value.botId !== botId || value.userId !== userId || value.createdAt !== createdAt)
+			return [];
+		return value.receipts;
+	}
+
+	recordReceipt({ botId, userId, createdAt }: DeliveryScope, receipt: Receipt): Promise<void> {
+		return this.enqueue(async () => {
+			const scope = { botId, userId, createdAt };
+			const receipts = await this.readReceipts(scope);
+			receipts.push(receipt);
+			await privateWrite(
+				this.path(RECEIPTS_FILE),
+				JSON.stringify({ ...scope, receipts: receipts.slice(-MAX_RECEIPTS) }),
+			);
+		});
 	}
 
 	async readOutbox(account: Pick<Account, "botId" | "userId">, createdAt: number): Promise<Outbox | undefined> {

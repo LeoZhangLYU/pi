@@ -8,6 +8,7 @@ import { agentMessage, BACKGROUND_CONTEXT } from "@p2/app/v1";
 import { Chat } from "../../plugins/chat/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
 import { Subagents, TeamWork } from "../../plugins/subagents/contract.ts";
+import { MessageTrace } from "../../plugins/trace/contract.ts";
 import { type Fixture, hire, holdIn, poll, startFixture, textsOf, until } from "./helpers.ts";
 
 describe("团队成员只补交结果，不重做委派", () => {
@@ -62,7 +63,7 @@ describe("团队成员只补交结果，不重做委派", () => {
 			assert.equal(matches.length, 1);
 			return matches[0]!;
 		};
-		return { chat, child, reports, requests, send, finish, agents, session, work };
+		return { owner, chat, child, reports, requests, send, finish, agents, session, work };
 	}
 
 	for (const role of ["executor", "manager"] as const) {
@@ -126,6 +127,40 @@ describe("团队成员只补交结果，不重做委派", () => {
 			["failed"],
 		);
 		assert.equal(requests().length, 1);
+	});
+
+	it("主会话只标记对应成员的补交，并区分无文本的最终回答", async () => {
+		const { owner, session, chat, send, finish } = await setup("executor");
+		const trace = await holdIn(owner, MessageTrace, { session, conversation: 1 }, "owner");
+		for (const message of ["empty-result read", "hello"]) {
+			await send(message);
+			const result = await finish(message);
+			const view = await until(
+				chat.view,
+				(next) =>
+					next?.entries.some((entry) => agentMessage(entry.kind, entry.data)?.text === result.result) === true,
+			);
+			const report = view?.entries.find((entry) => agentMessage(entry.kind, entry.data)?.text === result.result);
+			assert.ok(report);
+			const linked = await trace.lookup({ entry: report.id }, BACKGROUND_CONTEXT);
+			const source = linked?.inputs.find((input) => input.entry === report.id);
+			assert.equal(source?.reportedFinalize, message === "empty-result read");
+			if (message === "empty-result read") {
+				assert.equal(source.prior?.output, 0);
+				assert.equal(source.prior?.fallback, false);
+			} else assert.equal(source.prior, undefined);
+		}
+		await chat.send({ text: "empty-result main", requestId: "trace-empty" }, BACKGROUND_CONTEXT);
+		const view = await until(
+			chat.view,
+			(next) =>
+				next?.entries.some((entry) =>
+					entry.model?.some((m) => m.role === "assistant" && m.stopReason === "stop" && m.content.length === 0),
+				) === true,
+		);
+		const input = view?.entries.findLast((entry) => entry.model?.[0]?.role === "user");
+		assert.ok(input);
+		assert.equal((await trace.lookup({ entry: input.id }, BACKGROUND_CONTEXT))?.emptyAnswer, true);
 	});
 
 	it("主会话空回答和成员正常回复都不触发补交", async () => {

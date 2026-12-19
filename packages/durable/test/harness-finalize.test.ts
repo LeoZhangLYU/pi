@@ -42,6 +42,9 @@ describe("一次性纯文本补交", () => {
 			status: "done",
 			answer: entries.find((entry) => textOf(entry.model?.[0]) === "summary")?.id,
 		});
+		const answers = entries.flatMap((entry) => entry.model ?? []).filter((message) => message.role === "assistant");
+		expect(answers[0]?.diagnostics).toMatchObject([{ type: "text_only_finalize", timestamp: expect.any(Number) }]);
+		expect(answers[1]?.diagnostics?.some((item) => item.type === "text_only_finalize")).not.toBe(true);
 		expect(seen).toHaveLength(2);
 		expect(seen[0]!.map(textOf).filter(Boolean)).toEqual(["first", "report only"]);
 		expect(getDeclaredTools(seen[0]!)).toEqual([]);
@@ -49,6 +52,34 @@ describe("一次性纯文本补交", () => {
 		expect(seen[1]!.map(textOf).filter(Boolean)).toEqual(["first", "summary", "next"]);
 		expect(yields).toBe(2);
 		await harness.close(context);
+	});
+
+	it("补交保留上一次空回复的思考降级和用量，不把降级归给补交请求", async () => {
+		const setup = chatSetup();
+		const original = empty();
+		let cacheWrite = 0;
+		original.diagnostics = [{ type: "thinking_replay_fallback", timestamp: 1 }];
+		addHooks(setup.registry, GenerationTask, {
+			onYield: (response) => {
+				cacheWrite = response.usage.cacheWrite;
+				return { finalize: "report only" };
+			},
+		});
+		setup.faux.setResponses([original, done()]);
+		const { harness, root } = await openChat(new MemoryStorage(), setup);
+		try {
+			await (await root.submit({ type: "input", content: "work" }, context)).wait(context);
+			const answers = (await allEntries(root))
+				.flatMap((entry) => entry.model ?? [])
+				.filter((m) => m.role === "assistant");
+			expect(answers).toHaveLength(1);
+			expect(cacheWrite).toBeGreaterThan(0);
+			expect(answers[0]?.diagnostics).toMatchObject([
+				{ type: "text_only_finalize", details: { fallback: true, cacheWrite, output: 0 } },
+			]);
+		} finally {
+			await harness.close(context);
+		}
 	});
 
 	it("补交被关闭打断后重开也不再次请求", async () => {
@@ -87,6 +118,7 @@ describe("一次性纯文本补交", () => {
 		const submission = await root.submit({ type: "input", content: "work" }, context);
 		expect(await submission.wait(context)).toMatchObject({
 			status: "unanswered",
+			endTaskId: expect.any(Number),
 			detail: expect.stringMatching(/tool/i),
 		});
 		expect(runs).toBe(0);

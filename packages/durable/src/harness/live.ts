@@ -301,7 +301,8 @@ export function endRun(tx: Tx, live: Draft<LiveState>, taskId: TaskId, end: RunE
 				reason,
 				...(detail === undefined ? {} : { detail }),
 			};
-			for (const id of inputs) tx.settleSubmission(id, settlement);
+			const receipt = settlement.status === "unanswered" ? { ...settlement, endTaskId: taskId } : settlement;
+			for (const id of inputs) tx.settleSubmission(id, receipt);
 			live.runFailure = {
 				taskId,
 				inputs,

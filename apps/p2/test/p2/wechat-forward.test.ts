@@ -13,7 +13,8 @@ import { ModelConfig } from "../../plugins/models/contract.ts";
 import { Scheduler } from "../../plugins/schedule/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
 import { Subagents } from "../../plugins/subagents/contract.ts";
-import { WECHAT_SESSION_ID, Weixin } from "../../plugins/wechat/contract.ts";
+import { MessageTrace } from "../../plugins/trace/contract.ts";
+import { WECHAT_SESSION_ID, WechatDelivery, Weixin } from "../../plugins/wechat/contract.ts";
 import { type Fixture, hire, holdIn, poll, startFixture, textsOf, until } from "./helpers.ts";
 
 /** A JSON response as the fake backend sends it. */
@@ -170,6 +171,21 @@ describe("wechat answer forwarding (fake provider)", () => {
 		// the schedule tool among them) work for it.
 		const forwarded = (view?.entries ?? []).find((entry) => entry.kind === PEER_MESSAGE_ENTRY);
 		assert.equal((forwarded?.data as { origin?: string } | undefined)?.origin, "owner");
+		assert.ok(forwarded);
+		const trace = await holdIn(app, MessageTrace, { session: WECHAT_SESSION_ID, conversation: 1 }, "owner");
+		const result = await trace.lookup({ entry: forwarded.id }, BACKGROUND_CONTEXT);
+		assert.equal(result?.inputs[0]?.source, "wechat");
+		assert.ok(result?.answer);
+		const delivery = await holdIn(app, WechatDelivery, {}, "owner");
+		const entry = result.answer;
+		await poll(
+			async () => (await delivery.lookup({ entry }, BACKGROUND_CONTEXT)).status === "accepted",
+			10_000,
+			"微信接口回执落盘",
+		);
+		const receipt = await delivery.lookup({ entry }, BACKGROUND_CONTEXT);
+		assert.equal(receipt.status, "accepted");
+		assert.doesNotMatch(JSON.stringify([result, receipt]), /hello|ctx-1|owner-1|wx-11/);
 
 		// A manager the fired task can be handed to. Its report starts a follow-up turn, so the run is still going
 		// when that answer completes: only the cursor drains it to Weixin.

@@ -23,6 +23,7 @@ import {
 	PeerConversation,
 	StatusStore,
 	WECHAT_SESSION_ID,
+	WechatDelivery,
 	Weixin,
 	WeixinService,
 	type WeixinState,
@@ -423,8 +424,20 @@ export default defineFacet((host) => {
 					});
 					if (stopped()) return;
 					if (sent.ok) {
+						const acceptedAt = Date.now();
 						box.pending.splice(box.pending.indexOf(item), 1);
 						await persist(box);
+						if (stopped()) return;
+						// 出队在先。诊断写入失败只会缺少回执，不能让微信重复收到已确认的回答。
+						try {
+							await storeRef.value.recordReceipt(box, {
+								entryId: item.entryId,
+								attempts: item.attempts + 1,
+								acceptedAt,
+							});
+						} catch {
+							processLogs.append("wechat", "error", `could not save receipt for answer ${item.entryId}`);
+						}
 						if (stopped()) return;
 						processLogs.append("wechat", "event", `sent answer ${item.entryId}`);
 						await set({ lastMessageAt: Date.now() }, ctx);
@@ -726,6 +739,30 @@ export default defineFacet((host) => {
 		},
 		{ linger: 365 * 24 * 60 * 60 * 1000 },
 	);
+
+	// 只读已原子落盘的快照，不持有 Weixin，避免查看历史时启动收发循环。
+	host.serve(WechatDelivery, (_params, principal, self) => {
+		if (!isOwner(principal)) throw forbidden("owner only");
+		const catalog = self.get(Catalog, {});
+		const server = self.get(Server, {});
+		return {
+			variant: "owner",
+			members: {
+				lookup: async ({ entry }) => {
+					const row = catalog.sessions.value.find((item) => item.id === WECHAT_SESSION_ID);
+					if (!row) return { status: "unknown" };
+					const store = await WechatStore.open(server.info.value.dataDir);
+					const account = await store.read();
+					const box = account && (await store.readOutbox(account, row.createdAt));
+					const pending = box?.pending.find((item) => item.entryId === entry);
+					if (pending) return { status: "pending", attempts: pending.attempts, nextAt: pending.nextAt };
+					const receipt = box && (await store.readReceipts(box)).findLast((item) => item.entryId === entry);
+					if (!receipt) return { status: "unknown" };
+					return { status: "accepted", attempts: receipt.attempts, acceptedAt: receipt.acceptedAt };
+				},
+			},
+		};
+	});
 
 	// The owner's view: the same state and actions, forwarded. Getting it also wakes the bot, so opening the settings
 	// page resumes a stored login even when no page had held it yet.

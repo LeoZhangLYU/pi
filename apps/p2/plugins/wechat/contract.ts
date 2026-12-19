@@ -24,6 +24,23 @@ import {
  */
 export const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
 
+const DeliverySchema = union([
+	obj({ status: literal("unknown") }),
+	obj({ status: literal("pending"), attempts: int(), nextAt: int() }),
+	obj({ status: literal("accepted"), attempts: int(), acceptedAt: int() }),
+]);
+export type Delivery = Static<typeof DeliverySchema>;
+
+/** 只查询固定微信会话的回答；接口确认不代表设备已读。 */
+export const WechatDelivery = remote("p2.wechat-delivery", {
+	version: 1,
+	params: {},
+	hostAddress: serverHost,
+	variants: {
+		owner: { methods: { lookup: method(obj({ entry: int({ minimum: 1 }) }), DeliverySchema) } },
+	},
+});
+
 /** Where the login stands; `need-pin` waits for the number Weixin shows on the phone. */
 export const WeixinStatusSchema = oneOf(["signed-out", "waiting-scan", "scaned", "need-pin", "connected", "error"]);
 

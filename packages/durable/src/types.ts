@@ -512,6 +512,8 @@ type SubmissionRecordBase = {
 	readonly conversationId: ConversationId;
 	/** Host-provided deduplication key, scoped to the conversation. */
 	readonly requestId?: string;
+	/** 运行未获回答时结束它的任务；旧记录或未进入运行的提交没有此字段。 */
+	readonly endTaskId?: TaskId;
 };
 
 /** Durable lifecycle of one admitted user input, passive entry write, or continue. */
@@ -613,7 +615,12 @@ export type SubmissionRecord =
 /** Terminal status staged for a submission; identity, type, and entry come from its current record. */
 export type SubmissionSettlement =
 	| { readonly status: "done"; readonly answer: EntryId }
-	| { readonly status: "unanswered"; readonly reason: string; readonly detail?: JsonValue };
+	| {
+			readonly status: "unanswered";
+			readonly reason: string;
+			readonly detail?: JsonValue;
+			readonly endTaskId?: TaskId;
+	  };
 
 /** Submission fields supplied before the Session assigns an ID. */
 export type SubmissionCreate = SubmissionRecord extends infer Record
@@ -1017,6 +1024,7 @@ export interface Tx {
 		limit: number,
 		cursor?: Cursor,
 	): Promise<Page<TaskRecord<JsonValue, JsonValue, JsonValue>, Cursor>>;
+	scanSubmissions(query: SubmissionQuery, limit: number, cursor?: Cursor): Promise<Page<SubmissionRecord, Cursor>>;
 	/** Committed submission record, such as one of `pi.live.run.inputs`; a placed input's `entry` is its transcript entry. */
 	submission(id: SubmissionId): Promise<SubmissionRecord | undefined>;
 	/** Committed submission with a conversation-scoped request ID. */

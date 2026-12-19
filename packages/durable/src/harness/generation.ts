@@ -99,6 +99,7 @@ export type GenerationCheckpoint =
 			model: ModelRef;
 			cutoff: EntryId;
 			instruction: string;
+			prior?: { fallback: boolean; input: number; output: number; cacheRead: number; cacheWrite: number };
 			streamOptions: ConversationStreamOptions;
 	  }
 	| {
@@ -364,6 +365,12 @@ export const GenerationTask = defineTask<GenerationInput, GenerationCheckpoint, 
 			// 不走常规分类：工具调用即失败，不执行、不重试、不再触发 onYield。
 			const failure = textOnlyFailure(message);
 			if (failure) return failModelError(runtime, `Text-only follow-up failed: ${failure}`, context, message);
+			const prior = task.state.checkpoint.prior;
+			appendAssistantMessageDiagnostic(message, {
+				type: "text_only_finalize",
+				timestamp: runtime.now(),
+				...(prior ? { details: prior } : {}),
+			});
 			return settleAnswer(runtime, message, undefined, context);
 		},
 		/** After the backoff's sleep; a run before `until` (an early wake, or a record of an earlier version) sleeps again. */
@@ -911,13 +918,16 @@ async function classify(
 		if (decision && "finalize" in decision) {
 			const instruction = decision.finalize;
 			const streamOptions = runtime.settings.stream;
+			const { input, output, cacheRead, cacheWrite } = message.usage;
+			const fallback = message.diagnostics?.some((item) => item.type === "thinking_replay_fallback") ?? false;
+			const prior = { input, output, cacheRead, cacheWrite, fallback };
 			// 仅最终结果是轮次边界。空回复计费用，但不能隔断原输入的归属或让排队任务混入。
 			return runtime.commit(async (tx): Promise<Next> => {
 				await recordUsage(tx, conversationId, "models", `${message.provider}/${message.model}`, message.usage);
 				delete (await tx.doc(LiveDoc, conversationId)).generation;
 				return {
 					status: "running",
-					checkpoint: { phase: "finalize", model: ref, cutoff, instruction, streamOptions },
+					checkpoint: { phase: "finalize", model: ref, cutoff, instruction, streamOptions, prior },
 				};
 			}, context);
 		}
