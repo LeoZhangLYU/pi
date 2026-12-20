@@ -26,6 +26,9 @@ const codemodeResults = (view: ConversationView | null | undefined): ToolResultM
 		),
 	);
 const live = (view: ConversationView | null | undefined) => view?.docs["pi.live"] as LiveState | undefined;
+// running 可能早于进程启动；收到 two 才能确定 bash 已经写入启动记录。
+const runningMiddleCall = (view: ConversationView | null | undefined) =>
+	live(view)?.nestedTools?.find((slot) => slot.status === "running" && slot.output === "two");
 /** The settled list of a code mode result: its script's tool calls (Durable writes it with the result). */
 const detailCalls = (result: ToolResultMessage) => (result.details as CodemodeToolDetails | undefined)?.calls ?? [];
 /** The script's call, with its calls as code mode's contribution reads them (live, or its result's list). */
@@ -44,6 +47,19 @@ const scriptOutput = (text: string): string => {
 	assert.ok(match, `a completed script's result: ${text}`);
 	return text.slice(match[0].length);
 };
+
+function assertResumed(result: ToolResultMessage): void {
+	assert.equal(result.isError, false, text(result));
+	assert.match(scriptOutput(text(result)), /^one \| two failed: .*interrupted.* \| three$/);
+	assert.deepEqual(
+		detailCalls(result).map((call) => [call.id, call.status]),
+		[
+			[1, "ok"],
+			[2, "error"],
+			[3, "ok"],
+		],
+	);
+}
 
 describe("code mode (fake provider)", () => {
 	let fixture: Fixture;
@@ -93,13 +109,7 @@ describe("code mode (fake provider)", () => {
 
 	it("shows nested calls live while the script runs", async () => {
 		await chat.send({ text: "codemode-restart", requestId: "c2" }, BACKGROUND_CONTEXT);
-		const running = await until(chat.view, (value) =>
-			Boolean(
-				live(value)?.nestedTools?.some(
-					(slot) => slot.status === "running" && String(slot.arguments.command).startsWith("sleep"),
-				),
-			),
-		);
+		const running = await until(chat.view, (value) => Boolean(runningMiddleCall(value)));
 		const card = codemodeCard(running);
 		assert.equal(card?.status, "running");
 		assert.deepEqual(
@@ -110,7 +120,7 @@ describe("code mode (fake provider)", () => {
 			],
 		);
 		// A compatible reload of code mode (and chat) keeps the sandbox: the script keeps waiting on its call.
-		const sleeping = live(running)?.nestedTools?.find((slot) => String(slot.arguments.command).startsWith("sleep"));
+		const sleeping = runningMiddleCall(running);
 		const report = await fixture.server.reload(["codemode", "chat"]);
 		assert.equal(report.stopped, undefined);
 		// The same nested call is still running after the commit (the view resets, then follows Durable again).
@@ -133,32 +143,15 @@ describe("code mode (fake provider)", () => {
 		// Opening the session again starts a worker; Durable resumes the replay-safe codemode call from its journal.
 		chat = await holdIn(owner, Chat, { session, conversation: 1 }, "participant");
 		const view = await until(chat.view, (value) => codemodeResults(value).length === 2 && !live(value)?.run, 30_000);
-		const result = codemodeResults(view)[1]!;
-		assert.equal(result.isError, false, text(result));
-		assert.match(scriptOutput(text(result)), /^one \| two failed: .+ \| three$/);
-		// `one` ran once, before the restart; the interrupted `two` was not rerun (bash is not replay-safe).
+		assertResumed(codemodeResults(view)[1]!);
 		assert.equal(await readFile(join(fixture.workspace, "codemode.log"), "utf8"), "first\none\nthree\n");
-		// The result lists each call once, including the one finished before the restart.
-		assert.deepEqual(
-			detailCalls(result).map((call) => [call.id, call.status]),
-			[
-				[1, "ok"],
-				[2, "error"],
-				[3, "ok"],
-			],
-		);
+		assert.equal(await readFile(join(fixture.workspace, "codemode-starts.log"), "utf8"), "two\n");
 		hosts.release();
 	});
 
 	it("resumes the script after a graceful server and worker restart", async () => {
 		await chat.send({ text: "codemode-restart", requestId: "c3" }, BACKGROUND_CONTEXT);
-		await until(chat.view, (value) =>
-			Boolean(
-				live(value)?.nestedTools?.some(
-					(slot) => slot.status === "running" && String(slot.arguments.command).startsWith("sleep"),
-				),
-			),
-		);
+		await until(chat.view, (value) => Boolean(runningMiddleCall(value)));
 		chat.release();
 		// Stopping closes the sandbox while the Harness is still open (holders are disposed first). Durable stores no
 		// outcome for a run the sandbox ended on its own, so the restarted worker replays the script.
@@ -178,13 +171,12 @@ describe("code mode (fake provider)", () => {
 				(value) => codemodeResults(value).length === 3 && !live(value)?.run,
 				30_000,
 			);
-			const result = codemodeResults(view)[2]!;
-			assert.equal(result.isError, false, text(result));
-			assert.match(scriptOutput(text(result)), /^one \| two failed: .+ \| three$/);
+			assertResumed(codemodeResults(view)[2]!);
 			assert.equal(
 				await readFile(join(fixture.workspace, "codemode.log"), "utf8"),
 				"first\none\nthree\none\nthree\n",
 			);
+			assert.equal(await readFile(join(fixture.workspace, "codemode-starts.log"), "utf8"), "two\ntwo\n");
 		} finally {
 			await client.close(BACKGROUND_CONTEXT);
 			await restarted.close();
