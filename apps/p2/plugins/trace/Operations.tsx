@@ -24,7 +24,6 @@ import { labels } from "./labels.ts";
 import { metrics } from "./metrics.ts";
 import { Monitor, type Report } from "./monitor.ts";
 import { type Snapshot, TeamPulse } from "./operations.ts";
-import { QuestBoard } from "./QuestBoard.tsx";
 import { useSample } from "./use-sample.ts";
 import "./operations.css";
 
@@ -86,8 +85,9 @@ export function OperationsHost() {
 			return "";
 		}
 	});
-	const tab = sheet?.locator ?? "team";
-	const detail = Number(/^member:([1-9]\d*)$/.exec(tab)?.[1]);
+	const locator = sheet?.locator;
+	const detail = Number(/^member:([1-9]\d*)$/.exec(locator ?? "")?.[1]);
+	const tab = locator === "health" || locator === "usage" || Number.isSafeInteger(detail) ? locator : "team";
 	const monitor = liveIn(useObject(Monitor, {}), "owner");
 	const health = useSample(monitor?.snapshot, 30000);
 	const bot = useSample(liveIn(useObject(WechatHealth, {}), "owner")?.snapshot, 30000);
@@ -137,7 +137,7 @@ export function OperationsHost() {
 					onBack={route.layers.length > 1 ? back : undefined}
 				>
 					<div className="ops-tabs">
-						{(["team", "health", "usage", "quests"] as const).map((key) => (
+						{(["team", "health", "usage"] as const).map((key) => (
 							<button
 								key={key}
 								type="button"
@@ -147,7 +147,7 @@ export function OperationsHost() {
 									if (tab !== key) select(key);
 								}}
 							>
-								{key === "team" ? teamLabel : key === "quests" ? "Quest" : t(key)}
+								{key === "team" ? teamLabel : t(key)}
 							</button>
 						))}
 					</div>
@@ -268,8 +268,6 @@ export function OperationsHost() {
 						</>
 					) : tab === "usage" ? (
 						<Usage key={session} session={session} team={team === "failed" ? undefined : team} />
-					) : session && tab === "quests" ? (
-						<QuestBoard key={session} session={session} />
 					) : session ? (
 						<Team key={session} session={session} pulse={team} status={useStatusValue} />
 					) : (

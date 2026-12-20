@@ -3,7 +3,6 @@ export const metrics = defineMessages("p2.operations-metrics", {
 	en: {
 		health: "Health",
 		usage: "Usage",
-		quests: "Quest",
 		alerts: "Alerts",
 		pollLag: "No recent WeChat poll (2 min)",
 		sending: "WeChat delivery retry or overdue",
@@ -86,7 +85,6 @@ export const metrics = defineMessages("p2.operations-metrics", {
 	"zh-CN": {
 		health: "监控",
 		usage: "用量",
-		quests: "Quest",
 		alerts: "告警",
 		pollLag: "微信超过 2 分钟无轮询成功记录",
 		sending: "微信投递重试中或已逾期",

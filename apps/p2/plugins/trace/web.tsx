@@ -33,7 +33,6 @@ import { labels } from "./labels.ts";
 import { traceMessages } from "./messages.ts";
 import { metrics } from "./metrics.ts";
 import { OperationsButton, OperationsHost, TeamButton } from "./Operations.tsx";
-import { questMessages } from "./quest-messages.ts";
 import "./style.css";
 
 const name = "message-trace";
@@ -46,12 +45,7 @@ export default defineFacet((host) => {
 			"team-operations": TeamButton,
 			"sidebar-foot:operations": OperationsButton,
 		});
-		self.contribute(Translations, [
-			...traceMessages.translations,
-			...labels.translations,
-			...metrics.translations,
-			...questMessages.translations,
-		]);
+		self.contribute(Translations, [...traceMessages.translations, ...labels.translations, ...metrics.translations]);
 	});
 });
 

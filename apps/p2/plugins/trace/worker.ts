@@ -16,7 +16,6 @@ import { agentMessage, defineFacet, forbidden, isOwner, peerMessage, signalOf } 
 import { harnessOf, workerOf } from "@p2/app/v1/worker";
 import { type SubagentState, Subagents } from "../subagents/contract.worker.ts";
 import { WECHAT_SESSION_ID } from "../wechat/contract.ts";
-import { serveBoard } from "./board.ts";
 import { type Chain, type Hop, MessageTrace, PriorSchema, TeamTrace, type Trace } from "./contract.ts";
 import { TeamPulse } from "./operations.ts";
 import { teamSnapshot } from "./pulse.ts";
@@ -24,7 +23,6 @@ import { teamSnapshot } from "./pulse.ts";
 const isPrior = compile(PriorSchema).check;
 
 export default defineFacet((host) => {
-	serveBoard(host);
 	host.serve(TeamTrace, ({ session, conversation }, principal, self) => {
 		if (!isOwner(principal)) throw forbidden("owners only");
 		const harness = harnessOf(self);

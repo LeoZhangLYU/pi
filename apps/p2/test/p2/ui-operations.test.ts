@@ -62,6 +62,10 @@ test(
 			await browser.click("[data-testid=operations-open]");
 			await browser.wait(`${panel}?.querySelector('[data-member=lead] [data-member=runner]')`);
 			await browser.wait(`${panel}?.textContent.includes('tokens')`);
+			assert.deepEqual(
+				await browser.evaluate(`[...${panel}.querySelectorAll('[data-tab]')].map(button => button.dataset.tab)`),
+				["team", "health", "usage"],
+			);
 			assert.equal(
 				await browser.evaluate(`${panel}.querySelector('.sheet-body').scrollWidth<=${panel}.clientWidth`),
 				true,
@@ -86,19 +90,6 @@ test(
 			await browser.evaluate(`document.querySelector('.ops .sheet-body').scrollTop=0`);
 			await browser.click("[data-tab=usage]");
 			await browser.wait(`${panel}?.textContent.includes('faux-1')`);
-			await browser.click("[data-tab=quests]");
-			await browser.wait(`${panel}?.querySelector('[data-testid=quest-new]')`);
-			await browser.click("[data-testid=quest-new]");
-			await browser.click("[data-testid=quest-title]");
-			await browser.call("Input.insertText", { text: `Release ${width}` });
-			await browser.click("[data-testid=quest-save]");
-			await browser.wait(`${panel}?.querySelector('[data-lane=todo]')?.textContent.includes('Release ${width}')`);
-			await browser.click("[data-lane=todo] button[data-testid=quest-edit]");
-			await browser.evaluate(
-				`(()=>{const select=document.querySelector('[data-testid=quest-lane]'); select.value='doing';select.dispatchEvent(new Event('change',{bubbles:true}));})()`,
-			);
-			await browser.click("[data-testid=quest-save]");
-			await browser.wait(`${panel}?.querySelector('[data-lane=doing]')?.textContent.includes('Release ${width}')`);
 			assert.equal(
 				await browser.evaluate(`${panel}.querySelector('.sheet-body').scrollWidth<=${panel}.clientWidth`),
 				true,
