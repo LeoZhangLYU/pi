@@ -44,6 +44,7 @@ export function TeamMembersPanel({
 			</header>
 
 			<div className="side-panel-body">
+				<Slot name="team-operations" />
 				{/* The main conversation, then the active members */}
 				{(main !== undefined || activeMembers.length > 0) && (
 					<div className="team-list">

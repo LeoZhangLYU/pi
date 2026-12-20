@@ -49,6 +49,38 @@ const TraceSchema = obj({
 });
 export type Trace = Static<typeof TraceSchema>;
 
+const HopSchema = obj({
+	via: oneOf(["dispatch", "report", "source"]),
+	parent: id,
+	conversation: id,
+	name: str(),
+	delegation: opt(id),
+	status: opt(str()),
+	entry: opt(id),
+	answer: opt(id),
+	at: opt(num()),
+	endedAt: opt(num()),
+	models: int(),
+	tools: int(),
+	tokens: num(),
+	cost: num(),
+	errors: int(),
+	retries: int(),
+	fallback: bool(),
+	finalize: bool(),
+	shared: bool(),
+	finalizeProblem: opt(oneOf(["finalize_failed", "finalize_interrupted"])),
+});
+export type Hop = Static<typeof HopSchema>;
+const ChainSchema = obj({ partial: bool(), hops: arr(HopSchema), tokens: num(), cost: num(), unpriced: int() });
+export type Chain = Static<typeof ChainSchema>;
+export const TeamTrace = remote("p2.team-trace", {
+	version: 1,
+	params: { session: param.str(), conversation: param.int() },
+	hostAddress: sessionHost,
+	variants: { owner: { methods: { lookup: method(obj({ entry: id }), union([ChainSchema, nul()])) } } },
+});
+
 /** 只有会话内的输入及其最终回答可作为入口。原始消息、错误和工具参数不跨越此边界。 */
 export const MessageTrace = remote("p2.message-trace", {
 	version: 1,

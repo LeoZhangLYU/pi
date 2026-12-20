@@ -493,6 +493,7 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 /** What a settle task tells the conversation that gave a manager its work. */
 type SettleReport = {
 	parent: ConversationId;
+	failedDelegations?: number[];
 	intent: "answered" | "failed";
 	text: string;
 	origin?: "owner";
@@ -635,6 +636,9 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 						reports.push({
 							parent: each.parent,
 							intent: item.failed ? "failed" : "answered",
+							...(item.failed
+								? { failedDelegations: item.group.filter((d) => d.parent === each.parent).map((d) => d.id) }
+								: {}),
 							text: item.text,
 							...(item.origin ? { origin: item.origin } : {}),
 							...(answerId === undefined ? {} : { answer: answerId }),

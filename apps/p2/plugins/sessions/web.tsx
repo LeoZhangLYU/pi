@@ -33,6 +33,7 @@ export function SettingsSheet({ shown, onClose }: { shown: boolean; onClose: () 
 				<Slot name="sidebar-foot:devices" />
 				<Slot name="sidebar-foot:ports" />
 				<Slot name="sidebar-foot:voice" />
+				<Slot name="sidebar-foot:operations" />
 				<Slot name="sidebar-foot:logs" />
 				<Slot name="sidebar-foot:wechat" />
 				<Slot name="sidebar-foot:scheduled" />
@@ -56,6 +57,7 @@ function TopbarSettingsButton() {
 	if (!owner) return null;
 	return (
 		<>
+			<Slot name="operations-alerts" />
 			<button
 				type="button"
 				className="icon-button"

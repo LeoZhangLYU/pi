@@ -2,7 +2,7 @@
 // and a subagent's message. Their entry kinds and data are read across plugins (attribution, search) and by both UIs
 // (transcript rows).
 
-import { compile, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import { arr, compile, int, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { literal } from "./schema.ts";
 
 /**
@@ -53,6 +53,8 @@ export const AgentMessageSchema = obj(
 		 * copy of the report still queued in its inbox.
 		 */
 		answer: opt(num()),
+		/** 管理者统一结算时，失败报告没有回答编号，且可能同时结束多个委派。 */
+		failedDelegations: opt(arr(int({ minimum: 1 }))),
 	},
 	{ open: true },
 );
