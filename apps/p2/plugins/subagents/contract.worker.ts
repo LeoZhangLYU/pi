@@ -19,7 +19,7 @@ import {
 	type Tx,
 } from "@earendil-works/pi-durable";
 import { type Context, keyedRegistry, type Location } from "@p2/app/v1";
-import type { P2Tool } from "@p2/app/v1/worker";
+import type { P2Tool, TeamCompletion } from "@p2/app/v1/worker";
 
 export const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 /** The main agent's tool: the team's only entry. */
@@ -219,6 +219,7 @@ export type SubagentState = {
 	delegations?: Record<string, Delegation>;
 	/** The next delegation's ID. */
 	nextDelegation?: number;
+	completions?: TeamCompletion[];
 };
 /**
  * The session's subagent registry. Kept on conversation 1 for every top-level conversation (the main conversation and
@@ -248,6 +249,11 @@ export const Subagents = defineDoc<SubagentState>({
 	},
 	checkpointWhen: (_v, _o, { deltasSinceBase }) => deltasSinceBase >= 64,
 });
+
+/** 返回本次事务可见的完成摘要，草稿仅在该事务中有效。 */
+export async function readTeamEvents(tx: Tx): Promise<readonly TeamCompletion[]> {
+	return (await tx.doc(Subagents, ROOT_CONVERSATION_ID)).completions ?? [];
+}
 
 /** A subagent's model ('provider/modelId'), thinking level and tools, as the tools take them. */
 export type AgentChoice = {

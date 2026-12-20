@@ -73,11 +73,12 @@ export function createP2Plugins(
 	selection: readonly string[] | undefined,
 	onError: (error: PluginsError) => void,
 	context: Context = BACKGROUND_CONTEXT,
+	externalRoots: readonly { path: string; required: boolean }[] = [],
 ): P2Plugins {
 	const directory = selection === undefined ? PLUGINS_DIRECTORY : selectedCopy(selection);
 	const plugins = createPlugins(
 		{
-			roots: [{ path: directory, required: true }],
+			roots: [{ path: directory, required: true }, ...externalRoots],
 			api: API,
 			base: [BASE_DIRECTORY],
 			kinds: {

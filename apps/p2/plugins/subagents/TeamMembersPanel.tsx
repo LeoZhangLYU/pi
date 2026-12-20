@@ -1,5 +1,13 @@
 // Team Members Sidebar: displays team members with archived members collapsible
-import { CloseIcon, Slot, setMultiSidebarOpen, toggleShowArchived, useMessages, useShowArchived } from "@p2/app/v1/web";
+import {
+	CloseIcon,
+	PluginSlots,
+	Slot,
+	setMultiSidebarOpen,
+	toggleShowArchived,
+	useMessages,
+	useShowArchived,
+} from "@p2/app/v1/web";
 import { type Child, isTeamExecutor, roleOfChild, teamRows } from "./contract.ts";
 import { teamMessages } from "./messages.ts";
 
@@ -45,6 +53,7 @@ export function TeamMembersPanel({
 
 			<div className="side-panel-body">
 				<Slot name="team-operations" />
+				<PluginSlots prefix="team-actions" />
 				{/* The main conversation, then the active members */}
 				{(main !== undefined || activeMembers.length > 0) && (
 					<div className="team-list">

@@ -1,0 +1,9 @@
+{
+	"name": "word-count",
+	"version": "1.0.0",
+	"type": "module",
+	"p2": {
+		"apiVersion": "1",
+		"displayName": "Word count"
+	}
+}

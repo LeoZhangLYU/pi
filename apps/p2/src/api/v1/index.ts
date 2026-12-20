@@ -79,6 +79,7 @@ export * from "../../runtime/files.ts";
 export * from "../../runtime/input.ts";
 export * from "../../runtime/location.ts";
 export * from "../../runtime/notices.ts";
+export { PluginCatalog, type PluginReport } from "../../runtime/plugin-catalog.ts";
 export * from "../../runtime/principals.ts";
 export * from "../../runtime/refs.ts";
 export * from "../../runtime/schema.ts";

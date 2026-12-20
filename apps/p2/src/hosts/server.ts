@@ -50,6 +50,7 @@ import { type BundleInput, buildWebBundle, type WebBundle } from "./bundles.ts";
 import { devControl } from "./dev.ts";
 import { readDevCommand, sendDevCommand, serveDevChannel } from "./dev-channel.ts";
 import { LoadedModules, loadedModuleHashes, loadedPluginFiles } from "./dev-modules.ts";
+import { externalPlugins } from "./external-plugins.ts";
 import { createP2Plugins, listPlugins, PLUGINS_DIRECTORY, SERVER_PACKAGES, selectPlugins } from "./plugins.ts";
 import {
 	contentSecurityPolicy,
@@ -69,6 +70,8 @@ const APP = fileURLToPath(new URL("../../", import.meta.url));
 export type ServerOptions = {
 	/** Exactly these plugins (default: all built-ins). A missing provider fails at activation, naming the consumer. */
 	readonly plugins?: readonly string[];
+	/** 隔离试运行需要把外部入口的加载失败报告给调用者。 */
+	readonly requireExternal?: boolean;
 	readonly dataDir?: string;
 	readonly port?: number;
 	readonly fake?: boolean;
@@ -120,9 +123,15 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	const resume: unknown = dev ? JSON.parse(process.env.P2_DEV_RESUME ?? "[]") : [];
 	if (!Array.isArray(resume) || !resume.every((id: unknown) => typeof id === "string"))
 		throw new Error("Invalid dev resume list");
-	// The selection: every plugin of plugins/, or exactly the requested ones (tests).
-	let plugins = selectPlugins(listPlugins(PLUGINS_DIRECTORY), options.plugins);
 	const dataDir = options.dataDir ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+	const external = await externalPlugins(
+		dataDir,
+		selectPlugins(listPlugins(), options.plugins),
+		options.plugins !== undefined || process.env.P2_EXTERNAL_PLUGINS === "off",
+	);
+	const listingOf = () =>
+		new Map([...listPlugins(), ...external.facets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+	let plugins = selectPlugins(listingOf(), options.plugins);
 	const devModules = dev
 		? new LoadedModules(loadedModuleHashes, loadedPluginFiles, join(dataDir, "dev-modules"))
 		: undefined;
@@ -170,7 +179,12 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			console.error("p2 server:", error);
 		},
 	});
-	const p2Plugins = createP2Plugins(options.plugins, (error) => console.error("p2 plugins:", error));
+	const p2Plugins = createP2Plugins(
+		options.plugins,
+		(error) => console.error("p2 plugins:", error),
+		BACKGROUND_CONTEXT,
+		external.roots.map((path) => ({ path, required: options.requireExternal === true })),
+	);
 	const { plugins: chordPlugins } = p2Plugins;
 	// Listen first so plugins see the actual port, but capture requests/upgrades BEFORE listening.
 	// A reconnect can arrive while plugins load: without an upgrade listener Node treats it as
@@ -291,7 +305,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	const getWebBundle = (): Promise<WebBundle> => {
 		if (webBundle) return webBundle;
 		let current!: Promise<WebBundle>;
-		current = buildWebBundle(plugins).then(
+		current = buildWebBundle(plugins, listingOf()).then(
 			(bundle) => {
 				if (webBundle === current) adoptWeb(bundle);
 				return bundle;
@@ -326,7 +340,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	const nonce = randomUUID();
 	const web = serveWeb ? createWeb({ nonce, bundle: getWebBundle, previousBundles: previousWebBundles }) : undefined;
 	try {
-		await chordPlugins.load(
+		const report = await chordPlugins.load(
 			host,
 			{
 				kind: "server",
@@ -349,12 +363,27 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 					},
 					// The server's files (the kit's `Files`): `<data>/server/files/`.
 					{ name: "chord.app.files", facet: filesFacet(hostFiles(serverDirectory(dataDir))) },
+					{ name: "@p2/plugin-catalog", facet: external.facet },
 					...(options.facets ?? []),
 				],
 				modules: SERVER_PACKAGES,
 			},
 			BACKGROUND_CONTEXT,
 		);
+		const removed = report.failed.map(({ plugin }) => plugin).filter((plugin) => external.facets.has(plugin));
+		if (removed.length) {
+			for (const plugin of removed) {
+				external.failed.add(plugin);
+				external.facets.delete(plugin);
+			}
+			plugins = plugins.filter((name) => !external.failed.has(name));
+			const result = await chordPlugins.rollout(
+				[workers.workers.step("workers")],
+				{ removed, plugins: {}, facets: [] },
+				BACKGROUND_CONTEXT,
+			);
+			if (result.stopped) throw result.stopped.error;
+		}
 	} catch (error) {
 		processLogs.notice("server", `Server startup failed: ${error instanceof Error ? error.message : String(error)}`);
 		await workers.close(BACKGROUND_CONTEXT).catch(() => {});
@@ -380,7 +409,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		if (reloading) throw new Error("A p2 plugin reload is already running");
 		reloading = true;
 		try {
-			const listing = listPlugins(PLUGINS_DIRECTORY);
+			const listing = listingOf();
 			const next = selectPlugins(listing, options.plugins);
 			// A loaded plugin whose directory is gone is removed by the reload.
 			for (const name of requested) {
@@ -402,7 +431,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 				);
 			processLogs.append("server", "event", `Reloading plugins: ${requested.join(", ")}`);
 			// Prepare downloaded code before the backend commit; publish only a successfully committed selection.
-			const nextWebBundle = serveWeb ? await buildWebBundle(next) : undefined;
+			const nextWebBundle = serveWeb ? await buildWebBundle(next, listing) : undefined;
 			const result = await chordPlugins.rollout(
 				[chordPlugins.step("server", host), workers.workers.step("workers")],
 				built,
@@ -437,7 +466,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 				runtimeDirectory: APP,
 				loadedModules: devModules,
 				setChanges: () => {
-					const next = selectPlugins(listPlugins(PLUGINS_DIRECTORY), options.plugins);
+					const next = selectPlugins(listingOf(), options.plugins);
 					return [
 						...next.filter((name) => !plugins.includes(name)),
 						...plugins.filter((name) => !next.includes(name)),

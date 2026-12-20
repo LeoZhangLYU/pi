@@ -6,6 +6,7 @@ import {
 	closeLayers,
 	LanguageSetting,
 	openLayer,
+	PluginSlots,
 	SettingsIcon,
 	Sheet,
 	Slot,
@@ -37,6 +38,7 @@ export function SettingsSheet({ shown, onClose }: { shown: boolean; onClose: () 
 				<Slot name="sidebar-foot:logs" />
 				<Slot name="sidebar-foot:wechat" />
 				<Slot name="sidebar-foot:scheduled" />
+				<PluginSlots prefix="settings" />
 				<LanguageSetting />
 				<ThemeSetting />
 			</div>
@@ -58,6 +60,7 @@ function TopbarSettingsButton() {
 	return (
 		<>
 			<Slot name="operations-alerts" />
+			<PluginSlots prefix="owner-pages" />
 			<button
 				type="button"
 				className="icon-button"

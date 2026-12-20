@@ -1,0 +1,46 @@
+.plugin-list {
+	padding: var(--x);
+	overflow-wrap: anywhere;
+}
+.plugin-list section,
+.plugin-list details {
+	border-top: 1px solid var(--line);
+	padding-block: var(--s3);
+}
+.plugin-list p,
+.plugin-list small {
+	color: var(--muted);
+	font-size: var(--fs-sm);
+	margin-block: var(--s2);
+}
+.plugin-list [role="alert"] {
+	color: var(--bad);
+}
+.plugin-controls {
+	display: flex;
+	align-items: center;
+	gap: var(--s2);
+	flex-wrap: wrap;
+}
+.plugin-controls label {
+	min-width: 0;
+}
+.plugin-controls select,
+.plugin-controls button,
+.plugin-list summary {
+	min-height: var(--row);
+	max-width: 100%;
+	cursor: pointer;
+}
+.plugin-controls button {
+	margin-inline-start: auto;
+	padding-inline: var(--s3);
+	background: var(--hover);
+	border-radius: var(--radius);
+}
+.plugin-controls select {
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+}

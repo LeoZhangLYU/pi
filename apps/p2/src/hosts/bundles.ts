@@ -5,14 +5,14 @@ import { readFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BuildOptions, build, type Loader, type Plugin } from "esbuild";
-import { listPlugins } from "./plugins.ts";
+import { listPlugins, type PluginListing } from "./plugins.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const pluginsDirectory = join(root, "plugins");
 
 /** The selected plugins' web facet files, alphabetical by plugin (the load order). */
-function facetFiles(plugins: readonly string[], directory: string): [name: string, file: string][] {
-	return [...listPlugins(directory)].flatMap(([name, facets]) => {
+function facetFiles(plugins: readonly string[], listing: PluginListing): [name: string, file: string][] {
+	return [...listing].flatMap(([name, facets]) => {
 		const file = facets.web;
 		return plugins.includes(name) && file ? [[name, file] as [string, string]] : [];
 	});
@@ -138,8 +138,11 @@ const TYPES: Readonly<Record<string, string>> = {
  * The browser host plus the web facets of the selected plugins. Every output file is named by its content, so a page
  * can cache it forever, and an unchanged build has the same names (and version) on any machine.
  */
-export async function buildWebBundle(plugins: readonly string[], directory = pluginsDirectory): Promise<WebBundle> {
-	const entries = facetFiles(plugins, directory);
+export async function buildWebBundle(
+	plugins: readonly string[],
+	directory: string | PluginListing = pluginsDirectory,
+): Promise<WebBundle> {
+	const entries = facetFiles(plugins, typeof directory === "string" ? listPlugins(directory) : directory);
 	const captured = captureBundleInputs();
 	// Imports relative to the app root: the entry's text reaches the source map, whose content names the files, so an
 	// absolute path would give every checkout location its own names.
@@ -152,6 +155,7 @@ export async function buildWebBundle(plugins: readonly string[], directory = plu
 	const result = await build({
 		...browser,
 		entryPoints: { app: "p2-web-entry" },
+		nodePaths: [join(root, "node_modules"), join(root, "../../node_modules")],
 		outdir: join(root, ".p2-web"),
 		entryNames: "[name]-[hash]",
 		assetNames: "[name]-[hash]",

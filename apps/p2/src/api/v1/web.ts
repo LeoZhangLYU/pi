@@ -21,6 +21,7 @@ export * from "../../web/messages.ts";
 export * from "../../web/navigation.ts";
 export * from "../../web/new-session.tsx";
 export * from "../../web/PiLogo.tsx";
+export * from "../../web/PluginSlots.tsx";
 export * from "../../web/path-label.ts";
 export * from "../../web/query-cache.ts";
 export * from "../../web/reconnect.ts";

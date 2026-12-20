@@ -5,6 +5,7 @@ export * from "../../runtime/commits.ts";
 export * from "../../runtime/conversation-stats.ts";
 export * from "../../runtime/main-conversation.ts";
 export * from "../../runtime/origin.ts";
+export * from "../../runtime/plugin-events.ts";
 export * from "../../runtime/session-lock-doc.ts";
 export * from "../../runtime/session-purge.ts";
 export * from "../../runtime/tool-access.ts";
