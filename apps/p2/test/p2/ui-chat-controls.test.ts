@@ -62,8 +62,8 @@ describe("chat control parity", { skip: !browserTests }, () => {
 		assert.deepEqual(
 			times.map(({ actions, title }) => ({ actions: actions.filter((action) => action !== "Reply"), title })),
 			[
-				{ actions: ["time", "Edit", "Copy"], title: true },
-				{ actions: ["Copy", "Branch from here", "time"], title: true },
+				{ actions: ["time", "Edit", "Message trace", "Copy"], title: true },
+				{ actions: ["Copy", "Branch from here", "Message trace", "time"], title: true },
 			],
 		);
 		assert.ok(times.every(({ sent }) => sent >= 0 && sent < 60_000));

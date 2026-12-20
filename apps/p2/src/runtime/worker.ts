@@ -21,6 +21,7 @@ import {
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Connection, LocalExecutionEnv, localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
+import type { TelemetryContext } from "@earendil-works/pi-telemetry";
 import {
 	type Ctx,
 	defineFacet,
@@ -35,12 +36,16 @@ import { durableContext, durableRegistry, ExtensionSwitches, Extensions } from "
 import { hostFiles, sessionDirectory } from "./host-dirs.ts";
 import { isRooted, type Location, type LocationInput, sameLocation } from "./location.ts";
 import { topLevelConversations } from "./main-conversation.ts";
+import { deniedForMember } from "./member-env.ts";
+import { McpCatalogue, McpTools, MemberGrants, SkillCatalogue } from "./member-grants.ts";
+import { runFailedLine } from "./report-log.ts";
 import { purgeConversations } from "./session-purge.ts";
 import { durableStorage } from "./session-store.ts";
 import { type SessionInit, WorkerBoundary } from "./session-worker.ts";
 
 export { ExtensionSwitches, Extensions } from "./durable.ts";
 export { type Location, LocationSchema, locationText, sameLocation } from "./location.ts";
+export { McpCatalogue, McpTools, MemberGrants, SkillCatalogue } from "./member-grants.ts";
 export { type SessionInit, WorkerBoundary } from "./session-worker.ts";
 
 /** A worker's start data (JSON, from the server's `start`): `session` from the sessions plugin, more keys from others. */
@@ -415,6 +420,10 @@ export function serveWorkerRegistries(host: FacetHost): void {
 		HarnessEnvironments,
 		RelocationChecks,
 		ConversationLocations,
+		MemberGrants,
+		SkillCatalogue,
+		McpCatalogue,
+		McpTools,
 	])
 		serveKeyed(host, registry as typeof InputGates);
 }
@@ -426,6 +435,7 @@ export function workerCore(
 	location: SessionLocation,
 	store: Store,
 	root: WorkerParts["root"],
+	telemetry?: TelemetryContext,
 ): Facet {
 	return defineFacet((host, self) => {
 		serveWorkerRegistries(host);
@@ -443,7 +453,7 @@ export function workerCore(
 		});
 		host.serve(HarnessNative, { compose: (table) => table[0]?.value });
 		host.serve(HarnessHost, (_params, self) => {
-			self.contribute(HarnessNative, openHarness(self, init, location, store));
+			self.contribute(HarnessNative, openHarness(self, init, location, store, telemetry));
 			return {};
 		});
 		host.serve(WorkerBoundary, (_params, principal, self) => {
@@ -700,12 +710,19 @@ async function followSession(
  * with the root conversation created from the session's model and cwd. Scheduling starts with `resume()` once the
  * worker's plugins are loaded (the worker entry). Returns the contribution: the natives, read at each use.
  */
-function openHarness(self: Self, init: WorkerInit, location: SessionLocation, store: Store): HarnessParts {
+function openHarness(
+	self: Self,
+	init: WorkerInit,
+	location: SessionLocation,
+	store: Store,
+	telemetry?: TelemetryContext,
+): HarnessParts {
 	const { values } = init;
 	const session = values.session;
 	const config = self.registry(HarnessConfig);
 	const environments = self.registry(HarnessEnvironments);
 	const placements = self.registry(ConversationLocations);
+	const members = self.registry(MemberGrants);
 	const extensions = self.registry(Extensions);
 	const switches = self.registry(ExtensionSwitches);
 	const configured = (): HarnessConfigEntry => {
@@ -742,6 +759,18 @@ function openHarness(self: Self, init: WorkerInit, location: SessionLocation, st
 	const place = async (harness: DurableHarness, at: Location, context: Context) =>
 		(await placements.value.get("subagents")?.place(harness, at, values, context)) ?? { followers: [], own: [] };
 	let reader: DocumentReader | undefined;
+	/** The team member `id` is, when a plugin says it is one (subagents); no plugin: never a member. */
+	const lookupMember = async (
+		read: DocumentReader,
+		id: ConversationId,
+		context: Context,
+	): Promise<string | undefined> => {
+		for (const lookup of members.value.values()) {
+			const name = await lookup(read, id, context);
+			if (name !== undefined) return name;
+		}
+		return undefined;
+	};
 	const execution: Native<Execution> = self.open(
 		async () => {
 			const created = new Execution(location.value, open, sandbox, async (read, id, context) => {
@@ -772,10 +801,28 @@ function openHarness(self: Self, init: WorkerInit, location: SessionLocation, st
 					models,
 					registry: durableRegistry(extensions, switches, durableContext(observing.signal)),
 					settings,
+					// The worker's recorder: Durable's submission and phase spans and the provider requests under them.
+					...(telemetry === undefined ? {} : { telemetry }),
 					// The conversation's location, not its agent cwd alone: a subagent's own may be on another machine.
-					env: async (target, context) =>
-						execution.value.at(await execution.value.locate(target.conversationId, context, target.read)),
-					onReport: (report) => console.error(`durable: ${report.kind}:`, report.error),
+					env: async (target, context) => {
+						const env = await execution.value.at(
+							await execution.value.locate(target.conversationId, context, target.read),
+						);
+						// A team member's file tools stay out of the session's private data (local environments only: a
+						// remote one's paths are its own, and a sandbox there is the boundary).
+						if (!isLocalEnvironment(env)) return env;
+						const read = target.read ?? reader;
+						const name =
+							read === undefined ? undefined : await lookupMember(read, target.conversationId, context);
+						return name === undefined ? env : deniedForMember(env, init.dataDir, init.values.session.id, name);
+					},
+					onReport: (report) => {
+						if (report.kind === "run_failed") {
+							console.error(runFailedLine(report));
+							return;
+						}
+						console.error(`durable: ${report.kind}:`, report.error);
+					},
 				},
 				ctx,
 			);

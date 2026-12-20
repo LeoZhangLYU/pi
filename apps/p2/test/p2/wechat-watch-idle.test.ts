@@ -8,12 +8,9 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, type Held, whenLive } from "@p2/app/v1";
-import { Weixin } from "../../plugins/wechat/contract.ts";
+import { WECHAT_SESSION_ID, Weixin } from "../../plugins/wechat/contract.ts";
 import { Hosts } from "../../src/runtime/server.ts";
 import { type Fixture, startFixture, until } from "./helpers.ts";
-
-/** The bot's fixed session ID (plugins/wechat/server.ts's `WECHAT_SESSION_ID`, not exported). */
-const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
 
 /** A JSON response as the fake backend sends it. */
 const json = (value: unknown): Response =>

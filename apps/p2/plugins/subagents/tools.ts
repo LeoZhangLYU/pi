@@ -13,7 +13,9 @@ import {
 	defineExtension,
 	defineTask,
 	type EntryId,
+	GenerationTask,
 	type Harness,
+	hook,
 	InboxDoc,
 	LiveDoc,
 	ROOT_CONVERSATION_ID,
@@ -26,7 +28,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { bool, compile, obj, opt, str, union } from "@earendil-works/pi-schema";
 import type { Context, JsonValue } from "@p2/app/v1";
-import { type Location, type LocationInput, literal, senderText } from "@p2/app/v1";
+import { agentMessage, type Location, type LocationInput, literal, senderText } from "@p2/app/v1";
 import { answerOrigin, defineP2Tool, mainConversation, originOf, type P2Tool } from "@p2/app/v1/worker";
 import { AGENT_MESSAGE_ENTRY, type AgentMessage, SUBAGENT_TASK_ENTRY, SubagentLocationsSchema } from "./contract.ts";
 import {
@@ -35,6 +37,7 @@ import {
 	type DelegationStoppedHandler,
 	InheritedLocation,
 	type MemberRecordsRemovedHandler,
+	mcpPermits,
 	type Role,
 	roleOf,
 	type StopNotice,
@@ -127,6 +130,32 @@ function textOf(message: AssistantMessage | undefined): string {
 	return (message?.content ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 }
 
+const FAILURE_TEXT_LIMIT = 200;
+
+/** Why a failed submission or run ended: its detail when there is one, bounded; otherwise its reason. */
+export function failureText(reason: string, detail: JsonValue | undefined): string {
+	let text: string | undefined;
+	if (typeof detail === "string") text = detail.trim();
+	else if (detail !== undefined && detail !== null) text = JSON.stringify(detail);
+	if (text === undefined || text === "") return reason;
+	return text.length > FAILURE_TEXT_LIMIT ? `${text.slice(0, FAILURE_TEXT_LIMIT - 1)}…` : text;
+}
+
+/**
+ * The failure a manager's waiting delegations end with, if any: with input still queued, its previous run failed
+ * before taking it (with the run failure when one is recorded); otherwise the manager's newest run failure, or its
+ * last reply when that ended in an error.
+ */
+export function settleFailure(
+	queued: boolean,
+	runFailure: { readonly reason: string; readonly detail?: JsonValue } | undefined,
+	last: AssistantMessage | undefined,
+): string | undefined {
+	const failed = runFailure === undefined ? undefined : failureText(runFailure.reason, runFailure.detail);
+	if (queued) return failed === undefined ? undelivered : `${undelivered} (${failed})`;
+	return failed ?? (last?.stopReason === "error" ? last.errorMessage || "its last run failed" : undefined);
+}
+
 /**
  * A subagent's message as an input: the structural entry readers use, and what the model reads: the sender block, then
  * the intent and the text. `replyWith` is the tool call that answers a question (the main agent's `subagent send`, a
@@ -175,9 +204,45 @@ async function scanReplies(
 	return { ...(last ? { last } : {}) };
 }
 
-/** The latest completed ("stop") answer with text of a conversation. */
-export async function latestAnswer(api: ToolExecutionApi, conversationId: ConversationId, context: Context) {
-	return (await api.commit((tx) => scanReplies(tx, conversationId), context)).answer?.text;
+/** 领取时撤回排队的副本；旧检查点恢复时也可能仍有副本。 */
+async function withdrawClaimedReports(tx: Tx, answer: EntryId, parent: ConversationId): Promise<void> {
+	const inbox = await tx.doc(InboxDoc, parent);
+	for (let index = inbox.items.length - 1; index >= 0; index--) {
+		const item = inbox.items[index];
+		if (item === undefined || item.mode === "write" || item.entry === undefined) continue;
+		if (agentMessage(item.entry.kind, item.entry.data)?.answer !== answer) continue;
+		inbox.items.splice(index, 1);
+		tx.settleSubmission(item.id, { status: "unanswered", reason: "claimed" });
+	}
+}
+
+/**
+ * The latest completed ("stop") answer of a member's conversation, claimed for `reader`: the claim is recorded for the
+ * reader, the reporter and the settle drop a report it would get anyway, and a copy of the answer a report already
+ * queued in the reader's inbox is withdrawn — so an `answer` hands a conversation what it was not told yet instead of a
+ * second copy. The text is flushed to the tool's durable output before the claim: a call cut off between the two still
+ * shows the answer in its interruption result, so a claim cannot turn the report it suppresses into a loss.
+ */
+export async function claimAnswer(
+	api: ToolExecutionApi,
+	reader: ConversationId,
+	member: { readonly name: string; readonly conversationId: ConversationId },
+	context: Context,
+): Promise<{ readonly id: EntryId; readonly text: string } | undefined> {
+	const { answer } = await api.commit((tx) => scanReplies(tx, member.conversationId), context);
+	if (answer === undefined) return undefined;
+	api.output(answer.text);
+	await api.details({ action: "answer" }, context);
+	await api.commit(async (tx) => {
+		const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
+		const agent = Object.hasOwn(state.agents, member.name) ? state.agents[member.name] : undefined;
+		if (agent === undefined) return;
+		const key = `${answer.id}:${reader}`;
+		if (agent.claimed === undefined) agent.claimed = [];
+		if (!agent.claimed.includes(key)) agent.claimed.push(key);
+		await withdrawClaimedReports(tx, answer.id, reader);
+	}, context);
+	return answer;
 }
 
 // Delivers one message, waits for the answer, then reports it to the conversation that sent the message
@@ -207,9 +272,10 @@ export type ReporterInput = {
 };
 /**
  * `report`: what to tell the main agent, with the origin of the subagent's run that answered (`answerOrigin`); a
- * failure the reporter itself describes has the task's.
+ * failure the reporter itself describes has the task's. `answer` is the answer entry it carries: a conversation that
+ * took it with `answer` meanwhile hears of it once (`Subagent.claimed`).
  */
-type Report = { intent: "answered" | "failed"; text: string; origin?: "owner" };
+type Report = { intent: "answered" | "failed"; text: string; origin?: "owner"; answer?: EntryId };
 /**
  * How the delegation ends once its report is submitted: ending it earlier would let a manager's settle task see it done
  * before the message that tells the manager reached it.
@@ -260,6 +326,28 @@ export async function ensureSettleFor(
 		await ensureSettle(tx, state, name);
 	}
 }
+async function submitReport(
+	tx: Tx,
+	state: SubagentState,
+	target: ConversationHandle,
+	name: string,
+	conversationId: ConversationId,
+	report: Report,
+	requestId: string,
+): Promise<void> {
+	const agent = state.agents[name];
+	if (report.answer !== undefined && agent?.claimed?.includes(`${report.answer}:${target.id}`)) {
+		await withdrawClaimedReports(tx, report.answer, target.id);
+		return;
+	}
+	await target.submit(tx, {
+		type: "input",
+		...agentMessageInput({ from: { name, conversationId }, ...report }, replyFor(agent, name)),
+		whenBusy: "followUp",
+		requestId,
+	});
+}
+
 export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 	name: "p2.subagent-reporter",
 	version: 1,
@@ -284,7 +372,7 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 				{
 					type: "input",
 					content: message,
-					...(origin ? { entry: { kind: SUBAGENT_TASK_ENTRY, data: { origin } } } : {}),
+					entry: { kind: SUBAGENT_TASK_ENTRY, data: origin ? { origin } : {} },
 					whenBusy: followUp ? "followUp" : "steer",
 					requestId: `subagent:${reporter.id}`,
 				},
@@ -324,14 +412,12 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 				// settle task reports once the team is done (a message that never reached it, or a stop, is reported now).
 				const agent = state.agents[name];
 				const waits = delegation !== undefined && agent !== undefined && roleOf(agent) === "manager";
-				const wait = async (answer?: EntryId) => {
-					// Before the writes below: it reads the manager's claimed settle task.
+				const wait = async (result: { answer: EntryId } | { unanswered: Submission["id"] }) => {
 					await ensureSettle(tx, state, name);
 					if (delegation) {
 						delegation.status = "waiting";
-						// The delegation keeps its own answer: the settle task reports that, not a later or earlier turn of the
-						// manager (a `team send` question it answers meanwhile).
-						if (answer !== undefined) delegation.answer = answer;
+						// 管理者等待下属期间可能开始下一轮，必须保留这次委派自己的终态。
+						Object.assign(delegation, result);
 					}
 					return next();
 				};
@@ -342,55 +428,51 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 						await startStop(tx, { member: name, by: "system" });
 						return next();
 					}
-					if (waits) return wait();
-					return next(failed(settled.reason), { status: "failed", result: settled.reason });
+					if (waits) return wait({ unanswered: settled.id });
+					const text = failureText(settled.reason, settled.detail);
+					return next(failed(text), { status: "failed", result: text });
 				}
 				// A continue settles like an input (it has no placed entry): its run's answer is reported the same way.
 				if (settled.type !== "input" && settled.type !== "continue") return next(undefined, { status: "done" });
-				if (waits) return wait(settled.answer);
+				if (waits) return wait({ answer: settled.answer });
 				const answer = (await tx.entry(AssistantEntry, settled.answer))?.model?.[0] as AssistantMessage | undefined;
 				const text = textOf(answer);
 				const end: End = { status: "done", result: text };
 				// Several messages can end in one answer: it is reported once per conversation that gave the work (two
 				// branches giving work that one run answers both hear of it). A registry without keys keeps the old rule.
-				const key = `${settled.answer}:${reporter.input.parent ?? "main"}`;
+				// A checkpoint without `parent` falls back to the main conversation, keyed as `answer` keys it.
+				const key = `${settled.answer}:${reporter.input.parent ?? ROOT_CONVERSATION_ID}`;
 				const already =
 					agent?.reportedTo === undefined
 						? agent.reported.includes(settled.answer)
 						: agent.reportedTo.includes(key);
-				if (!agent || already) return next(undefined, end);
+				// A conversation that took the answer with `answer` hears of it once: the claim wins over this report.
+				if (!agent || already || agent.claimed?.includes(key) === true) return next(undefined, end);
 				if (agent.reportedTo === undefined) agent.reportedTo = [];
 				agent.reportedTo.push(key);
 				agent.reported.push(settled.answer);
 				const answered = await answerOrigin(tx, conversationId, settled.answer);
-				return next({ intent: "answered", text, ...(answered ? { origin: answered } : {}) }, end);
+				return next(
+					{ intent: "answered", text, answer: settled.answer, ...(answered ? { origin: answered } : {}) },
+					end,
+				);
 			}, context);
 		},
 		report: async (reporter, runtime, context) => {
 			const { report, end } = reporter.state.checkpoint;
 			const { name, conversationId, parent, delegation: id } = reporter.input;
-			const target =
-				report === undefined
-					? undefined
-					: await runtime.conversation(parent ?? (await mainConversation(runtime, context)), context);
-			// Delivering the report and ending the delegation are one decision: a stop that commits in between sees either
-			// the work still open or the delegation already reported and done.
-			const registry = await runtime.snapshot(Subagents, ROOT_CONVERSATION_ID, context);
-			const status = delegationOf(registry ?? {}, id)?.status;
-			const stopped = status === "stopping" || status === "stopped";
-			if (report !== undefined && !stopped && target)
-				await target.submit(
-					{
-						type: "input",
-						...agentMessageInput(
-							{ from: { name, conversationId }, ...report },
-							replyFor(registry?.agents[name], name),
-						),
-						whenBusy: "followUp",
-						requestId: `subagent-report:${reporter.id}`,
-					},
-					context,
-				);
+			const to = report === undefined ? undefined : (parent ?? (await mainConversation(runtime, context)));
+			const target = to === undefined ? undefined : await runtime.conversation(to, context);
+			if (report !== undefined && target !== undefined) {
+				await runtime.commit(async (tx) => {
+					const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
+					const status = delegationOf(state, id)?.status;
+					if (status !== "stopping" && status !== "stopped") {
+						await submitReport(tx, state, target, name, conversationId, report, `subagent-report:${reporter.id}`);
+					}
+					return undefined;
+				}, context);
+			}
 			await runtime.commit(async (tx) => {
 				const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
 				const ending = delegationOf(state, id)?.status;
@@ -409,7 +491,14 @@ export const Reporter = defineTask<ReporterInput, ReporterState, null>({
 });
 
 /** What a settle task tells the conversation that gave a manager its work. */
-type SettleReport = { parent: ConversationId; intent: "answered" | "failed"; text: string; origin?: "owner" };
+type SettleReport = {
+	parent: ConversationId;
+	intent: "answered" | "failed";
+	text: string;
+	origin?: "owner";
+	/** The answer entry it reports: a parent that took it with `answer` meanwhile hears of it once. */
+	answer?: EntryId;
+};
 type SettleState = { phase: "check"; round: number; stuck: number } | { phase: "report"; reports: SettleReport[] };
 
 /**
@@ -417,7 +506,9 @@ type SettleState = { phase: "check"; round: number; stuck: number } | { phase: "
  * `waiting`) while the executors it gave work to may still be working: this task, at most one per manager, watches until
  * the manager is idle with nothing queued and none of the work it gave out or was newly given is open, then ends the
  * waiting delegations with the answer each got and reports every answer once per conversation that gave work, oldest
- * first. It ends when the team is not done yet: the delegations' next change creates it again (`ensureSettle`).
+ * first, unless that conversation was told of it already: took the answer with `answer`, or got a report (or a claim's
+ * record of one) before. It ends when the team is not done yet: the delegations' next change creates it again
+ * (`ensureSettle`).
  */
 export const Settle = defineTask<{ manager: string }, SettleState, null>({
 	name: "p2.team-settle",
@@ -455,23 +546,18 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 						(each.to === manager && each.status === "working"),
 				);
 				if (open) return done();
-				const running = (await tx.doc(LiveDoc, agent.conversationId)).run !== undefined;
-				if (running) return again(0);
+				const live = await tx.doc(LiveDoc, agent.conversationId);
+				if (live.run !== undefined) return again(0);
 				const queued = (await tx.doc(InboxDoc, agent.conversationId)).items.some((item) => item.mode !== "write");
 				// Idle with input still queued, twice running: its last run failed before taking it.
 				if (queued && stuck < 1) return again(stuck + 1);
 				const replies = await scanReplies(tx, agent.conversationId);
-				const failure = queued
-					? undelivered
-					: replies.last?.stopReason === "error"
-						? replies.last.errorMessage || "its last run failed"
-						: undefined;
-				// The answer each waiting delegation got, not the manager's newest reply: a `team send` question it answered
-				// meanwhile belongs to its sender, not to the work that waits. Work that waited behind another piece got a turn of
-				// its own, so each answer is reported on its own, oldest first (delegations one run answered share it).
-				// Delegations from before the answer was recorded fall back to the conversation's latest answer. A failure ends
-				// every waiting delegation as failed. All reads first: the writes below come after them.
-				type Candidate = { group: Delegation[]; answerId?: EntryId; answerText: string };
+				const ownFailure = waiting.some(
+					(each) => each.unanswered !== undefined && live.runFailure?.inputs.includes(each.unanswered),
+				);
+				const failure = ownFailure && !queued ? undefined : settleFailure(queued, live.runFailure, replies.last);
+				// 只有没有记录终态的旧委派才使用最近的回复。团队后续运行失败仍沿用整体失败规则。
+				type Candidate = { group: Delegation[]; answerId?: EntryId; answerText: string; failure?: string };
 				const candidates: Candidate[] = [];
 				if (failure !== undefined) candidates.push({ group: waiting, answerText: "" });
 				else {
@@ -486,7 +572,19 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 								(await tx.entry(AssistantEntry, id))?.model?.[0] as AssistantMessage | undefined,
 							),
 						});
-					const lacking = waiting.filter((each) => each.answer === undefined);
+					for (const each of waiting) {
+						if (each.unanswered === undefined) continue;
+						const submission = await tx.submission(each.unanswered);
+						candidates.push({
+							group: [each],
+							answerText: "",
+							failure:
+								submission?.status === "unanswered"
+									? failureText(submission.reason, submission.detail)
+									: undelivered,
+						});
+					}
+					const lacking = waiting.filter((each) => each.answer === undefined && each.unanswered === undefined);
 					if (lacking.length > 0)
 						candidates.push({
 							group: lacking,
@@ -496,8 +594,10 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 				}
 				type Settled = Candidate & { text: string; failed: boolean; origin?: "owner" };
 				const settled: Settled[] = [];
+				candidates.sort((a, b) => a.group[0]!.id - b.group[0]!.id);
 				for (const candidate of candidates) {
-					const reason = failure ?? (candidate.answerText.trim() ? undefined : "it gave no answer");
+					const reason =
+						candidate.failure ?? failure ?? (candidate.answerText.trim() ? undefined : "it gave no answer");
 					const origin =
 						reason === undefined && candidate.answerId !== undefined
 							? await answerOrigin(tx, agent.conversationId, candidate.answerId)
@@ -511,19 +611,33 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 				}
 				const now = runtime.now();
 				const reports: SettleReport[] = [];
+				// A registry without keys keeps the old rule: an answer it listed before this settle ran was reported
+				// everywhere. Read once: the marks below are this settle's own, which each other parent still has to hear.
+				const reportedBefore = new Set(agent.reported);
 				for (const item of settled) {
-					if (!item.failed && item.answerId !== undefined && !agent.reported.includes(item.answerId))
-						agent.reported.push(item.answerId);
+					const answerId = item.failed ? undefined : item.answerId;
+					if (answerId !== undefined && !agent.reported.includes(answerId)) agent.reported.push(answerId);
 					const parents = new Set<ConversationId>();
 					for (const each of item.group) {
 						endDelegation(state, each.id, item.failed ? "failed" : "done", now, item.text);
 						if (parents.has(each.parent)) continue;
 						parents.add(each.parent);
+						if (answerId !== undefined) {
+							const key = `${answerId}:${each.parent}`;
+							// Told this conversation already — a settled report or a claim — or, without keys, any
+							// conversation: report it no second time.
+							if (agent.reportedTo?.includes(key) === true) continue;
+							if (agent.reportedTo === undefined && reportedBefore.has(answerId)) continue;
+							if (agent.claimed?.includes(key) === true) continue;
+							if (agent.reportedTo === undefined) agent.reportedTo = [];
+							agent.reportedTo.push(key);
+						}
 						reports.push({
 							parent: each.parent,
 							intent: item.failed ? "failed" : "answered",
 							text: item.text,
 							...(item.origin ? { origin: item.origin } : {}),
+							...(answerId === undefined ? {} : { answer: answerId }),
 						});
 					}
 				}
@@ -534,7 +648,6 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 		},
 		report: async (settle, runtime, context) => {
 			const { manager } = settle.input;
-			const agent = (await runtime.snapshot(Subagents, ROOT_CONVERSATION_ID, context))?.agents[manager];
 			const reports = settle.state.checkpoint.reports;
 			const targets = new Map<ConversationId, Awaited<ReturnType<typeof runtime.conversation>>>();
 			for (const report of reports) {
@@ -544,28 +657,19 @@ export const Settle = defineTask<{ manager: string }, SettleState, null>({
 			// Each report is admitted before the terminal commit, with a stable request ID, so a restart cannot deliver it
 			// twice; a manager's settle task reports once the work it gave out has ended.
 			const sent = new Map<ConversationId, number>();
-			for (const report of reports) {
-				if (!agent) break;
-				const number = sent.get(report.parent) ?? 0;
-				sent.set(report.parent, number + 1);
-				await targets.get(report.parent)?.submit(
-					{
-						type: "input",
-						...agentMessageInput(
-							{
-								from: { name: manager, conversationId: agent.conversationId },
-								intent: report.intent,
-								text: report.text,
-								...(report.origin ? { origin: report.origin } : {}),
-							},
-							replyFor(agent, manager),
-						),
-						whenBusy: "followUp",
-						// The first report to a conversation keeps the ID an earlier version gave it (a restart must not repeat it).
-						requestId: `team-settle:${settle.id}:${report.parent}${number > 0 ? `:${number}` : ""}`,
-					},
-					context,
-				);
+			for (const { parent, ...report } of reports) {
+				const target = targets.get(parent);
+				if (!target) continue;
+				// 即使较早的报告已被领取，重试时后续报告的请求 ID 也不能变。
+				const number = sent.get(parent) ?? 0;
+				sent.set(parent, number + 1);
+				const requestId = `team-settle:${settle.id}:${parent}${number > 0 ? `:${number}` : ""}`;
+				await runtime.commit(async (tx) => {
+					const state = await tx.doc(Subagents, ROOT_CONVERSATION_ID);
+					const agent = state.agents[manager];
+					if (agent) await submitReport(tx, state, target, manager, agent.conversationId, report, requestId);
+					return undefined;
+				}, context);
 			}
 			await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), context);
 		},
@@ -963,6 +1067,9 @@ export type SubagentDetails = {
 	role?: Role;
 	/** A team executor's manager. */
 	manager?: string;
+	/** Its grants: skill names (`skills`) and owner MCP server names (`mcp`). */
+	skills?: string[];
+	mcp?: string[];
 	/** The delegation a hire or send opened. */
 	delegation?: number;
 	/**
@@ -997,6 +1104,8 @@ export const memberDetails = (agent: Subagent): Partial<SubagentDetails> => ({
 	model: agent.model,
 	thinkingLevel: agent.thinkingLevel,
 	tools: [...agent.tools],
+	skills: [...(agent.skills ?? [])],
+	mcp: [...(agent.mcp ?? [])],
 	role: roleOf(agent),
 	...(agent.manager === undefined ? {} : { manager: agent.manager }),
 	...locationDetails(agent.location),
@@ -1150,25 +1259,36 @@ export const agentTools = (choice: ToolChoice) => ({ tools: choice.tools, modelT
  * Adds the tools behind code mode installed now (`names`) to every subagent with code mode, by name: MCP tools come and
  * go with their servers, so the names written at spawn go stale. It runs between scripts, not inside one: a script's
  * call resolves the agent once, at its start. A name whose tool goes away is ignored by Durable and works again when it
- * returns, so none is removed.
+ * returns, so such a name stays; a member's MCP grants (`allowedFor`) leave un-granted owner servers' tools out (project
+ * servers' are never filtered), the ones `names` lacks and the ones already stored alike (a member from before the
+ * grants, or one whose servers' tool lists changed), and `configure` re-writes the exact tool array when grants change.
  */
 export async function enableScriptTools(
 	harness: Pick<Harness, "snapshot" | "commit">,
 	names: readonly string[],
+	access: ReadonlyMap<string, P2Tool>,
+	allowedFor: (agent: Subagent, context: Context) => Promise<ReadonlySet<string>>,
 	context: Context,
 ): Promise<void> {
 	const registry = await harness.snapshot(Subagents, ROOT_CONVERSATION_ID, context);
-	const lacking: ConversationId[] = [];
+	const rewrites = new Map<ConversationId, { allowed: ReadonlySet<string>; granted: readonly string[] }>();
 	for (const agent of Object.values(registry?.agents ?? {})) {
 		if (!agent.tools.includes(CODEMODE_TOOL)) continue;
+		const allowed = await allowedFor(agent, context);
+		const granted = names.filter((name) => mcpPermits(access, name, allowed));
 		const enabled = (await harness.snapshot(AgentDoc, agent.conversationId, context))?.tools;
-		if (Array.isArray(enabled) && names.some((name) => !enabled.includes(name))) lacking.push(agent.conversationId);
+		if (!Array.isArray(enabled)) continue;
+		const kept = enabled.filter((name) => mcpPermits(access, name, allowed));
+		if (kept.length !== enabled.length || granted.some((name) => !enabled.includes(name)))
+			rewrites.set(agent.conversationId, { allowed, granted });
 	}
-	if (lacking.length === 0) return;
+	if (rewrites.size === 0) return;
 	await harness.commit(async (tx) => {
-		for (const conversationId of lacking) {
+		for (const [conversationId, { allowed, granted }] of rewrites) {
 			const state = await tx.doc(AgentDoc, conversationId);
-			if (Array.isArray(state.tools)) state.tools = [...new Set([...state.tools, ...names])];
+			if (!Array.isArray(state.tools)) continue;
+			const kept = state.tools.filter((name) => mcpPermits(access, name, allowed));
+			state.tools = [...new Set([...kept, ...granted])];
 		}
 	}, context);
 }
@@ -1204,7 +1324,7 @@ const teamTool: P2Tool = defineP2Tool({
 		},
 		{ open: true },
 	),
-	// A send is admitted once per call (its request ID); list and answer only read.
+	// A send is admitted once per call (its request ID); list reads, and a rerun repeats an answer's claim idempotently.
 	replay: "safe",
 	deferred: true,
 	scope: "subagent",
@@ -1234,11 +1354,16 @@ const teamTool: P2Tool = defineP2Tool({
 			return reply(lines.length ? lines.join("\n") : "No one to message but whoever gave you work.");
 		}
 		if (args.action === "answer") {
-			const contact = contacts.find(([name]) => name === args.name)?.[1];
+			const contact = contacts.find(([name]) => name === args.name);
 			if (!contact)
 				return reply(`${args.name ?? "(none)"} is not one of your contacts.`, { refused: { contact: true } }, true);
-			const answer = await latestAnswer(api, contact.conversationId, context);
-			return reply(answer ?? `${args.name} has not answered yet.`);
+			const answer = await claimAnswer(
+				api,
+				api.conversationId,
+				{ name: contact[0], conversationId: contact[1].conversationId },
+				context,
+			);
+			return reply(answer?.text ?? `${args.name} has not answered yet.`);
 		}
 		if (!args.to) return reply('send needs to ("parent" or a contact\'s name).', {}, true);
 		if (!args.message?.trim()) return reply("send needs a message.", {}, true);
@@ -1292,4 +1417,37 @@ const teamTool: P2Tool = defineP2Tool({
 });
 
 /** The `team` tool's extension: installed for every conversation, given to subagents only (its `scope: "subagent"`). */
-export const teamExtension = defineExtension<P2Tool>({ name: "p2-subagent-team", tools: [teamTool] });
+export const teamExtension = defineExtension<P2Tool>({
+	name: "p2-subagent-team",
+	tools: [teamTool],
+	hooks: [
+		hook(GenerationTask, {
+			onYield: async (answer, api, context) => {
+				if (
+					answer.stopReason !== "stop" ||
+					textOf(answer).trim() ||
+					answer.content.some((part) => part.type === "toolCall")
+				)
+					return undefined;
+				const state = await api.snapshot(Subagents, ROOT_CONVERSATION_ID, context);
+				const member = state && memberOf(state, api.conversationId)?.[1];
+				if (!member || member.stopping !== undefined || member.deleting !== undefined) return undefined;
+				// 普通团队通知可以不回复。只处理当前轮次接收的委派，包括中途加入的 steer。
+				const run = (await api.snapshot(LiveDoc, api.conversationId, context))?.run;
+				if (run?.first === undefined || run.taskId !== api.taskId) return undefined;
+				let cursor: Cursor | undefined;
+				do {
+					const page = await api.entries({ minEntryId: run.first, order: "ascending" }, 100, cursor, context);
+					if (page.items.some((entry) => entry.kind === SUBAGENT_TASK_ENTRY)) {
+						return {
+							finalize:
+								"[补交结果] 上一轮没有返回有效文本。仅依据本次委派已有的对话和工具结果，说明已完成的工作、验证结果及未完成事项。不确定的请明确说明。不要重新执行任务、调用工具或再次委派。",
+						};
+					}
+					cursor = page.next;
+				} while (cursor);
+				return undefined;
+			},
+		}),
+	],
+});

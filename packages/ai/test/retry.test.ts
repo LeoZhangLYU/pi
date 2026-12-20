@@ -97,6 +97,28 @@ describe("provider retry classification", () => {
 		expect(isRetryableAssistantError(fauxAssistantMessage("", { stopReason: "error", errorMessage }))).toBe(true);
 	});
 
+	it.each([
+		// DeepSeek thinking mode across a gateway: one upstream rejects a history whose reasoning it
+		// cannot recover, the next accepts it. Chat, Responses and Anthropic wordings all occur.
+		'400 {"error":{"message":"The `content[].thinking` in the thinking mode must be passed back to the API. (request_id: f5980a14-d36d-465a-8eaa-b77b01350e4f)","type":"upstream_error"},"type":"error"}',
+		"400 The `reasoning_content` in the thinking mode must be passed back to the API.",
+		"400 The `reasoning_text` in the thinking mode must be passed back to the API.",
+	])("retries the DeepSeek thinking-mode pass-back rejection: %s", (errorMessage) => {
+		expect(isRetryableAssistantError(fauxAssistantMessage("", { stopReason: "error", errorMessage }))).toBe(true);
+	});
+
+	it("keeps a thinking-budget 400 non-retryable", () => {
+		expect(
+			isRetryableAssistantError(
+				fauxAssistantMessage("", {
+					stopReason: "error",
+					errorMessage:
+						'400 {"error":{"message":"Claude thinking budget_tokens must be at least 1024, got 512 (request id: 2026)","type":"upstream_error"},"type":"error"}',
+				}),
+			),
+		).toBe(false);
+	});
+
 	it("matches gateway wording for a stream cut short mid-reply", () => {
 		// Regression for #11879.
 		const errorMessage = "Claude Code's stream from Anthropic was cut short after the reply had begun";

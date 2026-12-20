@@ -160,6 +160,11 @@ export type HostCallback = "now" | "settings" | "registry" | "env" | "models" | 
  * - `task_interrupted`: crashes ended the task: it ended itself after being cut off `settings.restartLimit` times in a
  *   row (`reason: "restart_limit"`; a tool call, a compaction, a generation), or a generation's run ended because the
  *   host kept stopping while the model answered (`reason: "interrupted"`). `restarts` is the task's count when it ended.
+ * - `run_failed`: a generation's run ended failed by the model: `reason: "model_error"` when the model's response
+ *   failed, after any retries, or the compaction a request needed failed, and `reason: "no_model"` when no model is
+ *   configured or the configured one is not available. Reported once per failed run, after its terminal commit.
+ *   Interrupted, restart-limit and aborted runs are not `run_failed`; the task's own `task_interrupted` or abort
+ *   reports them. Faulted and orphaned runs are only `task_faulted` or `task_error` on their task.
  * - `migration_failed`: the task's stored state could not be migrated; it is blocked until the registry changes.
  * - `task_outdated`: a running task keeps running under its old definition, which was uninstalled (`missing_task`)
  *   or replaced by one that cannot take over its state: older than the task (`task_too_old`), or newer without a
@@ -184,6 +189,11 @@ export type ReportInfo =
 			readonly extension?: string;
 			readonly reason: "restart_limit" | "interrupted";
 			readonly restarts: number;
+	  }
+	| {
+			readonly kind: "run_failed";
+			readonly task: ReportTask;
+			readonly reason: "model_error" | "no_model";
 	  }
 	| { readonly kind: "migration_failed"; readonly task: ReportTask; readonly extension?: string }
 	| {
@@ -502,6 +512,8 @@ type SubmissionRecordBase = {
 	readonly conversationId: ConversationId;
 	/** Host-provided deduplication key, scoped to the conversation. */
 	readonly requestId?: string;
+	/** 运行未获回答时结束它的任务；旧记录或未进入运行的提交没有此字段。 */
+	readonly endTaskId?: TaskId;
 };
 
 /** Durable lifecycle of one admitted user input, passive entry write, or continue. */
@@ -603,7 +615,12 @@ export type SubmissionRecord =
 /** Terminal status staged for a submission; identity, type, and entry come from its current record. */
 export type SubmissionSettlement =
 	| { readonly status: "done"; readonly answer: EntryId }
-	| { readonly status: "unanswered"; readonly reason: string; readonly detail?: JsonValue };
+	| {
+			readonly status: "unanswered";
+			readonly reason: string;
+			readonly detail?: JsonValue;
+			readonly endTaskId?: TaskId;
+	  };
 
 /** Submission fields supplied before the Session assigns an ID. */
 export type SubmissionCreate = SubmissionRecord extends infer Record
@@ -1007,6 +1024,7 @@ export interface Tx {
 		limit: number,
 		cursor?: Cursor,
 	): Promise<Page<TaskRecord<JsonValue, JsonValue, JsonValue>, Cursor>>;
+	scanSubmissions(query: SubmissionQuery, limit: number, cursor?: Cursor): Promise<Page<SubmissionRecord, Cursor>>;
 	/** Committed submission record, such as one of `pi.live.run.inputs`; a placed input's `entry` is its transcript entry. */
 	submission(id: SubmissionId): Promise<SubmissionRecord | undefined>;
 	/** Committed submission with a conversation-scoped request ID. */

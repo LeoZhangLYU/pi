@@ -57,6 +57,7 @@ test("templates: pi's file format; expansion of templates and skill blocks", asy
 		description: "Deploys",
 		path: "/s/deploy/SKILL.md",
 		baseDir: "/s/deploy",
+		disabled: false,
 	};
 	const read = async () => "---\nname: deploy\ndescription: Deploys\n---\nRun the script.\n";
 	assert.deepEqual(await expandPrompt('/review "a file.ts"', [withHint], [skill], read), {

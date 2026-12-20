@@ -1,0 +1,69 @@
+.trace-action {
+	justify-content: center;
+	min-width: var(--row);
+}
+.copy.trace-action {
+	min-height: var(--row);
+}
+.trace-sheet .sheet-body {
+	font-size: var(--fs-sm);
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+.trace-refresh {
+	float: right;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--s1);
+	min-height: var(--row);
+	padding: 0 var(--s2);
+	border-radius: var(--radius);
+	color: var(--muted);
+}
+@media (hover: hover) {
+	.trace-refresh:hover {
+		background: var(--hover);
+		color: var(--text);
+	}
+}
+.trace-summary {
+	display: flex;
+	align-items: center;
+	gap: var(--s3);
+	min-height: var(--row);
+	color: var(--muted);
+}
+.trace-summary strong {
+	color: var(--text);
+	font-size: var(--fs-md);
+}
+.trace-sheet .trace-error {
+	color: var(--bad);
+}
+.trace-delivery {
+	padding-bottom: var(--s2);
+}
+.trace-steps {
+	clear: both;
+	list-style: none;
+	margin: var(--s2) 0 0;
+	padding: 0;
+}
+.trace-line {
+	display: grid;
+	grid-template-columns: 12ch minmax(0, 1fr);
+	gap: var(--s3);
+	padding: var(--s3) 0;
+	border-top: 1px solid var(--line);
+}
+.trace-sheet time {
+	color: var(--muted);
+	font: var(--fs-code) / 1.6 var(--mono);
+	white-space: nowrap;
+}
+.trace-line small {
+	display: block;
+	color: var(--muted);
+	font-size: var(--fs-code);
+	font-variant-numeric: tabular-nums;
+}

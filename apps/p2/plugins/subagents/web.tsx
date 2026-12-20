@@ -89,9 +89,11 @@ function TeamMembersSidebar() {
 	const session = route.session;
 	const children = useReadable(liveIn(useObject(Subagents, {}), "reader")?.children);
 	const statuses = useReadable(liveIn(useObject(SessionStatus, {}), "reader")?.statuses);
+	const sessions = useReadable(liveIn(useObject(Sessions, {}), "owner")?.sessions);
 	if (!isOpen || !session) return null;
 	const busy = statuses?.[session]?.busy ?? [];
-	return <TeamMembersPanel members={children?.[session] ?? []} busy={busy} />;
+	const main = sessions?.find((row) => row.id === session)?.main;
+	return <TeamMembersPanel members={children?.[session] ?? []} busy={busy} main={main} />;
 }
 
 function TeamTasksSidebar() {

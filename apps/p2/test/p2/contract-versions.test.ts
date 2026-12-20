@@ -27,14 +27,16 @@ import {
 	ThinkingLevelSchema,
 } from "@p2/app/v1";
 import { Chat } from "../../plugins/chat/contract.ts";
+import { PeerConversation } from "../../plugins/conversations/contract.ts";
 import { Envs, EnvTestSchema, SandboxStatusSchema } from "../../plugins/envs/contract.ts";
 import { SandboxMountSchema, SshEnvConfigSchema } from "../../plugins/envs/schema.ts";
+import { CustomProviders } from "../../plugins/models/contract.ts";
 import { CreateSchema, MAX_TITLE, type Session, Sessions } from "../../plugins/sessions/contract.ts";
 import { SessionStatus } from "../../plugins/status/contract.ts";
 import { Subagents } from "../../plugins/subagents/contract.ts";
 import { SessionTree } from "../../plugins/tree/contract.ts";
 import type { Host } from "../../src/runtime/chord.ts";
-import { bound, boundIn, type Fixture, hire, holdIn, startFixture, until } from "./helpers.ts";
+import { bound, boundIn, type Fixture, hire, holdIn, poll, startFixture, until } from "./helpers.ts";
 
 const Id = obj({ id: str() });
 const Title = str({ minLength: 1, maxLength: MAX_TITLE });
@@ -426,6 +428,95 @@ const SubagentsV2 = remote("p2.subagents", {
 	},
 });
 
+/** `PeerConversation` as before v4: `answer` carries no run failure. */
+const PeerAnswerSchemaV3 = obj({
+	text: opt(str()),
+	busy: bool(),
+	truncated: bool(),
+	limited: bool(),
+	entryId: opt(num()),
+});
+const PeerConversationV3 = remote("p2.peer-conversation", {
+	version: 3,
+	params: { session: param.str() },
+	hostAddress: sessionHost,
+	variants: {
+		broker: {
+			methods: {
+				send: method(
+					obj({
+						source: str(),
+						title: str(),
+						requestId: str(),
+						message: str(),
+						followUp: opt(bool()),
+						origin: opt(literal("owner")),
+					}),
+					obj({ submissionId: num() }),
+				),
+				answer: method(obj({ after: opt(num()) }), PeerAnswerSchemaV3),
+				stop: method(undefined, obj({ stopped: bool() })),
+			},
+		},
+	},
+});
+
+/** `CustomProviders` as a1e's predecessor (version 1) declared it: models with only id and name, no compat. */
+const CustomProviderModelV1 = obj({
+	id: str({ minLength: 1, maxLength: 300 }),
+	name: opt(str({ minLength: 1, maxLength: 128 })),
+});
+const CustomProviderV1 = obj({
+	id: str(),
+	name: str(),
+	baseUrl: str(),
+	api: str(),
+	models: arr(CustomProviderModelV1),
+	storedKey: bool(),
+	configuredKey: bool(),
+});
+const CustomProviderInputV1 = obj({
+	id: str({ minLength: 1 }),
+	name: opt(str({ minLength: 1, maxLength: 128 })),
+	baseUrl: str({ minLength: 1 }),
+	api: str({ minLength: 1 }),
+	models: arr(CustomProviderModelV1, { minItems: 1, maxItems: 500 }),
+});
+const CustomProvidersV1 = remote("p2.custom-providers", {
+	version: 1,
+	params: {},
+	hostAddress: serverHost,
+	variants: {
+		owner: {
+			state: { providers: arr(CustomProviderV1) },
+			methods: {
+				add: method(
+					obj({
+						provider: CustomProviderInputV1,
+						apiKey: opt(str({ minLength: 1, maxLength: 10_000 })),
+					}),
+				),
+				update: method(
+					obj({
+						provider: CustomProviderInputV1,
+						apiKey: opt(str({ minLength: 1, maxLength: 10_000 })),
+						clearKey: opt(bool()),
+					}),
+				),
+				remove: method(obj({ id: str({ minLength: 1 }) })),
+				discover: method(
+					obj({
+						baseUrl: str({ minLength: 1 }),
+						api: str({ minLength: 1 }),
+						apiKey: opt(str({ maxLength: 10_000 })),
+					}),
+					obj({ models: arr(CustomProviderModelV1) }),
+				),
+			},
+		},
+	},
+});
+
 describe("older contract versions against the current server (fake provider)", () => {
 	let fixture: Fixture;
 	let owner: Host;
@@ -567,5 +658,81 @@ describe("older contract versions against the current server (fake provider)", (
 		ref.release();
 		current.release();
 		chat.release();
+	});
+
+	it("binds CustomProviders v1: providers without compat or a model's reasoning", async () => {
+		const current = await holdIn(owner, CustomProviders, {}, "owner");
+		await current.add(
+			{
+				provider: {
+					id: "old-tab-relay",
+					baseUrl: "https://relay.example.com/anthropic",
+					api: "anthropic-messages",
+					compat: { allowEmptySignature: false },
+					models: [{ id: "m1", reasoning: true }],
+				},
+			},
+			BACKGROUND_CONTEXT,
+		);
+		await until(current.providers, (rows) => rows.some((row) => row.id === "old-tab-relay"));
+		const ref = await boundIn(owner, CustomProvidersV1, {}, "owner");
+		const rows = await until(ref.providers, (list) => list.some((row) => row.id === "old-tab-relay"));
+		const row = rows.find((entry) => entry.id === "old-tab-relay")!;
+		assert.equal("compat" in row, false);
+		assert.deepEqual(row.models, [{ id: "m1" }]);
+		// A v1 add carries neither compat nor reasoning and still binds.
+		await ref.add(
+			{
+				provider: {
+					id: "old-tab-v1-add",
+					baseUrl: "https://relay.example.com/anthropic",
+					api: "anthropic-messages",
+					models: [{ id: "m2" }],
+				},
+			},
+			BACKGROUND_CONTEXT,
+		);
+		await until(ref.providers, (list) => list.some((entry) => entry.id === "old-tab-v1-add"));
+		await current.remove({ id: "old-tab-v1-add" }, BACKGROUND_CONTEXT);
+		await current.remove({ id: "old-tab-relay" }, BACKGROUND_CONTEXT);
+		await until(current.providers, (list) => list.length === 0);
+		ref.release();
+		current.release();
+	});
+
+	it("binds PeerConversation v3: answers as before, without the run failure", async () => {
+		const current = () =>
+			fixture.server.host.root(
+				async (ctx) => (await ctx.get(PeerConversation, { session: session.id })).answer({}, ctx),
+				BACKGROUND_CONTEXT,
+			);
+		const old = () =>
+			fixture.server.host.root(
+				async (ctx) => (await ctx.get(PeerConversationV3, { session: session.id })).answer({}, ctx),
+				BACKGROUND_CONTEXT,
+			);
+		// A model error on the session's main conversation: the current contract names it, v3 maps it away.
+		await fixture.server.host.root(async (ctx) => {
+			await (await ctx.get(PeerConversation, { session: session.id })).send(
+				{
+					source: "versions",
+					title: "Versions",
+					requestId: "model-error",
+					message: "model-error",
+				},
+				ctx,
+			);
+		}, BACKGROUND_CONTEXT);
+		await poll(
+			async () => (await current()).failure !== undefined,
+			60_000,
+			"the run failure on the main conversation",
+		);
+		const failure = (await current()).failure!;
+		assert.equal(failure.reason, "model_error");
+		assert.equal(failure.text, "fixture model error");
+		assert.equal(typeof failure.taskId, "number");
+		const without = await old();
+		assert.equal("failure" in without, false);
 	});
 });

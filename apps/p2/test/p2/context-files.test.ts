@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { loadPromptResources, type PromptFiles } from "../../plugins/prompt/context-files.ts";
+import { loadPromptResources, type PromptFiles, renderSkills } from "../../plugins/prompt/context-files.ts";
 
 test("a remote file at the local global AGENTS.md path is its own file", async (t) => {
 	const directory = mkdtempSync(join(tmpdir(), "p2-context-"));
@@ -51,4 +51,33 @@ test("skills follow pi's discovery: root .md files, SKILL.md directories, invali
 			["release", join(skills, "release.md")],
 		],
 	);
+	// Whether a skill's list entry is hidden (`disable-model-invocation`) rides on its file, for a member's filtered
+	// section.
+	assert.deepEqual(
+		loaded.skillFiles.map(({ name, disabled }) => [name, disabled]),
+		[
+			["deploy", false],
+			["Odd Name", false],
+			["release", false],
+		],
+	);
+});
+
+test("renderSkills: pi's <available_skills> block, hidden skills left out, nothing without skills", () => {
+	const skill = (name: string, disabled = false) => ({
+		name,
+		description: `${name} & <co>`,
+		path: `/s/${name}/SKILL.md`,
+		disabled,
+	});
+	assert.equal(renderSkills([]), "");
+	assert.equal(renderSkills([skill("only", true)]), "", "a hidden skill alone leaves the section empty");
+	const block = renderSkills([skill("deploy"), skill("hidden", true)]);
+	assert.match(block, /^Use the read tool to load a skill's file/);
+	assert.match(
+		block,
+		/<skill><name>deploy<\/name><description>deploy &amp; &lt;co&gt;<\/description><location>\/s\/deploy\/SKILL\.md<\/location><\/skill>/,
+	);
+	assert.doesNotMatch(block, /hidden/);
+	assert.match(block, /<\/available_skills>$/);
 });

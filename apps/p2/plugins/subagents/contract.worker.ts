@@ -13,6 +13,7 @@ import {
 	type EntryId,
 	type ModelRef,
 	ROOT_CONVERSATION_ID,
+	type SubmissionId,
 	type TaskId,
 	type ToolRegistration,
 	type Tx,
@@ -38,6 +39,21 @@ export type Role = "hr" | "manager" | "executor";
 /** A member's role: a subagent from before roles is a direct executor. */
 export const roleOf = (agent: Pick<Subagent, "role">): Role => agent.role ?? "executor";
 
+/** The member whose conversation is `conversationId`, with its name. */
+export function memberOf(state: Pick<SubagentState, "agents">, conversationId: number): [string, Subagent] | undefined {
+	return Object.entries(state.agents).find(([, agent]) => agent.conversationId === conversationId);
+}
+
+/** Whether `conversationId` is a one-shot agent's conversation (not a team member). */
+export function isOneShot(state: Pick<SubagentState, "oneShots">, conversationId: number): boolean {
+	return Object.values(state.oneShots ?? {}).some((agent) => agent.conversationId === conversationId);
+}
+
+/** The team member whose code mode script started the one-shot agent `conversationId`, if it started for a member. */
+export function oneShotMember(state: Pick<SubagentState, "oneShots">, conversationId: number): string | undefined {
+	return Object.values(state.oneShots ?? {}).find((agent) => agent.conversationId === conversationId)?.member;
+}
+
 /** Where a delegation stands. `waiting`: a manager answered, its report waits until its team is done. */
 export type DelegationStatus = "working" | "waiting" | "stopping" | "done" | "failed" | "stopped";
 
@@ -62,6 +78,8 @@ export type Delegation = {
 	 * task reports it, not whatever the manager answered last in the meantime.
 	 */
 	answer?: EntryId;
+	/** 失败的原始提交；后续轮次会清空管理者的 runFailure。 */
+	unanswered?: SubmissionId;
 	/** Who stopped it: "main", "owner", "hr", "system" or a manager's name. */
 	stoppedBy?: string;
 };
@@ -116,6 +134,19 @@ export type Subagent = {
 	thinkingLevel: string;
 	tools: string[];
 	/**
+	 * The global and project skills granted to it by name: its prompt lists only these, and `/skill:` expands only these.
+	 * Absent or empty: no skills. The skill files themselves stay reachable to its file tools (the whole skills directory
+	 * is shared below the data directory): the grants gate what it is told about, not the files. The main agent and
+	 * one-shot agents are not members and see every skill.
+	 */
+	skills?: string[];
+	/**
+	 * The owner's MCP servers granted to it by name (their tools are the only MCP tools it can call). Absent or empty: no
+	 * owner servers; the project `.pi/mcp.json` servers of its own location are not filtered. The main agent is not a
+	 * member and reaches every server.
+	 */
+	mcp?: string[];
+	/**
 	 * Its own location, chosen at spawn (e.g. a git worktree, on the caller's environment) and kept when the session
 	 * moves; absent: it follows the session.
 	 */
@@ -137,6 +168,12 @@ export type Subagent = {
 	 * to each conversation that gave the work (`reported` alone would report it to only one of them).
 	 */
 	reportedTo?: string[];
+	/**
+	 * Answers a conversation took itself with `answer`: `<answer entry>:<reader conversation>`. Only claims write it; a
+	 * claim wins over the report channel — a copy a report already queued in the reader's inbox is withdrawn, and a
+	 * report not yet sent for that answer is dropped (`reportedTo` stays the report side's bookkeeping).
+	 */
+	claimed?: string[];
 	/** Hidden from the sidebar's list and `status`; still usable, and `send` restores it. */
 	archived?: true;
 	/** Its role in the team; absent (a subagent from before roles): an executor (`roleOf`). */
@@ -170,6 +207,8 @@ export type OneShot = {
 	model: string;
 	thinkingLevel: string;
 	tools: string[];
+	/** The team member whose script started it: its file tools keep that member's boundaries. */
+	member?: string;
 };
 export type SubagentState = {
 	agents: Record<string, Subagent>;
@@ -211,7 +250,11 @@ export const Subagents = defineDoc<SubagentState>({
 });
 
 /** A subagent's model ('provider/modelId'), thinking level and tools, as the tools take them. */
-export type AgentChoice = { model?: string; thinkingLevel?: string; tools?: string[] };
+export type AgentChoice = {
+	model?: string;
+	thinkingLevel?: string;
+	tools?: string[];
+};
 
 /** The tools an agent gets, as `resolveTools` resolves them. */
 export type ToolChoice = {
@@ -236,7 +279,8 @@ export type Giver = { agent(context: Context): Promise<Agent> };
 /**
  * Validates a choice before any commit, so a typo changes nothing; an error is returned as text. Unset fields keep
  * `current`'s (its recorded tools as far as the giver can still give them), or for a new agent the giver's model and
- * thinking level and every tool the giver may give (`resolveTools`).
+ * thinking level and every tool the giver may give (`resolveTools`). `mcp` (team members) narrows which MCP tools the
+ * member may reach; one-shot agents pass none.
  */
 export async function resolveChoice(
 	models: Models,
@@ -246,6 +290,7 @@ export async function resolveChoice(
 	current: Subagent | undefined,
 	kind: AgentKind,
 	context: Context,
+	mcp?: McpGrants,
 ): Promise<({ model: ModelRef; thinkingLevel: ModelThinkingLevel } & ToolChoice) | string> {
 	const own = await giver.agent(context);
 	const text = choice.model ?? current?.model;
@@ -262,7 +307,8 @@ export async function resolveChoice(
 	if (choice.thinkingLevel !== undefined && !THINKING.includes(choice.thinkingLevel))
 		return `Invalid thinkingLevel ${choice.thinkingLevel}.`;
 	const requested = (choice.thinkingLevel ?? current?.thinkingLevel ?? own.thinkingLevel) as ModelThinkingLevel;
-	const tools = resolveTools(own, access, choice.tools ?? stillGiven(own, access, current), choice.tools ?? [], kind);
+	const kept = choice.tools ?? stillGiven(own, access, current, mcp);
+	const tools = resolveTools(own, access, kept, choice.tools ?? [], kind, mcp);
 	if (typeof tools === "string") return tools;
 	return { model: ref, thinkingLevel: clampThinkingLevel(model, requested), ...tools };
 }
@@ -270,26 +316,65 @@ export async function resolveChoice(
 /** Which agent gets the tools: a team member of a role also gets its own (`resolveTools`); a one-shot agent none. */
 export type AgentKind = Role | "one-shot";
 
-/** The giver's tools an agent may be given: the ones its model calls, except those only some agents get (`scope`). */
-export function choosableTools(caller: CallerTools, access: ReadonlyMap<string, P2Tool>): ToolRegistration[] {
-	return everyTool(caller).filter((tool) => calledByModel(tool) && scopeOf(tool, access) === "any");
+/**
+ * Whether team member `allowed` MCP grants leave tool `name` (of `access`) to it: tools of no MCP server and of a
+ * project's `.pi/mcp.json` always pass (the member's own location decides those); an owner server's pass only when its
+ * grants name it. `allowed` undefined (the main agent, `/tree` branches, one-shot agents) limits nothing.
+ */
+export function mcpPermits(
+	access: ReadonlyMap<string, P2Tool>,
+	name: string,
+	allowed: ReadonlySet<string> | undefined,
+): boolean {
+	const from = access.get(name)?.mcp;
+	return from === undefined || from.source === "project" || allowed === undefined || allowed.has(name);
 }
 
-/** `current`'s recorded tools that the giver can still give; undefined for a new agent (all of them). */
+/** The giver's tools an agent may be given: the ones its model calls, except those only some agents get (`scope`). */
+export function choosableTools(
+	caller: CallerTools,
+	access: ReadonlyMap<string, P2Tool>,
+	allowed?: ReadonlySet<string>,
+): ToolRegistration[] {
+	return everyTool(caller).filter(
+		(tool) => calledByModel(tool) && scopeOf(tool, access) === "any" && mcpPermits(access, tool.name, allowed),
+	);
+}
+
+/**
+ * `current`'s recorded tools that the giver can still give, undefined for a new agent (all of them). The owner servers
+ * the grants name are part of that set: without code mode their tools are the model's (deferred), so a server granted
+ * later joins, and one that cannot be resolved now drops out and returns with the next resolution.
+ */
 export function stillGiven(
 	caller: CallerTools,
 	access: ReadonlyMap<string, P2Tool>,
 	current: Subagent | undefined,
+	mcp?: McpGrants,
 ): string[] | undefined {
-	const choosable = new Set(choosableTools(caller, access).map((tool) => tool.name));
-	return current?.tools.filter((name) => choosable.has(name));
+	if (current === undefined) return undefined;
+	const choosable = choosableTools(caller, access, mcp?.allowed);
+	const kept = current.tools.filter((name) => choosable.some((tool) => tool.name === name));
+	const granted =
+		mcp === undefined
+			? []
+			: choosable.filter((tool) => access.get(tool.name)?.mcp?.source === "owner").map((tool) => tool.name);
+	return [...new Set([...kept, ...granted])];
 }
+
+/**
+ * A member's MCP grants while its tools resolve: the owner MCP tool names it may get (`servers` absent: the resolved
+ * grants, read by the caller), so excluded servers' tools never enter its `tools`, code-mode `callable` or
+ * `tool_search` candidates. `undefined` (the main agent, one-shot agents) limits nothing.
+ */
+export type McpGrants = { readonly allowed: ReadonlySet<string> | undefined };
 
 /**
  * The tools an agent of `kind` gets from a giver with tools `caller`: `names` among its choosable tools (default: all),
  * with code mode the giver's script-only tools (MCP tools, the terminal, `agent`, code mode's own), and for a team
  * member its own: the `scope: "subagent"` ones, and its role's (`scope: "hr"` for the HR manager, `"manager"` for a
- * manager). Deferred tools stay deferred, except those in `load`. Text names the tools `names` may not choose.
+ * manager). Deferred tools stay deferred, except those in `load`. `mcp` (a team member's grants) leaves the tools it
+ * does not allow out. Text names the tools `names` may not choose.
  */
 export function resolveTools(
 	caller: CallerTools,
@@ -297,9 +382,11 @@ export function resolveTools(
 	names: readonly string[] | undefined,
 	load: readonly string[],
 	kind: AgentKind,
+	mcp?: McpGrants,
 ): ToolChoice | string {
+	const allowed = mcp?.allowed;
 	const all = everyTool(caller);
-	const choosable = choosableTools(caller, access);
+	const choosable = choosableTools(caller, access, allowed);
 	const unknown = (names ?? []).filter((name) => !choosable.some((tool) => tool.name === name));
 	if (unknown.length) {
 		const whose = kind === "one-shot" ? "your own tools" : "the main agent's tools";
@@ -310,9 +397,14 @@ export function resolveTools(
 		names === undefined
 			? choosable
 			: [...new Set(names)].flatMap((name) => choosable.filter((tool) => tool.name === name));
-	// Code mode brings the script-only tools anyone may call: never a role's own.
+	// Code mode brings the script-only tools anyone may call: never a role's own, and only the MCP servers it is granted.
 	const scripts = chosen.some((tool) => tool.name === CODEMODE_TOOL)
-		? all.filter((tool) => !calledByModel(tool) && !["main", "hr", "manager"].includes(scopeOf(tool, access)))
+		? all.filter(
+				(tool) =>
+					!calledByModel(tool) &&
+					!["main", "hr", "manager"].includes(scopeOf(tool, access)) &&
+					mcpPermits(access, tool.name, allowed),
+			)
 		: [];
 	const own =
 		kind === "one-shot"

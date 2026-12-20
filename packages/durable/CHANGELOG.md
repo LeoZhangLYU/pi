@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `HarnessOptions.onReport` reports a generation's run that fails by the model as `{ kind: "run_failed", task, reason }`: `reason: "model_error"` when the model's response failed, after any retries, or the compaction a request needed failed, and `reason: "no_model"` when no model is configured or the configured one is not available. Reported once per failed run, after its terminal commit, with the failure's message as `error.message`. Interrupted, restart-limit, aborted, reset, turn-limit, nothing-to-answer, faulted and orphaned runs are not `run_failed`; Durable's telemetry schema accepts the new report kind and reasons content-free.
+
+### Changed
+
+- A run that ends `no_model` settles its inputs with the reason as `detail` (`Model provider/model is not available`, or `No model is configured`), as `model_error` runs already did; `pi.live.runFailure.detail` is unchanged.
+
 ## [1.5.1] - 2026-11-09
 
 ### Added

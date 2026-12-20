@@ -2,9 +2,25 @@
 // (`plugins/subagents/contract.worker.ts`): checked before each call, resolved from the caller's own tools.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ToolExecutionApi, ToolExecutionResult, ToolRegistration, Tx } from "@earendil-works/pi-durable";
+import {
+	AgentDoc,
+	type ConversationId,
+	type ToolExecutionApi,
+	type ToolExecutionResult,
+	type ToolRegistration,
+	type Tx,
+} from "@earendil-works/pi-durable";
 import type { SessionLock } from "@p2/app/v1";
-import { resolveTools } from "../../plugins/subagents/contract.worker.ts";
+import {
+	CODEMODE_TOOL,
+	oneShotMember,
+	resolveTools,
+	type Subagent,
+	Subagents,
+	stillGiven,
+} from "../../plugins/subagents/contract.worker.ts";
+import { refreshedTools } from "../../plugins/subagents/member-tools.ts";
+import { enableScriptTools } from "../../plugins/subagents/tools.ts";
 import { guardTool, type P2Tool } from "../../src/runtime/tool-access.ts";
 
 const tool = (name: string, fields: Partial<P2Tool> = {}): P2Tool => ({
@@ -177,5 +193,144 @@ describe("tools given to agents", () => {
 		assert(typeof choice !== "string");
 		assert.deepEqual(names(choice.tools), ["read"]);
 		assert.equal(typeof resolveTools(limited, access, ["bash"], [], "one-shot"), "string");
+	});
+
+	it("leaves an owner MCP server's tools out unless a member's grants name them; project servers always pass", () => {
+		const registered = [
+			tool("read"),
+			tool("codemode", { callers: ["model"] }),
+			tool("mcp__files__echo", { callers: ["tools"], deferred: true, mcp: { server: "files", source: "owner" } }),
+			tool("mcp__repo__search", { callers: ["tools"], deferred: true, mcp: { server: "repo", source: "project" } }),
+		];
+		const access = new Map(registered.map((each) => [each.name, each]));
+		const byName = (...wanted: string[]) => registered.filter((each) => wanted.includes(each.name));
+		const caller = {
+			tools: byName("read", "codemode"),
+			deferred: [],
+			callable: byName("read", "codemode", "mcp__files__echo", "mcp__repo__search"),
+		};
+		// No grants the server: its tools are nowhere, not chosen and not script-only with code mode.
+		const unGranted = resolveTools(caller, access, undefined, [], "executor", { allowed: new Set() });
+		assert(typeof unGranted !== "string");
+		assert.deepEqual(names(unGranted.tools), ["read", "codemode", "mcp__repo__search"]);
+		assert.equal(
+			typeof resolveTools(caller, access, ["mcp__files__echo"], [], "executor", { allowed: new Set() }),
+			"string",
+		);
+		// Granted by tool name (what a server grant resolves to): chosen and stub script-only alike pass.
+		const allowed = new Set(["mcp__files__echo"]);
+		const granted = resolveTools(caller, access, undefined, [], "executor", { allowed });
+		assert(typeof granted !== "string");
+		assert.deepEqual(names(granted.tools), ["read", "codemode", "mcp__files__echo", "mcp__repo__search"]);
+		// No grants at all (the main agent, a one-shot agent): nothing is filtered.
+		const unlimited = resolveTools(caller, access, undefined, [], "executor");
+		assert(typeof unlimited !== "string");
+		assert.ok(names(unlimited.tools).includes("mcp__files__echo"));
+	});
+
+	it("rewrites a member's stored tools to drop owner MCP tools its grants no longer name", async () => {
+		const docs = tool("mcp__docs__search", {
+			callers: ["tools"],
+			deferred: true,
+			mcp: { server: "docs", source: "owner" },
+		});
+		const withDocs = new Map([...access, [docs.name, docs]]);
+		const member = {
+			conversationId: 7 as ConversationId,
+			model: "faux/faux-1",
+			thinkingLevel: "off",
+			tools: [CODEMODE_TOOL],
+			reported: [],
+		} satisfies Subagent;
+		const stored: Record<number, { tools?: string[] }> = {
+			7: { tools: ["read", CODEMODE_TOOL, "mcp__files__echo", "mcp__docs__search", "mcp__repo__search"] },
+		};
+		let commits = 0;
+		const harness = {
+			snapshot: async (token: unknown, conversationId?: number) =>
+				token === Subagents
+					? { agents: { parser: member }, reporters: {} }
+					: token === AgentDoc
+						? stored[conversationId ?? -1]
+						: undefined,
+			commit: async (change: (tx: unknown) => unknown) => {
+				commits++;
+				await change({
+					doc: async (token: unknown, conversationId: number) =>
+						token === AgentDoc ? stored[conversationId] : undefined,
+				});
+			},
+		};
+		const install = ["agent", "mcp__files__echo", "mcp__docs__search"];
+		const grants = async () => new Set(["mcp__files__echo"]);
+		await enableScriptTools(harness as never, install, withDocs, grants, context);
+		// A member from before the grants (or after a server's tools changed): the ungranted owner tool leaves the
+		// stored array; the granted one and the project's stay, and the installed script tools are added.
+		assert.deepEqual(stored[7]?.tools, ["read", CODEMODE_TOOL, "mcp__files__echo", "mcp__repo__search", "agent"]);
+		assert.equal(commits, 1);
+		// An array that already matches is not rewritten.
+		await enableScriptTools(harness as never, install, withDocs, grants, context);
+		assert.equal(commits, 1);
+	});
+
+	it("keeps a granted owner server's model-callable tools in a member's set (tool_search reach)", () => {
+		const reachable = tool("mcp__files__echo", { deferred: true, mcp: { server: "files", source: "owner" } });
+		const project = tool("mcp__repo__search", { deferred: true, mcp: { server: "repo", source: "project" } });
+		const scriptOnly = tool("mcp__other__run", {
+			callers: ["tools"],
+			deferred: true,
+			mcp: { server: "other", source: "owner" },
+		});
+		const local = new Map([
+			...access,
+			[reachable.name, reachable],
+			[project.name, project],
+			[scriptOnly.name, scriptOnly],
+		]);
+		const caller = { tools: pick("read"), deferred: [reachable, project], callable: [scriptOnly] };
+		const member = {
+			conversationId: 8 as ConversationId,
+			model: "faux/faux-1",
+			thinkingLevel: "off",
+			tools: ["read"],
+			reported: [],
+		};
+		// The grant names the server: its model-callable tools join the member's set (tool_search offers them).
+		assert.deepEqual(stillGiven(caller, local, member, { allowed: new Set([reachable.name]) }), [
+			"read",
+			"mcp__files__echo",
+		]);
+		const renamed = { ...member, tools: ["read", "mcp__files__old"] };
+		const replacement = refreshedTools(caller, local, renamed, new Set([reachable.name]));
+		assert.ok(replacement && typeof replacement !== "string");
+		assert.deepEqual(replacement.chosen, ["read", reachable.name]);
+		assert.equal(
+			refreshedTools(caller, local, { ...member, tools: replacement.chosen }, new Set([reachable.name])),
+			undefined,
+		);
+		// No grant: nothing is added, and a name the grants no longer allow is dropped.
+		assert.deepEqual(stillGiven(caller, local, member, { allowed: new Set() }), ["read"]);
+		assert.deepEqual(
+			stillGiven(caller, local, { ...member, tools: ["read", "mcp__files__echo"] }, { allowed: new Set() }),
+			["read"],
+		);
+		// A non-member (no grants) is left as it is; script-only MCP tools stay the scripts' (code mode adds them).
+		assert.deepEqual(stillGiven(caller, local, member, undefined), ["read"]);
+	});
+
+	it("links a script's one-shot agent to the member that started it", () => {
+		const oneShot = (conversationId: number, member?: string) => ({
+			conversationId: conversationId as ConversationId,
+			label: "x",
+			model: "faux/faux-1",
+			thinkingLevel: "off",
+			tools: [],
+			...(member === undefined ? {} : { member }),
+		});
+		const state = { oneShots: { "call/c1": oneShot(9, "plain"), "call/c2": oneShot(10) } };
+		assert.equal(oneShotMember(state, 9), "plain");
+		// The main agent's one-shots carry no member, and a conversation that is no one-shot has none.
+		assert.equal(oneShotMember(state, 10), undefined);
+		assert.equal(oneShotMember(state, 11), undefined);
 	});
 });

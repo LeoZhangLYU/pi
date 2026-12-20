@@ -50,6 +50,7 @@ import type {
 	StorageWrite,
 	SubmissionCreate,
 	SubmissionId,
+	SubmissionQuery,
 	SubmissionRecord,
 	SubmissionSettlement,
 	Task,
@@ -336,6 +337,12 @@ export class Transaction implements Tx {
 
 	scanTasks(query: TaskQuery, limit: number, cursor?: Cursor) {
 		return this.#read("scanTasks", () => this.#host.storage.scanTasks(query, limit, cursor, this.#context));
+	}
+
+	scanSubmissions(query: SubmissionQuery, limit: number, cursor?: Cursor) {
+		return this.#read("scanSubmissions", () =>
+			this.#host.storage.scanSubmissions(query, limit, cursor, this.#context),
+		);
 	}
 
 	/** Committed submission record. */

@@ -44,6 +44,7 @@ import {
 	Upgrades,
 	WorkerInitValues,
 } from "../runtime/server.ts";
+import { openTelemetry, type ServerTelemetry, telemetryEnabled, telemetryFacet } from "../runtime/telemetry.ts";
 import { WorkerBoundary, type WorkerInit } from "../runtime/worker.ts";
 import { type BundleInput, buildWebBundle, type WebBundle } from "./bundles.ts";
 import { devControl } from "./dev.ts";
@@ -139,11 +140,16 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	// The server's Chord store (`<data>/server/store.sqlite`): persisted documents and job runs of its host-lifetime
 	// objects (session lifecycle operations, search rebuilds) and its `Files` index. Its outbox stays off: local-only
 	// data never goes to a sync. p2's older SQLite files stay their owners' natives.
+	// The server's telemetry store (`<data>/telemetry.sqlite`): its own spans and metrics and what session workers send
+	// (`P2_TELEMETRY=off`: none, each host stays on NOOP). Opened before the host so its first span is recorded.
+	let telemetry: ServerTelemetry | undefined;
 	let store: Awaited<ReturnType<typeof openHostStore>>;
 	try {
 		assertMigrated(dataDir);
+		if (telemetryEnabled()) telemetry = await openTelemetry(dataDir);
 		store = await openHostStore(serverDirectory(dataDir), { outbox: false }, BACKGROUND_CONTEXT);
 	} catch (error) {
+		await telemetry?.close();
 		await unlock();
 		throw error;
 	}
@@ -157,6 +163,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		address: Server(),
 		principal: SERVER,
 		store,
+		...(telemetry === undefined ? {} : { telemetry: telemetry.store }),
 		closeTimeout: CLOSE_SCOPE_TIMEOUT_MS,
 		onError: (error) => {
 			if (isOwnerNotice(error)) processLogs.notice("server", hostErrorText(error));
@@ -328,6 +335,10 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 					// plugin facets contribute their catalogs while they activate.
 					{ name: "chord.translations", facet: translationsFacet() },
 					{ name: "chord.locale.choice", facet: localeChoiceFacet() },
+					// The workers' telemetry object (`chord.telemetry`): what each session worker sends, into the store.
+					...(telemetry === undefined
+						? []
+						: [{ name: "chord.telemetry", facet: telemetryFacet(host, telemetry.store) }]),
 					{
 						name: "@p2/core",
 						facet: serverCore(host, info, {
@@ -348,6 +359,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		processLogs.notice("server", `Server startup failed: ${error instanceof Error ? error.message : String(error)}`);
 		await workers.close(BACKGROUND_CONTEXT).catch(() => {});
 		await host.close(BACKGROUND_CONTEXT).catch(() => {});
+		await telemetry?.close();
 		await store.close(BACKGROUND_CONTEXT).catch(() => {});
 		p2Plugins.close();
 		stopLogs();
@@ -697,6 +709,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 				await new Promise<void>((resolve) => sockets.close(() => resolve()));
 				await workers.close(BACKGROUND_CONTEXT);
 				await host.close(BACKGROUND_CONTEXT);
+				await telemetry?.close();
 				await store.close(BACKGROUND_CONTEXT);
 				p2Plugins.close();
 				stopLogs();

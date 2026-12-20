@@ -33,6 +33,11 @@ export function hostFiles(dir: string): string {
 	return join(dir, "files");
 }
 
+/** The telemetry store file of the data directory: the server's recorder writes it, every host's read side opens it. */
+export function telemetryStore(dataDir: string): string {
+	return join(dataDir, "telemetry.sqlite");
+}
+
 /**
  * Opens the store of the host directory `dir`, made private first, with its outbox on or off (`openStore`'s option:
  * stored, so passing it turns an existing store's outbox off too). p2 keeps every outbox off until it syncs.

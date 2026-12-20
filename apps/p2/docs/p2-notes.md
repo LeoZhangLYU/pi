@@ -21,7 +21,8 @@ P2_FAKE=1 npm start          # http://127.0.0.1:8788, data in ~/.pi/p2
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `P2_DATA_DIR` | `~/.pi/p2` | data directory: `catalog.sqlite`, `server/` and `sessions/<id>/` (see **Host stores and files**), `settings.json`, `models.json`, `envs.json`, `projects.json`, `mcp.json`, `mcp-auth.json`, `auth.json`, `radius.json`, `forwards.json`, `owner-account.json` |
+| `P2_DATA_DIR` | `~/.pi/p2` | data directory: `catalog.sqlite`, `telemetry.sqlite`, `server/` and `sessions/<id>/` (see **Host stores and files**), `settings.json`, `models.json`, `envs.json`, `projects.json`, `mcp.json`, `mcp-auth.json`, `auth.json`, `radius.json`, `forwards.json`, `owner-account.json` |
+| `P2_TELEMETRY` | on | `off`: record no telemetry (the server opens no `telemetry.sqlite` and serves no worker ingest object, session workers keep no recorder; they inherit the server's value) |
 | `PORT` | `8788` | listen port (loopback only), so p2 never collides with pi-mobile on 8787 |
 | `P2_USERNAME` | `owner` | owner account username; read only when `P2_PASSWORD` bootstraps a missing account |
 | `P2_PASSWORD` | unset | creates `<P2_DATA_DIR>/owner-account.json` when none exists; ignored once the account exists (unset it after the first start) |
@@ -231,6 +232,14 @@ p2 runs on Chord v2 (`packages/chord`, `docs/design.md` there); the port's notes
   yet (the artifact picker and transcript cards are on an open session's worker); a session row's file counts or a
   drive of an idle session could. A data directory in the older layout (`server.sqlite`, `sessions/<id>.sqlite`,
   `artifacts/`, `downloads/`) is refused at start: `npm run migrate-data` moves it (below).
+  Telemetry (`src/runtime/telemetry.ts`): `<data>/telemetry.sqlite` (Chord's telemetry store, 0600) is the one place
+  spans and metrics are written. The server records its own work into it (`createHost({ telemetry })`) and serves
+  Chord's worker telemetry object (`chord.telemetry`, `telemetryIngestFacet`); each session worker records in memory
+  (`TelemetryRecorder`) and sends its batches over its link (`sendWorkerTelemetry`, every second and on close), the
+  server stamping each worker span `chord.host: session|<id>`. The session's Durable Harness sends its submission and
+  phase spans and the provider requests under them to the same recorder. Reads are read-only
+  (`openTelemetryStore` from `@earendil-works/chord/telemetry-sqlite/node`, while writers run or after). `P2_TELEMETRY=off`
+  turns all of it off.
 - **Migration** (`npm run migrate-data -- [--dry-run] [--data <dir>]`, `scripts/migrate-data.ts`): offline (refused
   while a server holds the data directory's lock, which it takes). The server's store is copied to `server/store.sqlite`
   and verified (equal exports); each session is built in `sessions/.<id>.migrating/` from a copy of its old store:
@@ -660,6 +669,42 @@ Settings sheet's entry list.
   and `reset`. A blocking compaction failure that ended the run shows once (its compaction notice). p2 no longer
   writes `app.model-error` entries (they projected unanswered inputs before Durable had `runFailure`); stored ones
   still render.
+- **Model failure notices and WeChat forwarding**: Durable reports a generation's failed run once, after its terminal
+  commit, as `run_failed` with `reason` `model_error` or `no_model` (interrupted and restart-limit runs keep
+  `task_interrupted`; `turn_limit`, `nothing_to_answer`, `aborted`, `reset`, `faulted` and `orphaned` are not
+  `run_failed`). p2's worker logs it as one line `p2 worker: durable run failed: <reason>: <single-line error>`
+  (newlines collapsed, text bounded to 500 characters), and the session-worker stderr filter never drops that line for
+  containing `aborted:`; every other report keeps the `durable: <kind>:` line. Notices keep one slot per session
+  source (a newer failure replaces the shown notice; every failure keeps its log line), so the page shows the latest
+  failure per session. The WeChat bot gets failures too: `PeerConversation` v4 `answer` carries
+  `failure: { reason, text, taskId }` while the main conversation's newest run failed without an answer (every reason
+  except `aborted` and `reset`; `text` is the detail, else the reason; v3 pages/workers bind through `accepts` and
+  never see the field). The bot keeps `运行失败（<reason>）：<text>` in memory by `taskId` for the current watch only
+  (at most five send attempts, never in the answer outbox). It marks an existing failure as seen on startup.
+  Known gaps: Durable keeps only the newest `pi.live.runFailure`, so a failure overwritten by a newer run before
+  the watch reads it is not sent; the web notice is still only the latest per session.
+  `test/p2` coverage: `worker-notices.test.ts`, `peer-failure.test.ts`, `wechat-failure.test.ts`,
+  `subagent-failure.test.ts`.
+- **WeChat answer watch** (`plugins/wechat/server.ts`, the gate in `plugins/wechat/watch-gate.ts`): completed answers
+  from the main conversation go into an outbox bound to the account (`botId`, `userId`) and the fixed WeChat session's
+  `createdAt`. Before sending, the bot writes the scan cursor `after` and the `pending` array together to
+  `<data>/wechat-outbox.json` (atomic write, mode 0600). It removes an answer only after WeChat acknowledges it.
+  Retries keep the original `context_token` and `client_id`. Delivery is at least once: a lost acknowledgement can
+  mean a duplicate. The first retries are quick; after the fifth failure the delay doubles up to 5 minutes without
+  holding up newer messages. At 128 pending answers the watch pauses the scan; Durable keeps later answers until
+  there is room.
+  On restart with the same account and session, the watch catches up from `after`. Pending answers can retry without
+  starting a worker. Only the first time the watch is enabled for an existing session does it start at the newest
+  answer rather than forward old history. Logout or a change of account clears the outbox and the pending answer wait.
+  Reading the conversation needs a running worker and a wake: the session is busy, a message awaits its answer (up to
+  `ANSWER_WAIT_MS`), the previous round was busy or the bot session's own status changed (other sessions never wake
+  a read). Only a successful read consumes its wake. A missing account, session row or running worker leaves it pending,
+  as does a status change during a read. After `WatchGate.RETRY_LIMIT` consecutive failed rounds the gate leaves an
+  owner notice and waits for the next status change. This limit does not drop pending answers. Bot logs go to the
+  `wechat` source (`processLogs`), never `console.error`.
+  `test/p2` coverage: `wechat-outbox.test.ts`, `wechat-store.test.ts`, `wechat-schedule.test.ts` (a scheduled task's
+  answer forwarded with no inbound message), `wechat-watch-gate.test.ts`, `wechat-forward.test.ts`,
+  `wechat-failure.test.ts`, `wechat-watch-idle.test.ts`.
 - **Sheet swipe** (`src/web/sheet-swipe.ts`, phones only, below 700px where sheets are bottom sheets): a downward
   drag on a sheet's top edge (a grip above its header, and the header; both `touch-action: none`) always moves
   it with the finger and fades its scrim; release closes it on a downward fling (> 0.3 px/ms) or past 30% of its
@@ -941,6 +986,20 @@ Settings sheet's entry list.
   observer (`WorkerModels`). `startServer({ resources: { createModels } })` injects a fixture provider (tests).
   Edit `settings.json` as a file; valid changes hot-reload and in-flight requests keep their configuration.
   Set the default model and thinking level with **Make default for new sessions** in the model picker; there is no Settings editor UI.
+- **Custom providers and thinking signatures** (`plugins/models`, `plugins/login`): custom providers (models.json
+  entries without a matching built-in provider) are edited in the login sheet's provider form; each model takes
+  `| reasoning` for a thinking model, and an `anthropic-messages` provider takes a thinking-signature mode:
+  automatic (leave `compat.allowEmptySignature` unset), on (replay empty signatures) or off (convert unsigned
+  thinking to text). The form's update keeps unmanaged provider fields (headers, `allowedFallbackModels`, other
+  compat keys) and unmanaged fields of models with the same ID; a compat object it does not manage is kept, and
+  `compat` is deleted only when empty. `CustomProviders` is version 2 with `accepts` for v1 (v1 pages see providers
+  without `compat` and models without `reasoning`). Only the load-time default sets a value: `modelFromJson` gives
+  an `anthropic-messages` model whose parsed hostname is not `api.anthropic.com` `allowEmptySignature: true` when
+  unset (explicit `false` wins; built-in catalog providers are untouched; no provider-name matching).
+  `compat.allowCrossModelThinkingReplay` is a models.json-only field (not in the form, experimental, default off and
+  forced off on `api.anthropic.com`): it replays other models' thinking blocks without signatures, drops redacted
+  and empty thinking, and also implies empty-signature replay. Tests: `custom-providers.test.ts`,
+  `contract-versions.test.ts`.
 - **Devices** (`plugins/devices`): `npm run owner-link [base-url]` signs in as the local owner, calls the local-owner
   `GET /owner-token` (same-origin or no Fetch Metadata only), then prints a private `/owner#<token>` link. At startup the
   server prints a one-time token for this machine, to paste into the sign-in page (added to the log redactor; only
@@ -1094,7 +1153,8 @@ Settings sheet's entry list.
   reads, child-list persistence across server restart, and tools: validation against the caller's tools, the
   default with code mode on and off, a script calling a coding tool, `agent` (also with code mode) and MCP tools
   installed after the spawn; `tool-access.test.ts` the resolution rules; `terminal-tool.test.ts` a subagent's script
-  opening a window at its own location.
+  opening a window at its own location. Members start with no skills and no owner MCP servers and no file reach into
+  the data directory: see **Member isolation**.
   **The team** (three layers): the main agent is the only entry; the HR manager
   (`staff`: hire, configure, agents, assign, archive, restore, delete, roster, models) hires managers and executors and
   never works and is resident: the worker makes it at its first start (`WorkerStarts`, run in `src/hosts/worker.ts`
@@ -1125,6 +1185,10 @@ Settings sheet's entry list.
   manager's waiting delegations are ended by its settle task each with the answer it got, reported oldest first, one
   message per answer and conversation that gave work. `team send` steers only a member: a message to the main agent (or
   a branch) always queues, and its result says `steered: false` (`team-tool.test.ts` reads the submission's `whenBusy`).
+  A failed member's report carries the failure's detail (`settled.detail`: a trimmed non-empty string, else a bounded
+  JSON string up to 200 characters, else the reason; `no_model` settlements carry the missing model's name as detail),
+  and the manager's settle task reads `pi.live.runFailure`'s reason and detail before falling back to the last error
+  reply. Tests: `subagent-reporter.test.ts`, `subagent-failure.test.ts`.
   Members stay for the session (until deleted); `remember` appends to `Subagent.notes` (newest 20, 500 characters
   each, in `instructionsFor`) and `staff agents` reads or replaces a member's own AGENTS.md, which
   `teamPromptExtension` adds to its prompt as the `member-agents` section: the files live at
@@ -1138,6 +1202,39 @@ Settings sheet's entry list.
   `search-forget.test.ts` the index drop and its tombstone; `subagent-team.test.ts`
   the team panel and reports; `ui-agents.test.ts` the one-shot agents and the panel in the browser; `tool-access.test.ts`
   which role gets which tool.
+- **Member isolation** (team members only: the HR manager, managers, executors; one-shot agents and the main agent
+  are no members): every member's grants are minimal unless the HR manager hands them out — `staff hire`/`configure`
+  take `skills` (global and project skills, by name) and `mcp` (the owner's MCP servers, by name); an existing member
+  without the fields has none (the default tightened on upgrade: grant again). Three faces, refreshed per request and
+  per tool call:
+  - **Skills**: the `skills` prompt section, `/skill:` expansion and `PromptResources.skills` filter the loaded skills
+    by the member's `skills` (`plugins/prompt/worker.ts`, `renderSkills` in `context-files.ts`); an ungranted
+    `/skill:` name stays as typed, as an unknown one does. A locked session's view narrows further, never wider. A name
+    is validated against the session location's loaded skills; a member at an own location loads its own set, so a name
+    only there is refused and a grant the member's location lacks shows nothing.
+  - **MCP**: `P2Tool.mcp = { server, source }` marks each MCP tool (`tools.ts`, `toolRegistration`); a member's owner
+    server's tools pass `mcpPermits` only when its `mcp` names the server (project `.pi/mcp.json` servers always pass:
+    they belong to its location). `resolveTools` drops the others, so they enter neither the model's tools nor code
+    mode's `callable` nor `tool_search`'s deferred list; without code mode a granted server's model-callable tools join
+    the member's set at every resolution (`stillGiven`: a later grant reaches it, and a server momentarily unresolvable
+    drops out and returns); `enableScriptTools` filters its appends by the same rule and
+    drops stored names the grants no longer allow (a member from before the grants, or one whose servers' tool lists
+    changed), and a call that arrives anyway is refused when the tool executes (the same grant check runs per call).
+    The `mcp_servers` section lists only the granted owner servers. The staff tool validates names against the MCP
+    plugin's `McpCatalogue` (owner servers) and resolves a grant to tool names through `McpTools` (the extension's own
+    naming, hash suffixes included). A server that cannot be resolved now grants nothing (a failed lookup denies).
+  - **Files**: a member's local environment is wrapped (`src/runtime/member-env.ts`, from the Harness `env` builder by
+    `MemberGrants`) so its file tools (read/write/edit, watches) get `permission_denied` below the data directory; the
+    skill library, the session's uploads and the member's own team directory stay readable, and only the last accepts
+    writes (the main agent loads those skills, so a member may not rewrite them). A one-shot agent a member's script
+    starts keeps that member's boundaries. Remote environments are not wrapped (another machine's paths; a sandbox is
+    the boundary), and `bash` is not filtered: a command string is opaque to the environment. The denial filters
+    accidents, not a hostile environment.
+  Registries (`src/runtime/member-grants.ts`): `MemberGrants` (subagents: the member a conversation answers to, one-shots
+  included), `SkillCatalogue` (prompt: loaded skill names), `McpCatalogue` and `McpTools` (MCP). Tests: `member-env.test.ts`
+  (the denial and its exceptions), `members-isolation.test.ts` (hire default, grant, prompt and `/skill:`, file denial,
+  the main agent unrestricted), `tool-access.test.ts` (`mcpPermits` in `resolveTools`, `stillGiven`'s granted tools, the
+  stored-name rewrite, a one-shot's member), `mcp-tools.test.ts` (the filtered section and the execution refusal).
 - **Tool requirements** (`src/runtime/tool-access.ts`): a plugin declares them on its tool (`P2Tool`, `defineP2Tool`):
   `origin` (`"any"` default, or `"owner"`: only a turn the owner started) and `scope` (`"any"` default, `"main"`: only
   top-level conversations, or `"subagent"`: given to subagents only). The worker's Durable registry wraps every tool

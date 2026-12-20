@@ -10,12 +10,36 @@ import {
 	ModelRefSchema,
 	method,
 	param,
+	propertiesOf,
 	record,
 	remote,
 	serverHost,
 	sessionHost,
 	ThinkingLevelSchema,
 } from "@p2/app/v1";
+
+/**
+ * The bot's own conversation, made once and reused: a fixed UUID-shaped ID keeps it the same one across restarts. Its
+ * main conversation is the owner's channel: every completed answer there is sent to the owner's WeChat.
+ */
+export const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
+
+const DeliverySchema = union([
+	obj({ status: literal("unknown") }),
+	obj({ status: literal("pending"), attempts: int(), nextAt: int() }),
+	obj({ status: literal("accepted"), attempts: int(), acceptedAt: int() }),
+]);
+export type Delivery = Static<typeof DeliverySchema>;
+
+/** 只查询固定微信会话的回答；接口确认不代表设备已读。 */
+export const WechatDelivery = remote("p2.wechat-delivery", {
+	version: 1,
+	params: {},
+	hostAddress: serverHost,
+	variants: {
+		owner: { methods: { lookup: method(obj({ entry: int({ minimum: 1 }) }), DeliverySchema) } },
+	},
+});
 
 /** Where the login stands; `need-pin` waits for the number Weixin shows on the phone. */
 export const WeixinStatusSchema = oneOf(["signed-out", "waiting-scan", "scaned", "need-pin", "connected", "error"]);
@@ -77,9 +101,17 @@ export const WeixinService = remote("p2.weixin-service", {
  * Server-to-worker ingress, declared here so this plugin never imports another plugin's file (the loader forbids
  * cross-plugin imports): the same `p2.peer-conversation` the conversations plugin serves, with the two methods the
  * bot uses. `send` admits one input to the session's main conversation; `answer` returns its latest completed reply,
- * or the oldest one newer than a given entry id.
+ * or the oldest one newer than a given entry id, and the run failure while its newest run failed without an answer.
  */
-export const PeerConversation = remote("p2.peer-conversation", {
+const PeerFailureSchema = obj({ reason: str(), text: str(), taskId: num() });
+const PeerAnswerSchemaV3 = obj({
+	text: opt(str()),
+	busy: bool(),
+	truncated: bool(),
+	limited: bool(),
+	entryId: opt(num()),
+});
+const PeerConversationV3 = remote("p2.peer-conversation", {
 	/** 2: `stop`. 3: `answer` takes a cursor (`after`) and carries the entry id of the answer it returns. */
 	version: 3,
 	params: { session: param.str() },
@@ -105,15 +137,19 @@ export const PeerConversation = remote("p2.peer-conversation", {
 				 * `entryId` is the answer's entry id; with `limited` and no answer, the last entry scanned, so a caller may
 				 * advance its cursor past an answerless stretch.
 				 */
-				answer: method(
-					obj({ after: opt(num()) }),
-					obj({ text: opt(str()), busy: bool(), truncated: bool(), limited: bool(), entryId: opt(num()) }),
-				),
+				answer: method(obj({ after: opt(num()) }), PeerAnswerSchemaV3),
 				stop: method(undefined, obj({ stopped: bool() })),
 			},
 		},
 	},
 });
+/**
+ * The conversations plugin's `PeerConversation` v4: `answer` also carries the run failure (`failure`: reason, text,
+ * taskId) while the newest run failed without an answer, except for a Stop or a reset.
+ */
+export const PeerConversation = evolve(PeerConversationV3, (e) =>
+	e.result("answer", obj({ ...propertiesOf(PeerAnswerSchemaV3), failure: opt(PeerFailureSchema) })),
+);
 
 /**
  * The session catalog (`p2.catalog`, served at version 4), declared here because plugins may not import other

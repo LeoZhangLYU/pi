@@ -22,26 +22,17 @@ import {
 	sanitizeProviderId,
 } from "../models/custom-providers.ts";
 import { loginMessages } from "./messages.ts";
+import { modelsText, parseModels } from "./model-lines.ts";
 
 const NO_AUTOCORRECT = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false } as const;
 
-/** `id = display name` per line, as the textarea edits models. */
-function modelsText(models: readonly { id: string; name?: string }[]): string {
-	return models.map((model) => (model.name ? `${model.id} = ${model.name}` : model.id)).join("\n");
-}
+type ThinkingSignatures = "auto" | "on" | "off";
 
-function parseModels(text: string): { id: string; name?: string }[] {
-	const models: { id: string; name?: string }[] = [];
-	const seen = new Set<string>();
-	for (const line of text.split("\n")) {
-		const [rawId, ...rest] = line.split("=");
-		const id = rawId?.trim() ?? "";
-		if (!id || seen.has(id)) continue;
-		seen.add(id);
-		const name = rest.join("=").trim();
-		models.push({ id, ...(name && name !== id ? { name } : {}) });
-	}
-	return models;
+function thinkingSignaturesOf(
+	existing: { compat?: { allowEmptySignature?: boolean } } | undefined,
+): ThinkingSignatures {
+	const value = existing?.compat?.allowEmptySignature;
+	return value === true ? "on" : value === false ? "off" : "auto";
 }
 
 /** One custom provider's form; `existing` undefined creates one. */
@@ -66,6 +57,7 @@ function CustomProviderForm({
 	const [apiKey, setApiKey] = useState("");
 	const [clearKey, setClearKey] = useState(false);
 	const [models, setModels] = useState(modelsText(existing?.models ?? []));
+	const [thinkingSignatures, setThinkingSignatures] = useState<ThinkingSignatures>(thinkingSignaturesOf(existing));
 	const [error, setError] = useState<string>();
 	const [busy, setBusy] = useState<"saving" | "fetching" | "removing">();
 	const creating = existing === undefined;
@@ -86,7 +78,7 @@ function CustomProviderForm({
 				BACKGROUND_CONTEXT,
 			);
 			if (!found.length) setError(t("fetchFailed"));
-			else setModels(modelsText(found));
+			else setModels((current) => modelsText(found, current));
 		} catch (reason) {
 			setError(`${t("fetchFailed")} ${errorText(reason)}`);
 		} finally {
@@ -103,6 +95,7 @@ function CustomProviderForm({
 			...(name.trim() ? { name: name.trim() } : {}),
 			baseUrl: baseUrl.trim(),
 			api,
+			compat: thinkingSignatures === "auto" ? {} : { allowEmptySignature: thinkingSignatures === "on" },
 			models: parseModels(models),
 		};
 		try {
@@ -187,6 +180,21 @@ function CustomProviderForm({
 						))}
 					</select>
 				</label>
+				{api === "anthropic-messages" && (
+					<label className="field">
+						<span className="label">{t("thinkingSignatures")}</span>
+						<select
+							className="input"
+							value={thinkingSignatures}
+							onChange={(event) => setThinkingSignatures(event.target.value as ThinkingSignatures)}
+						>
+							<option value="auto">{t("thinkingSignaturesAuto")}</option>
+							<option value="on">{t("thinkingSignaturesOn")}</option>
+							<option value="off">{t("thinkingSignaturesOff")}</option>
+						</select>
+						<span className="muted small">{t("thinkingSignaturesHint")}</span>
+					</label>
+				)}
 				<label className="field">
 					<span className="label">{t("apiKey")}</span>
 					<input

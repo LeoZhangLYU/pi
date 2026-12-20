@@ -1,6 +1,6 @@
 ---
 name: p2-ui
-description: How to build UI in p2 (apps/p2): its own building blocks, design tokens and look rules, back navigation, phone input rules, tools' UI in their plugins, reloads and browser tests. Use when building or changing p2's web UI.
+description: "How to build UI in p2 (apps/p2): its own building blocks, design tokens and look rules, back navigation, phone input rules, tools' UI in their plugins, reloads and browser tests. Use when building or changing p2's web UI."
 ---
 
 # Building p2's web UI
@@ -22,8 +22,10 @@ Paths are relative to `apps/p2`. Read `docs/handoff.md` and the matching part of
   values (JSON of ids), never component state; read them back as untrusted (`try`/shape check). Layer model and Back
   logic: `src/web/navigation.ts` (`Navigation.push/close/closeThenPush/backOrPush`).
 - **Plugin contributions:** web facets contribute to keyed registries (`self.contribute(Slots, { "name": Component })`,
-  `SlotList` for `prefix:name` lists, `ToolActivities`, `ComposerExpanders`), declared in `src/runtime/web-core.ts`
-  and read with `useRegistry`. Plugins import p2 only through `@p2/app/v1/web` (`src/api/v1/web.ts`).
+  `SlotList` for `prefix:name` lists, `ToolActivities`, `ComposerExpanders`), declared in `src/runtime/web.tsx`
+  (`SlotList`, `useRegistry`), `src/runtime/web-core.ts` (`Slots`, `ToolActivities`) and `src/runtime/composer.ts`
+  (`ComposerExpanders`); read them with `useRegistry`. Plugins import p2 only through `@p2/app/v1/web`
+  (`src/api/v1/web.ts`).
 - Shared components: `Code.tsx` (`CodeBlock`, `DiffBlock`, `LinesBlock`), `Markdown.tsx`, `Viewer.tsx` (`FileCard`),
   `icons.tsx` (p2's icon set), `activity/Detail.tsx` (detail blocks).
 
@@ -113,6 +115,7 @@ base web bundle (`src/web`, `src/api`), contracts and workspace packages need a 
 - Touch: `call("Emulation.setTouchEmulationEnabled", { enabled: true })` and `Input.dispatchTouchEvent`. CDP touch
   emulation has limits: no real long press or OS text selection, no soft keyboard; test those paths by their
   handlers (timers, `pointerdown`).
-- Run them on slayer (`CHROMIUM_BIN=/home/badlogic/.local/bin/chromium-docker`) in a scratch clone (not the running
-  checkout). Screenshots: `call("Page.captureScreenshot")` at 390×844.
+- Run them with `CHROMIUM_BIN` pointing at a Chromium (e.g. slayer's
+  `CHROMIUM_BIN=/home/badlogic/.local/bin/chromium-docker`) in a scratch clone (not the running checkout).
+  Screenshots: `call("Page.captureScreenshot")` at 390×844.
 - Before reporting: `npm run check` in `apps/p2` (tsc clean, Biome 0 diagnostics).

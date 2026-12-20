@@ -118,6 +118,12 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	"try your request again",
 	"please retry your request",
 
+	// DeepSeek thinking mode: an upstream behind a gateway that cannot recover the history's
+	// reasoning rejects the request, while the gateway's other upstreams accept the same
+	// history, so the next attempt usually succeeds. The chat, Responses and Anthropic
+	// wordings all occur; a thinking-budget 400 does not match and stays non-retryable.
+	"in the thinking mode must be passed back",
+
 	// gRPC based providers (e.g. NVIDIA NIM)
 	"ResourceExhausted",
 
@@ -126,6 +132,18 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	"subscription_sharing_usage_unavailable",
 	"subscription_sharing_user_unavailable",
 ]);
+
+/** 只在支持显式关闭思考的协议上降级；其他协议的回传错误仍按普通重试处理。 */
+export function shouldRetryWithoutThinking(message: AssistantMessage): boolean {
+	return (
+		message.stopReason === "error" &&
+		message.api === "anthropic-messages" &&
+		/(?:^|\/)deepseek-[^/]+$/i.test(message.model) &&
+		message.errorMessage !== undefined &&
+		/^400\b/.test(message.errorMessage) &&
+		/\bcontent\[\]\.thinking`? in the thinking mode must be passed back to the API\b/i.test(message.errorMessage)
+	);
+}
 
 /**
  * Retry policy: bounded attempts with exponential backoff (`baseDelayMs * 2^(attempt-1)`).

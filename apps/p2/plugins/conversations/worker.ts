@@ -6,10 +6,12 @@ import {
 	type EntryId,
 	type EntryRecord,
 	LiveDoc,
+	type RunFailure,
 	section,
 } from "@earendil-works/pi-durable";
 import { bool, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import {
+	type AcceptsTable,
 	defineFacet,
 	expectVariant,
 	forbidden,
@@ -131,6 +133,17 @@ const conversationsExtension = (worker: () => WorkerParts) => {
 	});
 };
 
+/** What a v3 peer reads of `answer`: before the run failure existed. */
+const PEER_CONVERSATION_ACCEPTS: AcceptsTable<typeof PeerConversation> = {
+	3: {
+		methods: {
+			answer: {
+				result: ({ failure: _failure, ...answer }) => answer,
+			},
+		},
+	},
+};
+
 export default defineFacet((host) => {
 	host.serve(ConversationTools, (_params, self) => {
 		const extension = conversationsExtension(workerOf(self));
@@ -138,118 +151,132 @@ export default defineFacet((host) => {
 		return {};
 	});
 
-	host.serve(PeerConversation, (_params, principal, self) => {
-		if (principal.kind !== "server") throw forbidden("server broker only");
-		const harness = harnessOf(self);
-		const worker = workerOf(self);
-		const gates = self.registry(InputGates);
-		const status = self.get(StatusReport, {});
-		return {
-			variant: "broker",
-			members: {
-				send: ({ source, title, requestId, message, followUp, origin }, ctx) =>
-					worker().liveness.call(async () => {
-						for (const gate of gates.value.values()) await gate(ctx);
-						const durable = harness().durable;
-						const main = await durable.conversation(await mainConversation(durable, ctx), ctx);
-						if (!main) throw new Error("No main conversation");
-						const sent = await main.submit(
-							{
-								type: "input",
-								content: [
-									{ type: "text", text: senderText({ kind: "session", id: source, title }) },
-									{ type: "text", text: message },
-								],
-								entry: {
-									kind: PEER_MESSAGE_ENTRY,
-									data: {
-										from: { id: source, title },
-										text: message,
-										...(origin ? { origin } : {}),
-									} satisfies PeerMessage,
+	host.serve(
+		PeerConversation,
+		(_params, principal, self) => {
+			if (principal.kind !== "server") throw forbidden("server broker only");
+			const harness = harnessOf(self);
+			const worker = workerOf(self);
+			const gates = self.registry(InputGates);
+			const status = self.get(StatusReport, {});
+			return {
+				variant: "broker",
+				members: {
+					send: ({ source, title, requestId, message, followUp, origin }, ctx) =>
+						worker().liveness.call(async () => {
+							for (const gate of gates.value.values()) await gate(ctx);
+							const durable = harness().durable;
+							const main = await durable.conversation(await mainConversation(durable, ctx), ctx);
+							if (!main) throw new Error("No main conversation");
+							const sent = await main.submit(
+								{
+									type: "input",
+									content: [
+										{ type: "text", text: senderText({ kind: "session", id: source, title }) },
+										{ type: "text", text: message },
+									],
+									entry: {
+										kind: PEER_MESSAGE_ENTRY,
+										data: {
+											from: { id: source, title },
+											text: message,
+											...(origin ? { origin } : {}),
+										} satisfies PeerMessage,
+									},
+									requestId: `conversation:${source}:${requestId}`,
+									whenBusy: followUp ? "followUp" : "steer",
 								},
-								requestId: `conversation:${source}:${requestId}`,
-								whenBusy: followUp ? "followUp" : "steer",
-							},
-							ctx,
-						);
-						// The recipient's working dot is current when the sender's tool answers.
-						await status.push(ctx);
-						return { submissionId: sent.id };
-					}),
-				answer: ({ after }, ctx) =>
-					worker().liveness.call(async () => {
-						const durable = harness().durable;
-						const main = await durable.conversation(await mainConversation(durable, ctx), ctx);
-						if (!main) throw new Error("No main conversation");
-						let cursor: Cursor | undefined;
-						/** The answer chosen so far: the newest without `after`, the first newer than it with one. */
-						let chosen: { text: string; entryId: number; truncated: boolean } | undefined;
-						/** The highest entry id the forward scan read: a cursor to advance past an answerless cap. */
-						let lastScanned: number | undefined;
-						let limited = false;
-						if (after === undefined) {
-							// Newest first: the latest completed answer.
-							for (let scanned = 0; scanned < 2000; ) {
-								const page = await main.entries({}, 100, cursor, ctx);
-								for (const entry of page.items) {
-									scanned++;
-									const text = completedText(entry);
-									if (text === undefined) continue;
-									chosen = { text: text.slice(0, 65536), entryId: entry.id, truncated: text.length > 65536 };
-									break;
+								ctx,
+							);
+							// The recipient's working dot is current when the sender's tool answers.
+							await status.push(ctx);
+							return { submissionId: sent.id };
+						}),
+					answer: ({ after }, ctx) =>
+						worker().liveness.call(async () => {
+							const durable = harness().durable;
+							const main = await durable.conversation(await mainConversation(durable, ctx), ctx);
+							if (!main) throw new Error("No main conversation");
+							let cursor: Cursor | undefined;
+							/** The answer chosen so far: the newest without `after`, the first newer than it with one. */
+							let chosen: { text: string; entryId: number; truncated: boolean } | undefined;
+							/** The highest entry id the forward scan read: a cursor to advance past an answerless cap. */
+							let lastScanned: number | undefined;
+							let limited = false;
+							if (after === undefined) {
+								// Newest first: the latest completed answer.
+								for (let scanned = 0; scanned < 2000; ) {
+									const page = await main.entries({}, 100, cursor, ctx);
+									for (const entry of page.items) {
+										scanned++;
+										const text = completedText(entry);
+										if (text === undefined) continue;
+										chosen = {
+											text: text.slice(0, 65536),
+											entryId: entry.id,
+											truncated: text.length > 65536,
+										};
+										break;
+									}
+									if (chosen !== undefined || !page.next) break;
+									cursor = page.next;
+									limited = scanned >= 2000;
 								}
-								if (chosen !== undefined || !page.next) break;
-								cursor = page.next;
-								limited = scanned >= 2000;
-							}
-						} else {
-							// Forward from the cursor: the oldest completed answer after it, so a watcher drains in order.
-							let scanned = 0;
-							for (; scanned < 2000 && chosen === undefined; ) {
-								const page = await main.entries(
-									{ minEntryId: (after + 1) as EntryId, order: "ascending" },
-									100,
-									cursor,
-									ctx,
-								);
-								for (const entry of page.items) {
-									scanned++;
-									lastScanned = entry.id;
-									const text = completedText(entry);
-									if (text === undefined) continue;
-									chosen = { text: text.slice(0, 65536), entryId: entry.id, truncated: text.length > 65536 };
-									break;
+							} else {
+								// Forward from the cursor: the oldest completed answer after it, so a watcher drains in order.
+								let scanned = 0;
+								for (; scanned < 2000 && chosen === undefined; ) {
+									const page = await main.entries(
+										{ minEntryId: (after + 1) as EntryId, order: "ascending" },
+										100,
+										cursor,
+										ctx,
+									);
+									for (const entry of page.items) {
+										scanned++;
+										lastScanned = entry.id;
+										const text = completedText(entry);
+										if (text === undefined) continue;
+										chosen = {
+											text: text.slice(0, 65536),
+											entryId: entry.id,
+											truncated: text.length > 65536,
+										};
+										break;
+									}
+									if (chosen !== undefined || !page.next) break;
+									cursor = page.next;
 								}
-								if (chosen !== undefined || !page.next) break;
-								cursor = page.next;
+								// A stretch longer than the cap would otherwise be rescanned forever: name its last entry so the
+								// caller can advance its cursor past it.
+								limited = chosen === undefined && scanned >= 2000;
 							}
-							// A stretch longer than the cap would otherwise be rescanned forever: name its last entry so the
-							// caller can advance its cursor past it.
-							limited = chosen === undefined && scanned >= 2000;
-						}
-						const busy = (await durable.snapshot(LiveDoc, main.id, ctx))?.run !== undefined;
-						const entryId = chosen?.entryId ?? (limited ? lastScanned : undefined);
-						return {
-							...(chosen === undefined ? {} : { text: chosen.text }),
-							...(entryId === undefined ? {} : { entryId }),
-							busy,
-							truncated: chosen?.truncated ?? false,
-							limited,
-						};
-					}),
-				stop: (ctx) =>
-					worker().liveness.call(async () => {
-						const durable = harness().durable;
-						const main = await mainConversation(durable, ctx);
-						const stopped = (await durable.snapshot(LiveDoc, main, ctx))?.run !== undefined;
-						// As Stop in the chat: queued inputs are withdrawn (their text goes to nobody here), then the run ends.
-						await (await ctx.get(Conversation, { conversation: main })).stop(ctx);
-						return { stopped };
-					}),
-			},
-		};
-	});
+							const live = await durable.snapshot(LiveDoc, main.id, ctx);
+							const failure = peerRunFailure(live?.runFailure);
+							const entryId = chosen?.entryId ?? (limited ? lastScanned : undefined);
+							return {
+								...(chosen === undefined ? {} : { text: chosen.text }),
+								...(entryId === undefined ? {} : { entryId }),
+								busy: live?.run !== undefined,
+								truncated: chosen?.truncated ?? false,
+								limited,
+								...(failure === undefined ? {} : { failure }),
+							};
+						}),
+					stop: (ctx) =>
+						worker().liveness.call(async () => {
+							const durable = harness().durable;
+							const main = await mainConversation(durable, ctx);
+							const stopped = (await durable.snapshot(LiveDoc, main, ctx))?.run !== undefined;
+							// As Stop in the chat: queued inputs are withdrawn (their text goes to nobody here), then the run ends.
+							await (await ctx.get(Conversation, { conversation: main })).stop(ctx);
+							return { stopped };
+						}),
+				},
+			};
+		},
+		{ accepts: PEER_CONVERSATION_ACCEPTS },
+	);
 });
 
 /** The broker's query for the tool's arguments, or why they do not make one. */
@@ -316,4 +343,16 @@ function completedText(entry: EntryRecord): string | undefined {
 	if (message?.stopReason !== "stop") return undefined;
 	const value = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 	return value.trim() ? value : undefined;
+}
+
+/**
+ * The run failure a remote watcher hears of: a run that ended failed without an answer, except a Stop or a reset.
+ * `text` is the failure's detail when present, else its reason.
+ */
+export function peerRunFailure(
+	failure: RunFailure | undefined,
+): { readonly reason: string; readonly text: string; readonly taskId: number } | undefined {
+	if (failure === undefined || failure.reason === "aborted" || failure.reason === "reset") return undefined;
+	const detail = typeof failure.detail === "string" ? failure.detail.trim() : "";
+	return { reason: failure.reason, text: detail === "" ? failure.reason : detail, taskId: failure.taskId };
 }

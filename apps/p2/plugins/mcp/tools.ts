@@ -20,7 +20,7 @@ import {
 	toLlmContent,
 } from "@earendil-works/pi-mcp";
 import type { Context } from "@p2/app/v1";
-import type { P2Tool } from "@p2/app/v1/worker";
+import type { McpServerOf, P2Tool } from "@p2/app/v1/worker";
 import { type Instance, MCP_EXTENSION, type McpTool, signInLink } from "./contract.ts";
 
 /** One tool of one server. */
@@ -42,6 +42,8 @@ export type McpOffer = {
 	readonly signIn: readonly string[];
 	readonly tools: readonly ServerTool[];
 	readonly reach: McpReach;
+	/** The servers a project's `.pi/mcp.json` brought (never filtered by a member's grants). */
+	readonly projectServers?: readonly string[];
 };
 
 /** A call of `server`'s `tool` for conversation `conversationId` (its documents read through `read`). */
@@ -79,31 +81,90 @@ export function signInNames(instances: readonly Instance[]): string[] {
 }
 
 /**
+ * What a member's grants are read from: a prompt request's input or a tool call's API. Both carry the conversation and
+ * its committed-document reader.
+ */
+export type MemberGrantRead = { readonly conversationId: ConversationId; readonly read: DocumentReader };
+
+/**
  * The Durable extension offering `offer`'s tools, each calling through `call`, and the `mcp_servers` section. As in pi
  * (and Codex), every tool whose name sanitizes to one another tool's also gets pi's hash suffix, so no tool's name
  * depends on the order of the list and a new tool renames only those it collides with.
  */
-export function createMcpExtension({ servers, signIn, tools, reach }: McpOffer, call: McpCall): Extension<P2Tool> {
+export function createMcpExtension(
+	{ servers, signIn, tools, reach, projectServers }: McpOffer,
+	call: McpCall,
+	memberMcp?: (input: MemberGrantRead, context: Context) => Promise<readonly string[] | undefined>,
+): Extension<P2Tool> {
+	const names = mcpToolNames(tools);
+	const listing = serversSection(servers, signIn, reach);
+	const project = new Set(projectServers ?? []);
+	// A team member sees the owner servers it is granted; project servers of its location are never filtered.
+	const granted = async (input: MemberGrantRead, context: Context): Promise<ReadonlySet<string> | undefined> => {
+		const allowed = await memberMcp?.(input, context);
+		return allowed === undefined ? undefined : new Set(allowed);
+	};
+	return defineExtension<P2Tool>({
+		name: MCP_EXTENSION,
+		tools: tools.map((entry) => {
+			const name = names.get(toolKey(entry.server, entry.tool.name));
+			if (name === undefined) throw new Error(`No name for MCP tool ${entry.server}/${entry.tool.name}`);
+			const source = project.has(entry.server) ? "project" : "owner";
+			return toolRegistration(name, entry, reach, call, { server: entry.server, source }, granted);
+		}),
+		sections:
+			listing === undefined
+				? []
+				: [
+						section(MCP_SERVERS_SECTION, async (input, context) => {
+							const allowed = await granted(input, context);
+							if (allowed === undefined) return listing;
+							const kept = servers.filter((server) => project.has(server) || allowed.has(server));
+							const waiting = signIn.filter((server) => project.has(server) || allowed.has(server));
+							return serversSection(kept, waiting, reach);
+						}),
+					],
+	});
+}
+
+/** The key a `ServerTool`'s name is looked up by, as `mcpToolNames` makes it. */
+const toolKey = (server: string, tool: string): string => JSON.stringify([server, tool]);
+
+/**
+ * The name each tool is registered under, with pi's collision hash suffixes (a name two tools sanitize to, or one too
+ * long, gets one), by `server`/`tool` as `toolKey` makes it: the extension's registration and `McpTools`'s lookup (a
+ * member's server grant) must agree, so both come from here.
+ */
+export function mcpToolNames(tools: readonly ServerTool[]): Map<string, string> {
 	const plain = new Map<string, number>();
 	for (const { server, tool } of tools) {
 		const name = createMcpToolName(server, tool.name);
 		plain.set(name, (plain.get(name) ?? 0) + 1);
 	}
 	const assigned = new Set<string>();
-	const listing = serversSection(servers, signIn, reach);
-	return defineExtension<P2Tool>({
-		name: MCP_EXTENSION,
-		tools: tools.map((entry) => {
-			const name = createMcpToolName(
-				entry.server,
-				entry.tool.name,
-				(candidate) => (plain.get(candidate) ?? 0) > 1 || assigned.has(candidate),
-			);
-			assigned.add(name);
-			return toolRegistration(name, entry, reach, call);
-		}),
-		sections: listing === undefined ? [] : [section(MCP_SERVERS_SECTION, () => listing)],
-	});
+	const names = new Map<string, string>();
+	for (const entry of tools) {
+		const name = createMcpToolName(
+			entry.server,
+			entry.tool.name,
+			(candidate) => (plain.get(candidate) ?? 0) > 1 || assigned.has(candidate),
+		);
+		assigned.add(name);
+		names.set(toolKey(entry.server, entry.tool.name), name);
+	}
+	return names;
+}
+
+/** The names `server`'s tools are registered under: `mcpToolNames` for the entries of one server (a member's grant). */
+export function mcpToolNamesOf(server: string, tools: readonly ServerTool[]): Set<string> {
+	const names = mcpToolNames(tools);
+	const kept = new Set<string>();
+	for (const entry of tools) {
+		if (entry.server !== server) continue;
+		const name = names.get(toolKey(entry.server, entry.tool.name));
+		if (name !== undefined) kept.add(name);
+	}
+	return kept;
 }
 
 /** The section listing the servers whose tools are not declared to the model, as pi's. */
@@ -143,8 +204,17 @@ function serversSection(servers: readonly string[], signIn: readonly string[], r
  * One MCP tool as a Durable tool (not replay-safe: an interrupted call is not repeated). Deferred either way, so the
  * `codemode` section leaves it out; for `codemode` only other tools (scripts) may call it, so `tool_search` never
  * offers it to the model either. Only turns the owner started may call it: the owner's accounts are behind the servers.
+ * A member's owner-server grant is checked here too: the tool set already excludes ungranted servers, and a call that
+ * arrives anyway (a rewritten tool array, a stale script) is refused.
  */
-function toolRegistration(name: string, { server, tool }: ServerTool, reach: McpReach, call: McpCall): P2Tool {
+function toolRegistration(
+	name: string,
+	{ server, tool }: ServerTool,
+	reach: McpReach,
+	call: McpCall,
+	mcp: McpServerOf,
+	granted: (input: MemberGrantRead, context: Context) => Promise<ReadonlySet<string> | undefined>,
+): P2Tool {
 	const title = tool.title ?? tool.annotations?.title;
 	return {
 		name,
@@ -152,9 +222,19 @@ function toolRegistration(name: string, { server, tool }: ServerTool, reach: Mcp
 		parameters: normalizeMcpInputSchema(tool.inputSchema),
 		deferred: true,
 		origin: "owner",
+		mcp,
 		...(reach === "codemode" ? { callers: ["tools" as const] } : {}),
 		...(tool.outputSchema === undefined ? {} : { structuredOutputSchema: tool.outputSchema }),
 		async execute(args, api, context) {
+			if (mcp.source === "owner") {
+				const allowed = await granted({ read: api, conversationId: api.conversationId }, context);
+				if (allowed !== undefined && !allowed.has(server))
+					return {
+						output: [{ type: "text", text: `MCP server ${server} is not granted to this member` }],
+						isError: true,
+						details: { server, tool: tool.name },
+					};
+			}
 			// Durable checked `args` against `parameters`, an object schema; its type cannot follow a runtime schema.
 			const result = await call(
 				{

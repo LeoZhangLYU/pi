@@ -63,6 +63,8 @@ describe("prompt resources (fake provider)", () => {
 		assert.match(prompt["agents-md"] ?? "", /Global rule: be brief\.[\s\S]*Project rule: use tabs\./);
 		assert.match(prompt.skills ?? "", /<name>deploy<\/name><description>Deploys the app\.<\/description>/);
 		assert.match(prompt.preamble ?? "", /coding assistant/);
+		// Only the WeChat bot session's main agent is told its answers go to the owner's WeChat.
+		assert.equal(prompt["wechat-bot"], undefined);
 	});
 
 	it("applies edits without restarting the worker", async () => {

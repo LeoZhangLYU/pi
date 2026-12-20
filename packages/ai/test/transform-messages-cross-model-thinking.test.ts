@@ -97,3 +97,95 @@ describe("thinking from other models", () => {
 		]);
 	});
 });
+
+describe("keepForeignThinking", () => {
+	const thinking = (text: string, signature?: string, redacted?: boolean) => ({
+		type: "thinking" as const,
+		thinking: text,
+		...(signature === undefined ? {} : { thinkingSignature: signature }),
+		...(redacted === undefined ? {} : { redacted }),
+	});
+
+	it("keeps foreign thinking without its signature as a new block", () => {
+		const foreign = assistant("zai-org/GLM-5.3", [
+			thinking("ECONNRESET from a proxy", "reasoning_content"),
+			{ type: "text", text: "Checking." },
+			{
+				type: "toolCall",
+				id: "call_1",
+				name: "bash",
+				arguments: { command: "curl -v" },
+				thoughtSignature: "opaque",
+			},
+		]);
+		const frozen = Object.freeze({
+			...foreign,
+			content: Object.freeze([...foreign.content]) as AssistantMessage["content"],
+		});
+		const messages: Message[] = [
+			{ role: "user", content: "Why?", timestamp: Date.now() },
+			frozen as AssistantMessage,
+			{
+				role: "toolResult",
+				toolCallId: "call_1",
+				toolName: "bash",
+				content: [{ type: "text", text: "TLSv1.2" }],
+				isError: false,
+				timestamp: Date.now(),
+			},
+		];
+
+		const result = transformMessages(messages, kimi, undefined, { keepForeignThinking: true });
+		const assistantMsg = result.find((m) => m.role === "assistant") as AssistantMessage;
+
+		expect(assistantMsg.content).toEqual([
+			{ type: "thinking", thinking: "ECONNRESET from a proxy" },
+			{ type: "text", text: "Checking." },
+			{ type: "toolCall", id: "call_1", name: "bash", arguments: { command: "curl -v" } },
+		]);
+		// The original stays untouched (messages can be frozen).
+		expect(frozen.content[0]).toMatchObject({ thinkingSignature: "reasoning_content" });
+	});
+
+	it("drops redacted thinking even when foreign thinking is kept", () => {
+		const messages: Message[] = [
+			{ role: "user", content: "hi", timestamp: Date.now() },
+			assistant("zai-org/GLM-5.3", [thinking("", "encrypted-payload", true), thinking("visible", "sig")]),
+		];
+
+		const result = transformMessages(messages, kimi, undefined, { keepForeignThinking: true });
+		const assistantMsg = result.find((m) => m.role === "assistant") as AssistantMessage;
+
+		expect(assistantMsg.content).toEqual([{ type: "thinking", thinking: "visible" }]);
+	});
+
+	it("drops foreign thinking with empty text even when kept", () => {
+		const messages: Message[] = [
+			{ role: "user", content: "hi", timestamp: Date.now() },
+			assistant("zai-org/GLM-5.3", [thinking("  ", "sig"), { type: "text", text: "b" }]),
+		];
+
+		const result = transformMessages(messages, kimi, undefined, { keepForeignThinking: true });
+		const assistantMsg = result.find((m) => m.role === "assistant") as AssistantMessage;
+
+		expect(assistantMsg.content).toEqual([{ type: "text", text: "b" }]);
+	});
+
+	it("keeps same-model thinking with signatures unchanged", () => {
+		const messages: Message[] = [
+			{ role: "user", content: "1", timestamp: Date.now() },
+			{
+				...assistant("moonshotai/Kimi-K3", [thinking("kimi", "sig"), { type: "text", text: "a" }]),
+				stopReason: "stop",
+			},
+		];
+
+		const result = transformMessages(messages, kimi, undefined, { keepForeignThinking: true });
+		const assistantMsg = result.find((m) => m.role === "assistant") as AssistantMessage;
+
+		expect(assistantMsg.content).toEqual([
+			{ type: "thinking", thinking: "kimi", thinkingSignature: "sig" },
+			{ type: "text", text: "a" },
+		]);
+	});
+});

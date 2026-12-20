@@ -232,6 +232,10 @@ function shouldUseServerSideFallbackBeta(model: Model<"anthropic-messages">): bo
 
 function getAnthropicCompat(model: Model<"anthropic-messages">) {
 	const isOpenRouter = model.provider === "openrouter" || model.baseUrl.includes("openrouter.ai");
+	const isOfficialEndpoint = isOfficialAnthropicEndpoint(model.baseUrl);
+	// Replaying thinking without its signature only works where signatures are ignored; Anthropic itself
+	// validates them, so the official endpoint refuses it even when set explicitly.
+	const allowCrossModelThinkingReplay = model.compat?.allowCrossModelThinkingReplay === true && !isOfficialEndpoint;
 	return {
 		supportsEagerToolInputStreaming: model.compat?.supportsEagerToolInputStreaming ?? true,
 		supportsLongCacheRetention: model.compat?.supportsLongCacheRetention ?? true,
@@ -239,7 +243,10 @@ function getAnthropicCompat(model: Model<"anthropic-messages">) {
 		sessionAffinityFormat: model.compat?.sessionAffinityFormat ?? (isOpenRouter ? "openrouter" : undefined),
 		supportsCacheControlOnTools: model.compat?.supportsCacheControlOnTools ?? true,
 		supportsTemperature: model.compat?.supportsTemperature ?? true,
-		allowEmptySignature: model.compat?.allowEmptySignature ?? false,
+		allowCrossModelThinkingReplay,
+		// One combined predicate: replaying unsigned thinking implies emitting empty signatures, and every use
+		// (request building and thread-prefix recording) must agree for the thread hash to stay stable.
+		allowEmptySignature: (model.compat?.allowEmptySignature ?? false) || allowCrossModelThinkingReplay,
 		supportsStrictTools: model.compat?.supportsStrictTools ?? false,
 		supportsMidConvoSystemMessages: model.compat?.supportsMidConvoSystemMessages ?? false,
 		supportsMidConvoToolChanges: model.compat?.supportsMidConvoToolChanges ?? false,
@@ -250,6 +257,15 @@ function getAnthropicCompat(model: Model<"anthropic-messages">) {
 			model.compat?.supportsMessageThreads ??
 			(model.provider === "anthropic" && model.baseUrl.includes("api.anthropic.com")),
 	};
+}
+
+/** Whether `baseUrl` addresses Anthropic's own API by its parsed hostname, independent of the provider id. */
+function isOfficialAnthropicEndpoint(baseUrl: string): boolean {
+	try {
+		return new URL(baseUrl).hostname === "api.anthropic.com";
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -450,7 +466,7 @@ function recordThreadReply(
 	params: MessageCreateParamsStreaming,
 	output: AssistantMessage,
 	isOAuth: boolean,
-	allowEmptySignature: boolean,
+	compat: ReturnType<typeof getAnthropicCompat>,
 ): void {
 	// `responseModel` is set only when a fallback model answered; the server does not store those
 	// replies, so they cannot be continued.
@@ -458,10 +474,12 @@ function recordThreadReply(
 	// Convert the reply like the next request will, keeping only the assistant message
 	// (transformMessages adds placeholder results for trailing tool calls).
 	const reply = convertMessages(
-		transformMessages([output], model, normalizeToolCallId),
+		transformMessages([output], model, normalizeToolCallId, {
+			keepForeignThinking: compat.allowCrossModelThinkingReplay,
+		}),
 		isOAuth,
 		undefined,
-		allowEmptySignature,
+		compat.allowEmptySignature,
 	).messages.filter((message) => message.role === "assistant");
 	const prefix = [...params.messages, ...reply];
 	setThreadState(thread.sessionId, {
@@ -1150,7 +1168,7 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 			if (output.stopReason === "aborted" || output.stopReason === "error") {
 				throw new Error(output.errorMessage || "An unknown error occurred");
 			}
-			if (thread) recordThreadReply(model, thread, params, output, isOAuth, compat.allowEmptySignature);
+			if (thread) recordThreadReply(model, thread, params, output, isOAuth, compat);
 			if (inputTransformations && inputTransformations.length > 0) {
 				appendAssistantMessageDiagnostic(output, {
 					type: "anthropic_input_transformations",
@@ -1433,7 +1451,9 @@ function buildParams(
 	const compat = getAnthropicCompat(model);
 	const initialSystemMessage = getInitialSystemMessage(context.messages);
 	const initialSystemText = initialSystemMessage ? getSystemMessageText(initialSystemMessage) : "";
-	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId);
+	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId, {
+		keepForeignThinking: compat.allowCrossModelThinkingReplay,
+	});
 	const conversationMessages = initialSystemMessage ? transformedMessages.slice(1) : transformedMessages;
 	// Native tool changes keep the request-level tool list fixed and define every later tool
 	// by value in a `tool_addition` block, which also expresses same-name redefinitions.

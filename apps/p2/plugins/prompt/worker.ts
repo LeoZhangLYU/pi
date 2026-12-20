@@ -7,6 +7,7 @@ import {
 	type DocumentReader,
 	defineExtension,
 	type PromptInput,
+	ROOT_CONVERSATION_ID,
 	section,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -33,16 +34,20 @@ import {
 	Extensions,
 	harnessOf,
 	InputGates,
+	isTopLevel,
 	type Location,
 	type SessionLocation,
+	SkillCatalogue,
 	sameLocation,
 	sessionLock,
 	workerOf,
 } from "@p2/app/v1/worker";
-import type { LoadedPrompt } from "./context-files.ts";
+import { isOneShot, memberOf, Subagents } from "../subagents/contract.worker.ts";
+import { WECHAT_SESSION_ID } from "../wechat/contract.ts";
+import { type LoadedPrompt, renderSkills } from "./context-files.ts";
 import { PromptResources, type SkillInfo, type TemplateInfo } from "./contract.ts";
 import { envFiles, promptObserver } from "./environment.ts";
-import { expandPrompt } from "./templates.ts";
+import { expandPrompt, type SkillFile } from "./templates.ts";
 
 /**
  * What the agent should know about the app it runs in, and where its private data lives (Pi Mobile's app guide,
@@ -78,6 +83,7 @@ type PromptLoads = {
 /** Where conversations find their prompt resources: the session's (following its moves) or their own location's. */
 type PromptFiles = {
 	readonly session: MovingPromptLoads;
+	at: (location: Location) => PromptLoads;
 	of: (id: ConversationId, context: Context, read?: DocumentReader) => Promise<PromptLoads>;
 };
 
@@ -225,6 +231,24 @@ function listedOf(loaded: LoadedPrompt): { templates: TemplateInfo[]; skills: Sk
 	};
 }
 
+/**
+ * The skills of `loaded` whose names `granted` lists: what a team member may use (its section and `/skill:`). A locked
+ * session's view (`project`) already has only the project's skills; the grant narrows that further, never widens it.
+ */
+const grantedSkills = (loaded: { skillFiles: SkillFile[] }, granted: ReadonlySet<string>): SkillFile[] =>
+	loaded.skillFiles.filter((skill) => granted.has(skill.name));
+
+/**
+ * What the WeChat bot session's main agent must know about the channel: the bot forwards every answer it writes with
+ * text to the owner's WeChat, so a turn that only processes team messages has to end without text.
+ */
+const WECHAT_BOT_GUIDE = [
+	"This conversation is the owner's WeChat: the bot sends every non-empty answer you write here to the owner's WeChat automatically.",
+	"- Answer with no text when a turn has nothing the owner needs (a team message you are just processing): an empty answer is not sent. Never write acknowledgements, receipts, or notes about duplicate deliveries.",
+	"- Write a result for the owner once, as the final answer of that work; do not repeat it in later answers.",
+	"- After you hand work to a member, end the turn with no text: its answer arrives as a message and starts a new turn. Do not sleep or wait inside a run, and do not poll with subagent answer unless no report arrived.",
+].join("\n");
+
 export default defineFacet((host) => {
 	serveNative(host, PromptFilesNative);
 	host.serve(Prompt, (_params, self) => {
@@ -241,7 +265,10 @@ export default defineFacet((host) => {
 					session,
 					of: async (id, context, read) => {
 						const at = await environments.locate(id, context, read);
-						if (sameLocation(at, environments.session)) return session;
+						return sameLocation(at, environments.session) ? session : files.at(at);
+					},
+					// 固定目录的订阅不能复用会随主会话迁移的观察器，即使当前路径相同。
+					at: (at) => {
 						const key = JSON.stringify([at.env, at.cwd]);
 						let loads = own.get(key);
 						if (!loads) {
@@ -287,6 +314,7 @@ export default defineFacet((host) => {
 			get session() {
 				return filesResource.value.files.session;
 			},
+			at: (location) => filesResource.value.files.at(location),
 			of: (id, context, read) => filesResource.value.files.of(id, context, read),
 		});
 		/**
@@ -305,6 +333,25 @@ export default defineFacet((host) => {
 			const lock = await sessionLock(input.read, context);
 			return lock && !lock.instructions ? (current.project ?? current) : current;
 		};
+		/**
+		 * The skills a team member may use (`Subagents` grants): by name. `undefined` for a conversation that is no team
+		 * member (the main agent, `/tree` branches, one-shot agents): it sees every skill.
+		 */
+		const memberSkills = async (input: PromptInput, context: Context): Promise<ReadonlySet<string> | undefined> => {
+			const registry = await input.read.snapshot(Subagents, ROOT_CONVERSATION_ID, context);
+			if (!registry || isOneShot(registry, input.conversationId)) return undefined;
+			const member = memberOf(registry, input.conversationId);
+			return member === undefined ? undefined : new Set(member[1].skills ?? []);
+		};
+		/**
+		 * What the conversation's prompt shows: a locked session gets the global instructions only when picked; a team
+		 * member only the skills it is granted, within what the lock leaves.
+		 */
+		const shownSkills = async (input: PromptInput, context: Context): Promise<string> => {
+			const current = await visible(input, context);
+			const granted = await memberSkills(input, context);
+			return granted === undefined ? current.skills : renderSkills(grantedSkills(current, granted));
+		};
 		// Sections are rendered for every generation, for the conversation's location: they read its latest load.
 		const extension = defineExtension({
 			name: "p2-prompt",
@@ -316,31 +363,53 @@ export default defineFacet((host) => {
 						(await harness().environments.locate(input.conversationId, context, input.read)).env,
 					),
 				),
+				section("wechat-bot", async (input, context) =>
+					worker().init.values.session.id === WECHAT_SESSION_ID &&
+					(await isTopLevel(input.read, input.conversationId, context))
+						? WECHAT_BOT_GUIDE
+						: undefined,
+				),
 				section("agents-md", async (input, context) => (await visible(input, context)).agents || undefined, {
 					tag: false,
 				}),
-				section("skills", async (input, context) => (await visible(input, context)).skills || undefined, {
+				section("skills", async (input, context) => (await shownSkills(input, context)) || undefined, {
 					tag: false,
 				}),
 			],
 		});
 		self.contribute(Extensions, { [extension.name]: extension });
+		// The skills a session's conversations can be granted, by name: every loaded skill (the `disable-model-invocation`
+		// ones included: `/skill:` invokes those). Nothing loaded yet is unknown, not empty: a remote-location session
+		// loads behind its first turn, and the staff tool skips the check rather than refusing a valid name.
+		self.contribute(SkillCatalogue, {
+			prompt: async (location) => {
+				const files = filesResource.value.files;
+				const loads = location ? files.at(location) : files.session;
+				if (!(location ?? worker().location.value).env) await loads.started();
+				const current = loads.current();
+				return current.fingerprint === "" ? undefined : current.skillFiles.map((skill) => skill.name);
+			},
+		});
 		// A session's first message waits for its instructions (the first load).
 		self.contribute(InputGates, {
 			prompt: () => (worker().location.value.env ? Promise.resolve() : filesResource.value.files.session.started()),
 		});
 		return {
-			// Skill files are read when invoked, through the conversation's environment (local or remote).
+			// Skill files are read when invoked, through the conversation's environment (local or remote); a team member
+			// expands only the skills it is granted (an ungranted name stays as typed, as an unknown one does).
 			expand: async ({ text, conversation }, ctx) => {
 				const loads = await filesResource.value.files.of(conversation as ConversationId, ctx);
 				const current = loads.current();
+				const registry = await harness().durable.snapshot(Subagents, ROOT_CONVERSATION_ID, ctx);
+				const member =
+					registry && !isOneShot(registry, conversation) ? memberOf(registry, conversation) : undefined;
+				const skills =
+					member === undefined ? current.skillFiles : grantedSkills(current, new Set(member[1].skills ?? []));
 				const environment = await loads.env();
 				const paths =
 					environment instanceof RemoteExecutionEnv ? await remotePaths(environment.connection) : nodePath;
 				const files = envFiles(environment, paths);
-				const expanded = await expandPrompt(text, current.templates, current.skillFiles, (skill) =>
-					files.readText(skill.path),
-				);
+				const expanded = await expandPrompt(text, current.templates, skills, (skill) => files.readText(skill.path));
 				return expanded.skill
 					? { text: expanded.text, skill: { name: expanded.skill.name } }
 					: { text: expanded.text };
@@ -353,23 +422,67 @@ export default defineFacet((host) => {
 		if (!canSend(principal, session)) throw forbidden("participants only");
 		const prompt = self.get(Prompt, {});
 		const files = nativeOf(self, PromptFilesNative, "The prompt files");
-		// The loads where the conversation works, followed: each new load (a changed fingerprint) is the next value.
-		const listed = self.follow(async (observer, ctx) => {
-			const loads = await files().of(conversation as ConversationId, ctx);
-			let fingerprint = loads.current().fingerprint;
-			const stop = loads.loads.subscribe(({ prompt: loaded }) => {
-				if (!loaded || loaded.fingerprint === fingerprint) return;
-				fingerprint = loaded.fingerprint;
-				const value = listedOf(loaded);
+		const harness = harnessOf(self);
+		const followed = self.follow(async (observer, ctx) => {
+			const resources = files();
+			const initial = await resources.of(conversation as ConversationId, ctx);
+			const watch =
+				conversation === ROOT_CONVERSATION_ID
+					? undefined
+					: await harness().durable.watchDoc(Subagents, ROOT_CONVERSATION_ID, ctx);
+			const member = watch && memberOf(watch.value, conversation)?.[1];
+			let loads = member ? (member.location ? resources.at(member.location) : resources.session) : initial;
+			let grants = member ? new Set(member.skills ?? []) : undefined;
+			const listed = () => {
+				const loaded = loads.current();
+				return listedOf(grants ? { ...loaded, skillFiles: grantedSkills(loaded, grants) } : loaded);
+			};
+			const publish = () => {
+				const value = listed();
 				observer.advance({ kind: "value", value, ops: [["r", value]], retired: false }, BACKGROUND_CONTEXT);
-			});
-			return { value: listedOf(loads.current()), detach: stop };
+			};
+			const subscribe = (source: PromptLoads) => {
+				let fingerprint = source.current().fingerprint;
+				return source.loads.subscribe(({ prompt }) => {
+					if (!prompt || source !== loads || prompt.fingerprint === fingerprint) return;
+					fingerprint = prompt.fingerprint;
+					publish();
+				});
+			};
+			let stop = subscribe(loads);
+			if (watch && member) {
+				watch.start(async (call) => {
+					if (call.kind !== "value") return;
+					const next = memberOf(call.value, conversation)?.[1];
+					const skills = new Set(next?.skills ?? []);
+					const source = next?.location ? resources.at(next.location) : resources.session;
+					if (source === loads && grants?.size === skills.size && [...skills].every((name) => grants?.has(name)))
+						return;
+					grants = skills;
+					if (source !== loads) {
+						stop();
+						loads = source;
+						stop = subscribe(source);
+					}
+					publish();
+				});
+				void watch.closed.then((end) => {
+					if (end.kind === "failed" || end.kind === "listener_error") observer.end(end);
+				});
+			} else if (watch) void watch.stop();
+			return {
+				value: listed(),
+				detach: () => {
+					stop();
+					void watch?.stop();
+				},
+			};
 		});
 		return {
 			variant: "participant",
 			members: {
-				templates: deriveTyped(self, [listed], ([value]) => value.templates),
-				skills: deriveTyped(self, [listed], ([value]) => value.skills),
+				templates: deriveTyped(self, [followed], ([value]) => value.templates),
+				skills: deriveTyped(self, [followed], ([value]) => value.skills),
 				expand: ({ text }, ctx) => prompt.expand({ text, conversation }, ctx),
 			},
 		};

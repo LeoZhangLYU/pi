@@ -1011,8 +1011,15 @@ export interface GenerationHooks {
 	): HookResult<{ readonly payload: unknown }>;
 	/** Every terminal provider message, before classification. */
 	afterResponse(message: AssistantMessage, api: HookApi, context: Context): void | Promise<void>;
-	/** A final answer; the first `continue` appends a user message and continues the run. */
-	onYield(answer: AssistantMessage, api: HookApi, context: Context): HookResult<{ readonly continue: UserInput }>;
+	/**
+	 * 首个决定生效。continue 追加用户输入；finalize 只用本轮上下文和临时指令请求一次纯文本结果，
+	 * 不执行工具、不再触发 onYield，也不把临时指令当作新的用户输入。
+	 */
+	onYield(
+		answer: AssistantMessage,
+		api: HookApi,
+		context: Context,
+	): HookResult<{ readonly continue: UserInput } | { readonly finalize: string }>;
 	/** After every tool of the round is terminal; `results` are the round's result entries in call order. */
 	afterTools(assistant: EntryId, results: readonly EntryId[], api: HookApi, context: Context): void | Promise<void>;
 	/**

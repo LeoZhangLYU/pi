@@ -19,6 +19,8 @@ export type SkillFile = {
 	/** The `SKILL.md` path in the session's environment; its directory is the base for relative references. */
 	path: string;
 	baseDir: string;
+	/** `disable-model-invocation`: left out of the skills section, still invocable with `/skill:`. */
+	disabled: boolean;
 };
 
 const normalizeNewlines = (value: string): string => value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");

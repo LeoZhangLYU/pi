@@ -11,6 +11,7 @@ import { createWorkers, type WorkerState, type Workers, type WorkersError } from
 import { type Host, Session } from "../runtime/chord.ts";
 import { logWriter, processLogs } from "../runtime/logs.ts";
 import { canView, type P2Principal } from "../runtime/principals.ts";
+import { isWorkerNotice } from "../runtime/report-log.ts";
 import type {
 	HostEvent,
 	RelocationSteps,
@@ -420,7 +421,7 @@ export class SessionWorkers implements SessionWorkerControl {
 				stream === "stdout"
 					? logWriter(source, "stdout")
 					: logWriter(source, "stderr", processLogs, (line) => {
-							if (line.startsWith("p2 worker:") && !line.includes("aborted:")) processLogs.notice(source, line);
+							if (isWorkerNotice(line)) processLogs.notice(source, line);
 						});
 			this.#writers.set(key, writer);
 		}

@@ -13,13 +13,16 @@ export const CUSTOM_PROVIDER_APIS = [
 ] as const;
 
 export type CustomProviderApi = (typeof CUSTOM_PROVIDER_APIS)[number];
-export type CustomProviderModel = { id: string; name?: string };
+export type CustomProviderModel = { id: string; name?: string; reasoning?: boolean };
+/** The provider compat fields the form manages; anything else in models.json stays untouched. */
+export type CustomProviderCompat = { allowEmptySignature?: boolean };
 /** A custom provider as the owner's form edits it; the id is immutable once saved. */
 export type CustomProviderInput = {
 	id: string;
 	name?: string;
 	baseUrl: string;
 	api: string;
+	compat?: CustomProviderCompat;
 	models: CustomProviderModel[];
 };
 /** A custom provider without secrets, for the providers sheet. */
@@ -28,6 +31,7 @@ export type CustomProviderView = {
 	name: string;
 	baseUrl: string;
 	api: string;
+	compat?: CustomProviderCompat;
 	models: CustomProviderModel[];
 };
 
@@ -100,22 +104,40 @@ export function normalizeCustomProvider(input: CustomProviderInput): CustomProvi
 		if (seen.has(modelId)) continue;
 		seen.add(modelId);
 		const modelName = text(entry.name).slice(0, MAX_NAME);
-		models.push({ id: modelId, ...(modelName && modelName !== modelId ? { name: modelName } : {}) });
+		models.push({
+			id: modelId,
+			...(modelName && modelName !== modelId ? { name: modelName } : {}),
+			...(entry.reasoning === undefined ? {} : { reasoning: entry.reasoning }),
+		});
 		if (models.length > MAX_MODELS) throw new Error(`At most ${MAX_MODELS} models per provider`);
 	}
 	if (!models.length) throw new Error("Add at least one model ID");
-	return { id, ...(name ? { name } : {}), baseUrl: httpUrl(input.baseUrl), api, models };
+	// Only the managed compat keys pass: browser input must not reach models.json verbatim. A present (even
+	// empty) compat object marks compat as form-managed, so an unset key clears the stored value on update.
+	const compat: CustomProviderCompat = {};
+	if (input.compat?.allowEmptySignature !== undefined) compat.allowEmptySignature = input.compat.allowEmptySignature;
+	return {
+		id,
+		...(name ? { name } : {}),
+		baseUrl: httpUrl(input.baseUrl),
+		api,
+		...(input.compat === undefined ? {} : { compat }),
+		models,
+	};
 }
 
 function definition(provider: CustomProviderInput): ModelsJsonProvider {
+	const compat = provider.compat && Object.keys(provider.compat).length ? provider.compat : undefined;
 	return {
 		...(provider.name ? { name: provider.name } : {}),
 		baseUrl: provider.baseUrl,
 		api: provider.api,
+		...(compat ? { compat } : {}),
 		models: provider.models.map(
 			(model): ModelsJsonModel => ({
 				id: model.id,
 				...(model.name ? { name: model.name } : {}),
+				...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
 			}),
 		),
 	};
@@ -133,13 +155,34 @@ export function addCustomProvider(
 	doc.providers[provider.id] = definition(provider);
 }
 
-/** The document with a provider's managed fields replaced; its unmanaged fields (headers, compat, …) stay. */
+/**
+ * The document with a provider's managed fields replaced; its unmanaged fields (headers, other compat keys, …)
+ * stay, and each model keeps the fields the form does not edit, matched by ID (a model the form removed is gone).
+ * A form-managed compat (present on the input, even empty) clears the managed compat keys the form left unset.
+ */
 export function updateCustomProvider(doc: ModelsDocument, id: string, provider: CustomProviderInput): void {
 	const current = doc.providers[id];
 	if (!current) throw new Error(`Provider ${id} is not defined in models.json`);
 	if (provider.id !== id) throw new Error("A provider's ID cannot change");
 	const next = { ...current, ...definition(provider) };
 	if (!provider.name) delete next.name;
+	if (provider.compat !== undefined) {
+		const compat: Record<string, unknown> = { ...current.compat };
+		delete compat.allowEmptySignature;
+		if (provider.compat.allowEmptySignature !== undefined)
+			compat.allowEmptySignature = provider.compat.allowEmptySignature;
+		if (Object.keys(compat).length) next.compat = compat as ModelsJsonProvider["compat"];
+		else delete next.compat;
+	}
+	const managed = new Set(provider.models.map((model) => model.id));
+	const kept = new Map(
+		(current.models ?? []).filter((model) => managed.has(model.id)).map((model) => [model.id, model] as const),
+	);
+	next.models = (next.models ?? []).map((model) => {
+		const merged = { ...kept.get(model.id), ...model };
+		if (!model.name) delete merged.name;
+		return merged;
+	});
 	doc.providers[id] = next;
 }
 
@@ -157,9 +200,18 @@ export function customProviderView(id: string, provider: ModelsJsonProvider): Cu
 		(model): CustomProviderModel => ({
 			id: model.id,
 			...(model.name ? { name: model.name } : {}),
+			...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
 		}),
 	);
-	return { id, name: provider.name ?? id, baseUrl: provider.baseUrl, api, models };
+	const allowEmptySignature = (provider.compat as CustomProviderCompat | undefined)?.allowEmptySignature;
+	return {
+		id,
+		name: provider.name ?? id,
+		baseUrl: provider.baseUrl,
+		api,
+		...(allowEmptySignature === undefined ? {} : { compat: { allowEmptySignature } }),
+		models,
+	};
 }
 
 const TIMEOUT_MS = 10_000;

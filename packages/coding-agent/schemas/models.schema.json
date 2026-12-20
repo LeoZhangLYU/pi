@@ -1096,6 +1096,10 @@
           "description": "Whether to replay empty thinking signatures instead of converting thinking to text.",
           "default": false
         },
+        "allowCrossModelThinkingReplay": {
+          "type": "boolean",
+          "description": "Whether to replay thinking blocks written by other models, without their signatures, instead of dropping them. Experimental: only for gateways that ignore thinking signatures. Redacted thinking is always dropped, and this also replays empty signatures. Forced off on api.anthropic.com."
+        },
         "supportsStrictTools": {
           "type": "boolean",
           "description": "Whether the provider supports Anthropic strict tool schemas. Generated Anthropic models enable it explicitly.",

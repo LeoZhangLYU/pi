@@ -219,6 +219,7 @@ const AnthropicMessagesCompatSchema = obj(
 		supportsTemperature: opt(bool()),
 		forceAdaptiveThinking: opt(bool()),
 		allowEmptySignature: opt(bool()),
+		allowCrossModelThinkingReplay: opt(bool()),
 		supportsStrictTools: opt(bool()),
 		supportsMidConvoEffort: opt(bool()),
 		allowedFallbackModels: opt(

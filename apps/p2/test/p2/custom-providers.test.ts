@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT, constant } from "@p2/app/v1";
 import { Server } from "@p2/app/v1/server";
+import { modelsText, parseModels } from "../../plugins/login/model-lines.ts";
 import { openResources, summarize } from "../../plugins/models/config.ts";
 import { CustomProviders } from "../../plugins/models/contract.ts";
 import {
@@ -30,6 +31,37 @@ const input = {
 	models: [{ id: "m1" }, { id: "m2", name: "Model Two" }],
 };
 
+test("removing the alias and reasoning flag clears both but retains unmanaged fields", () => {
+	const models = [{ id: "m1", name: "Alias", reasoning: true, contextWindow: 200000 }];
+	const doc = parseModelsDocument(JSON.stringify({ providers: { relay: { ...input, models } } }));
+	updateCustomProvider(doc, "relay", normalizeCustomProvider({ ...input, models: parseModels("m1") }));
+	assert.deepEqual(doc.providers.relay?.models, [{ id: "m1", reasoning: false, contextWindow: 200000 }]);
+});
+
+test("the model editor preserves pipes, including a literal trailing reasoning marker", () => {
+	const models = [
+		{ id: "relay|fast", name: "A | B", reasoning: true },
+		{ id: "relay|large", name: "A | reasoning", reasoning: false },
+		{ id: "model | reasoning", reasoning: false },
+		{ id: "a=b\\c", name: "literal \\| reasoning", reasoning: true },
+	];
+	assert.deepEqual(parseModels(modelsText(models)), models);
+	assert.deepEqual(parseModels("relay|fast = A | B | reasoning\nrelay|large = A | B"), [
+		models[0],
+		{ id: "relay|large", name: "A | B", reasoning: false },
+	]);
+});
+
+test("rediscovery retains the current edits on matching model IDs", () => {
+	const current = "m1 = Alias | reasoning\nm2\nremoved";
+	const found = [{ id: "m1" }, { id: "m2", name: "Remote" }, { id: "new", name: "New" }];
+	assert.deepEqual(parseModels(modelsText(found, current)), [
+		{ id: "m1", name: "Alias", reasoning: true },
+		{ id: "m2", reasoning: false },
+		{ id: "new", name: "New", reasoning: false },
+	]);
+});
+
 test("normalizes custom provider input", () => {
 	const provider = normalizeCustomProvider({
 		...input,
@@ -46,6 +78,18 @@ test("normalizes custom provider input", () => {
 	assert.throws(() => normalizeCustomProvider({ ...input, baseUrl: "ftp://x" }), /http\(s\)/);
 	assert.throws(() => normalizeCustomProvider({ ...input, api: "made-up" }), /Unsupported API/);
 	assert.throws(() => normalizeCustomProvider({ ...input, models: [] }), /at least one model/);
+});
+
+test("normalizes compat and per-model reasoning, dropping unknown compat keys", () => {
+	const provider = normalizeCustomProvider({
+		...input,
+		compat: { allowEmptySignature: false, allowCrossModelThinkingReplay: true } as never,
+		models: [{ id: "thinking", reasoning: true }, { id: "plain" }],
+	});
+	assert.deepEqual(provider.compat, { allowEmptySignature: false });
+	assert.deepEqual(provider.models, [{ id: "thinking", reasoning: true }, { id: "plain" }]);
+	// An empty compat is kept as present: it means the form manages the managed keys, both unset.
+	assert.deepEqual(normalizeCustomProvider({ ...input, compat: {} }).compat, {});
 });
 
 test("adds, updates and removes a provider, keeping the rest of models.json", () => {
@@ -86,6 +130,80 @@ test("adds, updates and removes a provider, keeping the rest of models.json", ()
 	assert.throws(() => removeCustomProvider(doc, "second"), /not defined/);
 });
 
+test("an update keeps unmanaged provider and model fields and clears compat keys the form unsets", () => {
+	const doc = parseModelsDocument(
+		JSON.stringify({
+			providers: {
+				relay: {
+					name: "Relay",
+					baseUrl: "https://old.example.com/anthropic",
+					api: "anthropic-messages",
+					headers: { "x-trace": "1" },
+					compat: { allowEmptySignature: true, supportsTemperature: false },
+					models: [
+						{ id: "m1", name: "M1", reasoning: true, contextWindow: 200000, input: ["text", "image"] },
+						{ id: "m2", name: "M2" },
+					],
+				},
+			},
+		}),
+	);
+	// The form sets compat.allowEmptySignature to false and keeps the other compat key.
+	updateCustomProvider(
+		doc,
+		"relay",
+		normalizeCustomProvider({
+			...input,
+			id: "relay",
+			api: "anthropic-messages",
+			compat: { allowEmptySignature: false },
+			models: [
+				{ id: "m1", name: "M1 renamed" },
+				{ id: "m3", reasoning: true },
+			],
+		}),
+	);
+	const relay = doc.providers.relay!;
+	assert.deepEqual(relay.headers, { "x-trace": "1" });
+	assert.deepEqual(relay.compat, { allowEmptySignature: false, supportsTemperature: false });
+	assert.deepEqual(relay.models, [
+		{ id: "m1", name: "M1 renamed", reasoning: true, contextWindow: 200000, input: ["text", "image"] },
+		{ id: "m3", reasoning: true },
+	]);
+	// The form unsets compat.allowEmptySignature: the key goes, the unmanaged one stays.
+	updateCustomProvider(
+		doc,
+		"relay",
+		normalizeCustomProvider({
+			...input,
+			id: "relay",
+			api: "anthropic-messages",
+			compat: {},
+			models: [{ id: "m1" }],
+		}),
+	);
+	assert.deepEqual(doc.providers.relay?.compat, { supportsTemperature: false });
+
+	const docOnly = parseModelsDocument(
+		JSON.stringify({
+			providers: {
+				relay: {
+					baseUrl: "https://old.example.com",
+					api: "anthropic-messages",
+					compat: { allowEmptySignature: true },
+					models: [{ id: "m1" }],
+				},
+			},
+		}),
+	);
+	updateCustomProvider(
+		docOnly,
+		"relay",
+		normalizeCustomProvider({ ...input, id: "relay", api: "anthropic-messages", compat: {}, models: [{ id: "m1" }] }),
+	);
+	assert.equal(Object.hasOwn(docOnly.providers.relay ?? {}, "compat"), false);
+});
+
 test("a view never carries the API key, and skips entries that are not plain custom providers", () => {
 	const view = customProviderView("relay", {
 		name: "Relay",
@@ -103,6 +221,23 @@ test("a view never carries the API key, and skips entries that are not plain cus
 	});
 	assert.equal(customProviderView("oauth", { oauth: "radius", models: [] }), undefined);
 	assert.equal(customProviderView("override", { modelOverrides: {} }), undefined);
+	// compat and per-model reasoning read back; unknown compat keys stay out of the view.
+	assert.deepEqual(
+		customProviderView("relay", {
+			baseUrl: "https://relay.example.com",
+			api: "anthropic-messages",
+			compat: { allowEmptySignature: true, supportsTemperature: false },
+			models: [{ id: "m1", name: "M1", reasoning: true, contextWindow: 100000 }],
+		}),
+		{
+			id: "relay",
+			name: "relay",
+			baseUrl: "https://relay.example.com",
+			api: "anthropic-messages",
+			compat: { allowEmptySignature: true },
+			models: [{ id: "m1", name: "M1", reasoning: true }],
+		},
+	);
 });
 
 async function endpoint(handler: (request: IncomingMessage, response: ServerResponse) => void): Promise<{
@@ -231,6 +366,53 @@ test("resources publish custom providers and count models.json keys as signed in
 		assert.ok(written.providers.relay);
 		assert.ok(written.providers.added);
 		assert.equal(written.providers.added?.apiKey, undefined);
+	} finally {
+		resources.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("custom Anthropic-compatible gateways default allowEmptySignature to true, Anthropic's endpoint keeps false", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "p2-custom-signature-default-"));
+	const modelsPath = join(dir, "models.json");
+	writeFileSync(
+		modelsPath,
+		JSON.stringify({
+			providers: {
+				relay: {
+					baseUrl: "https://relay.example.com/anthropic",
+					api: "anthropic-messages",
+					models: [{ id: "relay-model" }, { id: "explicit-off", compat: { allowEmptySignature: false } }],
+				},
+				official: {
+					baseUrl: "https://api.anthropic.com",
+					api: "anthropic-messages",
+					models: [{ id: "claude-through-relay" }],
+				},
+				openai: {
+					baseUrl: "https://relay.example.com/v1",
+					api: "openai-completions",
+					models: [{ id: "o1" }],
+				},
+				// A built-in provider's catalog compat stays authoritative.
+				anthropic: {
+					baseUrl: "https://api.anthropic.com",
+					compat: { supportsTemperature: false },
+					models: [{ id: "claude-test" }],
+				},
+			},
+		}),
+	);
+	const resources = await openResources(dir, false);
+	const allowEmptySignature = (provider: string, id: string) =>
+		(resources.models.getModel(provider, id)?.compat as { allowEmptySignature?: boolean } | undefined)
+			?.allowEmptySignature;
+	try {
+		assert.equal(allowEmptySignature("relay", "relay-model"), true);
+		assert.equal(allowEmptySignature("relay", "explicit-off"), false);
+		assert.equal(allowEmptySignature("official", "claude-through-relay"), undefined);
+		assert.equal(allowEmptySignature("openai", "o1"), undefined);
+		assert.equal(allowEmptySignature("anthropic", "claude-test"), undefined);
 	} finally {
 		resources.close();
 		rmSync(dir, { recursive: true, force: true });

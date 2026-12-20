@@ -62,7 +62,8 @@ const SCRIPTED: Record<string, () => ReturnType<typeof fauxToolCall>> = {
 			code: [
 				'const one = (await tools.bash({ command: "echo one >> codemode.log; printf one" })).output;',
 				"let two;",
-				'try { two = (await tools.bash({ command: "sleep 5; echo two >> codemode.log; printf two" })).output; }',
+				// SIGKILL 不会终止独立进程组里的命令。先记录启动，再用 sleep 替换 shell，避免重启后补写日志。
+				'try { two = (await tools.bash({ command: "echo two >> codemode-starts.log && printf two && exec sleep 5" })).output; }',
 				'catch (error) { two = "two failed: " + error.message; }',
 				'const three = (await tools.bash({ command: "echo three >> codemode.log; printf three" })).output;',
 				'return [one, two, three].join(" | ");',
@@ -217,6 +218,29 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 							),
 						]);
 					const text = userText(transcript.messages.findLast((message) => message.role === "user"));
+					if (text.startsWith("empty-result ")) {
+						if (text === "empty-result delegate" && transcript.messages.at(-1)?.role === "user")
+							return fauxAssistantMessage(
+								[fauxToolCall("delegate", { action: "send", name: "runner", message: "slow-tool" })],
+								{ stopReason: "toolUse" },
+							);
+						if (text === "empty-result read" && transcript.messages.at(-1)?.role === "user")
+							return fauxAssistantMessage([SCRIPTED.tool!()], { stopReason: "toolUse" });
+						return fauxAssistantMessage(text === "empty-result whitespace" ? [fauxText(" \n")] : []);
+					}
+					if (text.startsWith("[补交结果]")) {
+						const previous = userText(transcript.messages.filter((message) => message.role === "user").at(-2));
+						if (previous === "empty-result twice" || previous === "empty-result delegate")
+							return fauxAssistantMessage([]);
+						if (previous === "empty-result tool")
+							return fauxAssistantMessage([SCRIPTED.write!()], { stopReason: "toolUse" });
+						if (previous === "empty-result slow")
+							return fauxAssistantMessage([fauxText("waiting ".repeat(2000))]);
+						return fauxAssistantMessage([fauxText(`Result: ${previous}`)]);
+					}
+					// `model-error`: the model request fails, for the error paths (`run_failed` notices and failure forwarding).
+					if (text === "model-error")
+						return fauxAssistantMessage([], { stopReason: "error", errorMessage: "fixture model error" });
 					// A one-shot agent answers a small value matching its schema, unless its task is a `json …` or `slow…`
 					// test prompt (exact answers, retries with non-JSON echoes, a long stream to stop).
 					const schema = oneShotSchema(transcript.messages);
@@ -274,6 +298,25 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 						if (next) return fauxAssistantMessage([next()], { stopReason: "toolUse" });
 						return fauxAssistantMessage([fauxText("Echo: inline-steps. The artifact is above.")]);
 					}
+					// `poll-race`: the main agent gives the manager a slow job and keeps its run going. The test takes the
+					// answer with a steer (`subagent answer`) once it saw the settle's report queued, so the withdrawal and
+					// not the report is what ends the run.
+					if (text === "poll-race") {
+						const asked = transcript.messages.findLastIndex((message) => message.role === "user");
+						const results = transcript.messages
+							.slice(asked + 1)
+							.filter((message) => message.role === "toolResult").length;
+						if (results === 0)
+							return fauxAssistantMessage(
+								[fauxToolCall("subagent", { action: "send", name: "lead", message: "slow-tool" })],
+								{ stopReason: "toolUse" },
+							);
+						// Short waits, repeated: the steer is placed at the next tool boundary, so the claim follows soon
+						// after the test sends it, however slow the host.
+						return fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 2" })], {
+							stopReason: "toolUse",
+						});
+					}
 					// A section that changed during the run (tools loaded by `tool_search`) adds a system message after the result.
 					const last = transcript.messages.findLast((message) => message.role !== "system");
 					if (last?.role !== "toolResult") {
@@ -318,7 +361,7 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 																		)
 																	: text.startsWith("team ")
 																		? fauxToolCall("team", JSON.parse(text.slice("team ".length)))
-																		: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|mcp__\w+) /.test(
+																		: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|read|mcp__\w+) \{/.test(
 																					text,
 																				)
 																			? fauxToolCall(

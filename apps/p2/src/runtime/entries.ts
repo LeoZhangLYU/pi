@@ -48,6 +48,11 @@ export const AgentMessageSchema = obj(
 		text: str(),
 		/** The origin of the subagent's turn that wrote it (`originOf`): the receiving turn may act for the owner too. */
 		origin: opt(literal("owner")),
+		/**
+		 * The answer entry an `answered` report carries: a conversation that took that answer with `answer` withdraws a
+		 * copy of the report still queued in its inbox.
+		 */
+		answer: opt(num()),
 	},
 	{ open: true },
 );

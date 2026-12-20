@@ -18,7 +18,7 @@ import { formats } from "@earendil-works/pi-schema/formats";
 import type { JsonValue } from "@p2/app/v1";
 import { record, SUBAGENT_TASK_ENTRY } from "@p2/app/v1";
 import { defineP2Tool, originOf, type P2Tool } from "@p2/app/v1/worker";
-import { InheritedLocation, resolveChoice, Subagents } from "../subagents/contract.worker.ts";
+import { InheritedLocation, memberOf, oneShotMember, resolveChoice, Subagents } from "../subagents/contract.worker.ts";
 import { ownLocation } from "../subagents/tools.ts";
 
 export const AGENT_TOOL = "agent";
@@ -105,12 +105,16 @@ export function createAgentExtension(models: Models, access: () => ReadonlyMap<s
 					run.conversationId = child.id;
 					const registry = await tx.doc(Subagents, listedOn);
 					registry.oneShots ??= {};
+					// Started from a member's script (or another of its one-shots): it keeps that member's boundaries.
+					const member =
+						memberOf(registry, api.conversationId)?.[0] ?? oneShotMember(registry, api.conversationId);
 					registry.oneShots[api.callId] = {
 						conversationId: child.id,
 						label: (args.label ?? args.prompt).replace(/\s+/g, " ").trim().slice(0, 80),
 						model: `${choice.model.provider}/${choice.model.modelId}`,
 						thinkingLevel: choice.thinkingLevel,
 						tools: choice.chosen,
+						...(member === undefined ? {} : { member }),
 					};
 				}
 				return run.conversationId;

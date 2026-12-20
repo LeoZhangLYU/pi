@@ -139,8 +139,30 @@ function modelFromJson(
 		maxTokens: definition.maxTokens ?? 16384,
 		samplingParams: definition.samplingParams,
 		headers: undefined,
-		compat: mergeCompat(providerConfig.compat, definition.compat),
+		compat: withAnthropicSignatureDefault(api as Api, baseUrl, mergeCompat(providerConfig.compat, definition.compat)),
 	};
+}
+
+/** Whether `baseUrl` addresses Anthropic's own API by its parsed hostname, independent of the provider id. */
+function isOfficialAnthropicHost(baseUrl: string): boolean {
+	try {
+		return new URL(baseUrl).hostname === "api.anthropic.com";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * A custom Anthropic-compatible gateway usually ignores thinking signatures, and then a reply whose thinking
+ * carries no signature must be replayed with an empty one instead of becoming text; Anthropic itself validates
+ * signatures, so its endpoint keeps the library default. Only custom models get this default: a models.json
+ * entry that merely configures a built-in provider keeps that provider's catalog compat.
+ */
+function withAnthropicSignatureDefault(api: Api, baseUrl: string, compat: Model<Api>["compat"]): Model<Api>["compat"] {
+	const anthropic = compat as { allowEmptySignature?: boolean } | undefined;
+	if (api !== "anthropic-messages" || anthropic?.allowEmptySignature !== undefined) return compat;
+	if (isOfficialAnthropicHost(baseUrl)) return compat;
+	return { ...compat, allowEmptySignature: true } as Model<Api>["compat"];
 }
 
 function findModelDefaults(models: readonly AnyModel[], modelId: string, api?: Api): Model<Api> | undefined {

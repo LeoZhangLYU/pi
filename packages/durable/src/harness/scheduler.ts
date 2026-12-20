@@ -240,6 +240,7 @@ export type TaskSchedulerOptions = {
 	 * built-in tasks, from `TaskRecord.restarts`); the scheduler ends a task of any other kind `faulted` instead.
 	 */
 	readonly limitsRestarts: (kind: string) => boolean;
+	readonly runTaskKinds: ReadonlySet<string>;
 	/** Harness cleanup staged in the commit that makes an outcome the scheduler wrote itself terminal. */
 	readonly settleOutcome: (tx: Transaction, record: AnyTaskRecord, outcome: SchedulerOutcome) => Promise<void>;
 	/** Withdraw a conversation's queued inputs, for conversation abort and abort cascades. */
@@ -313,6 +314,7 @@ export class TaskScheduler {
 	readonly #writeAtClose: (writes: () => readonly StorageWrite[]) => Promise<void>;
 	readonly #report: (error: unknown, info: ReportInfo, context?: Context) => void;
 	readonly #settleOutcome: TaskSchedulerOptions["settleOutcome"];
+	readonly #runTaskKinds: ReadonlySet<string>;
 	readonly #limitsRestarts: TaskSchedulerOptions["limitsRestarts"];
 	readonly #withdrawInputs: TaskSchedulerOptions["withdrawInputs"];
 	readonly #conversation: TaskSchedulerOptions["conversation"];
@@ -438,6 +440,7 @@ export class TaskScheduler {
 		this.#report = options.report;
 		this.#settleOutcome = options.settleOutcome;
 		this.#limitsRestarts = options.limitsRestarts;
+		this.#runTaskKinds = options.runTaskKinds;
 		this.#withdrawInputs = options.withdrawInputs;
 		this.#conversation = options.conversation;
 		this.#context = options.context;
@@ -2705,6 +2708,7 @@ export class TaskScheduler {
 							readonly restarts: number;
 					  }
 					| undefined;
+				let failed: { readonly message: string; readonly reason: "model_error" | "no_model" } | undefined;
 				await this.#gated(
 					invocation,
 					async (tx, current) => {
@@ -2723,7 +2727,14 @@ export class TaskScheduler {
 								// A task that ended for crashes with another outcome says so itself, as a generation whose run
 								// answered ends `completed` without its after-run tasks.
 								const message = endedByCrashesStates.get(next);
-								if (message !== undefined) interrupted = { message, reason: "restart_limit", restarts };
+								if (message !== undefined) {
+									interrupted = { message, reason: "restart_limit", restarts };
+								} else if (next.outcome.status === "failed" && this.#runTaskKinds.has(invocation.kind)) {
+									const failedReason = runFailureOf(next.outcome.error);
+									if (failedReason !== undefined) {
+										failed = { message: next.outcome.error.message, reason: failedReason };
+									}
+								}
 							}
 						}
 					},
@@ -2739,6 +2750,13 @@ export class TaskScheduler {
 							reason: interrupted.reason,
 							restarts: interrupted.restarts,
 						},
+						invocation.context,
+					);
+				}
+				if (failed !== undefined) {
+					this.#report(
+						new Error(failed.message),
+						{ kind: "run_failed", task: reportTask(invocation), reason: failed.reason },
 						invocation.context,
 					);
 				}
@@ -3052,6 +3070,13 @@ function interruptionOf(error: TaskOutcomeError): "restart_limit" | "interrupted
 	const detail = error.detail;
 	if (typeof detail !== "object" || detail === null || !("reason" in detail)) return undefined;
 	return detail.reason === "restart_limit" || detail.reason === "interrupted" ? detail.reason : undefined;
+}
+
+/** Why a failed outcome is a run failure a host hears about (`detail.reason`), if it is. */
+function runFailureOf(error: TaskOutcomeError): "model_error" | "no_model" | undefined {
+	const detail = error.detail;
+	if (typeof detail !== "object" || detail === null || !("reason" in detail)) return undefined;
+	return detail.reason === "model_error" || detail.reason === "no_model" ? detail.reason : undefined;
 }
 
 function withAbortMark(record: AnyTaskRecord, reason?: "restart"): AnyTaskRecord {

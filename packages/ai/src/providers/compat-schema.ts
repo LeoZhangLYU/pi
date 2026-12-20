@@ -490,6 +490,10 @@ const AnthropicMessagesCompatProperties = {
 			default: false,
 		}),
 	),
+	allowCrossModelThinkingReplay: optionalCompatBoolean({
+		description:
+			"Whether to replay thinking blocks written by other models, without their signatures, instead of dropping them. Experimental: only for gateways that ignore thinking signatures. Redacted thinking is always dropped, and this also replays empty signatures. Forced off on api.anthropic.com.",
+	}),
 	supportsStrictTools: opt(
 		bool({
 			description:

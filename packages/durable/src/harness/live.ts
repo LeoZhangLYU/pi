@@ -236,7 +236,7 @@ function renameReason(value: JsonObject): JsonObject {
 export const PROGRESS_COMMIT: CommitOptions = { persistence: { kind: "deferred" } };
 
 /** Built-in task kinds that can own `pi.live.run`. */
-const RUN_TASK_KINDS: ReadonlySet<string> = new Set(["pi.generation"]);
+export const RUN_TASK_KINDS: ReadonlySet<string> = new Set(["pi.generation"]);
 const TOOL_TASK_KIND = "pi.tool";
 const COMPACTION_TASK_KIND = "pi.compaction";
 
@@ -301,7 +301,8 @@ export function endRun(tx: Tx, live: Draft<LiveState>, taskId: TaskId, end: RunE
 				reason,
 				...(detail === undefined ? {} : { detail }),
 			};
-			for (const id of inputs) tx.settleSubmission(id, settlement);
+			const receipt = settlement.status === "unanswered" ? { ...settlement, endTaskId: taskId } : settlement;
+			for (const id of inputs) tx.settleSubmission(id, receipt);
 			live.runFailure = {
 				taskId,
 				inputs,

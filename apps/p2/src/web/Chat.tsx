@@ -1,5 +1,6 @@
 import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
 import {
+	type ComponentType,
 	type CSSProperties,
 	createContext,
 	memo,
@@ -11,7 +12,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useMessages } from "../runtime/web.tsx";
+import { Slot, useMessages } from "../runtime/web.tsx";
 import { ActivityRow } from "./activity/ActivityRow.tsx";
 import { ActivityLayer } from "./activity/ActivitySheet.tsx";
 import {
@@ -24,7 +25,7 @@ import {
 } from "./activity/model.ts";
 import { Results } from "./activity/Results.tsx";
 import { CopyButton } from "./Code.tsx";
-import { BranchFrom, OpenConversation, OpenPeerConversation, ReplyTo, RevealEntry } from "./chat-context.ts";
+import { BranchFrom, OpenConversation, OpenPeerConversation, ReplyTo, RevealEntry, SessionId } from "./chat-context.ts";
 import {
 	AlertIcon,
 	BotIcon,
@@ -100,6 +101,13 @@ export {
 	ToolActivityContext,
 	WorkingDirectory,
 } from "./chat-context.ts";
+
+export const TraceAction = createContext<ComponentType<{ entry: number }> | undefined>(undefined);
+
+function TraceButton({ entry }: { entry?: number }) {
+	const Action = useContext(TraceAction);
+	return Action && entry !== undefined ? <Action entry={entry} /> : null;
+}
 
 /** Loads the next page of a gap's missing entries; absent while nothing can load them. */
 export const FillGap = createContext<((gap: Extract<Item, { type: "gap" }>["gap"]) => void) | undefined>(undefined);
@@ -420,6 +428,7 @@ function Incoming({ item }: { item: Extract<Item, { type: "user" }> }) {
 						<PencilIcon />
 					</button>
 				)}
+				{!item.chat && <TraceButton entry={item.entryId} />}
 				{reply.button}
 			</div>
 			<div className="incoming-content" {...reply.gesture}>
@@ -539,6 +548,7 @@ function UserMessage({ item }: { item: Extract<Item, { type: "user" }> }) {
 							<PencilIcon />
 						</button>
 					)}
+					<TraceButton entry={entryId} />
 					{text && <CopyButton text={text} />}
 				</div>
 			)}
@@ -594,6 +604,9 @@ const Answer = memo(function Answer({ item }: { item: Extract<ChatItem, { type: 
 								>
 									<BranchIcon />
 								</button>
+							)}
+							{(message.stopReason === "stop" || message.stopReason === "length") && (
+								<TraceButton entry={entryId} />
 							)}
 							{reply.button}
 							<Time at={message.timestamp} className="message-time" />
@@ -801,7 +814,8 @@ export const Messages = memo(function Messages({
 		const preview = list.previewHeight();
 		if (preview) list.showPreview(preview);
 	});
-	return (
+	const session = useContext(SessionId);
+	const messages = (
 		<div className="messages">
 			{/* One height in every state: the edge changing never moves the transcript under the reader. It loads ahead
 			    of the reader (use-chat-scroll.ts), so the button is a fallback. */}
@@ -854,4 +868,5 @@ export const Messages = memo(function Messages({
 			<ActivityLayer rows={rows} />
 		</div>
 	);
+	return session ? <Slot name="message-trace">{messages}</Slot> : messages;
 });
