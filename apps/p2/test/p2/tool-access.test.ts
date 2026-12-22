@@ -21,6 +21,8 @@ import {
 } from "../../plugins/subagents/contract.worker.ts";
 import { refreshedTools } from "../../plugins/subagents/member-tools.ts";
 import { enableScriptTools } from "../../plugins/subagents/tools.ts";
+import { textStatsTool } from "../../plugins/system-team/text-stats.ts";
+import { requestTool } from "../../plugins/system-team/tool.ts";
 import { guardTool, type P2Tool } from "../../src/runtime/tool-access.ts";
 
 const tool = (name: string, fields: Partial<P2Tool> = {}): P2Tool => ({
@@ -73,6 +75,19 @@ describe("tool requirements", () => {
 		assert.match(text(await owned.execute({}, api(2, owner), context)) ?? "", /works only in the session's main/);
 		const anywhere = guardTool(tool("location_envs", { origin: "owner" }));
 		assert.equal(text(await anywhere.execute({}, api(2, owner), context)), "location_envs ran");
+	});
+
+	it("非所有者发起的轮次不能提交申请或查询进度", async () => {
+		const requests = guardTool(requestTool(async () => assert.fail("未授权的调用不应到达服务端")));
+		for (const args of [
+			{ action: "assess", objective: "OCR" },
+			{ action: "status", id: "00000000-0000-0000-0000-000000000000" },
+		]) {
+			assert.match(
+				text(await requests.execute(args, api(1, guest), context)) ?? "",
+				/needs a turn the owner started/,
+			);
+		}
 	});
 
 	it("in a locked session, the lock decides an owner-only tool for everyone, the owner too", async () => {
@@ -128,6 +143,27 @@ describe("tools given to agents", () => {
 		),
 	};
 	const names = (tools: readonly ToolRegistration[]) => tools.map((each) => each.name);
+
+	it("文本统计不向业务成员、一次性 Agent 或非所有者开放", async () => {
+		const stats = textStatsTool(async () => assert.fail("不应请求许可"));
+		const registered = new Map(access).set(stats.name, stats);
+		const withStats = { ...caller, tools: [...caller.tools, stats] };
+		for (const role of ["executor", "one-shot"] as const) {
+			const choice = resolveTools(withStats, registered, undefined, [], role);
+			assert(typeof choice !== "string");
+			assert.ok(!names(choice.tools).includes(stats.name));
+			assert.equal(typeof resolveTools(withStats, registered, [stats.name], [], role), "string");
+		}
+		const guarded = guardTool(stats);
+		assert.match(
+			text(await guarded.execute({ text: "x" }, api(1, guest), context)) ?? "",
+			/needs a turn the owner started/,
+		);
+		assert.match(
+			text(await guarded.execute({ text: "x" }, api(2, owner), context)) ?? "",
+			/works only in the session's main/,
+		);
+	});
 
 	it("gives a subagent every tool its caller may give by default, with the script-only ones and team", () => {
 		const choice = resolveTools(caller, access, undefined, [], "executor");

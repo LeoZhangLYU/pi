@@ -20,8 +20,12 @@ export default defineFacet((host) => {
 		const graph = self.follow((observer, ctx) => harness().durable.observeTaskGraph(observer, ctx));
 		/** The push running now: pushes run one after another, each reading the graph when it starts. */
 		let last: Promise<unknown> = Promise.resolve();
+		let started = false;
 		const report = async (ctx: Ctx): Promise<void> => {
-			const summary = summarize(graph.value as TaskGraph);
+			// 冷启动只做后台写入时，恢复前的旧任务不应常驻进程或点亮工作指示器。
+			if (!started)
+				started = !worker().init.isolation || (await harness().durable.inspect(ctx)).scheduling === "running";
+			const summary = started ? summarize(graph.value as TaskGraph) : { tasks: 0, busy: [] };
 			worker().liveness.setDurableTasks(summary.tasks);
 			await expectVariant(status, "reporter").report(summary, ctx);
 		};

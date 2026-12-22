@@ -30,7 +30,7 @@ import {
 	WorkerBoundary,
 	withAbortSignal,
 } from "@p2/app/v1";
-import { Server, serverOf, WorkerInitValues } from "@p2/app/v1/server";
+import { Server, serverOf, WORKSPACE, WorkerInitValues } from "@p2/app/v1/server";
 import { EnvManagers, EnvService } from "../envs/contract.ts";
 import { ModelConfig, ModelResources } from "../models/contract.ts";
 import { ChildStore } from "../subagents/contract.ts";
@@ -509,6 +509,7 @@ export default defineFacet((host) => {
 
 		/** A destination as the move stores it: `~` expanded and checked to be a directory (on its environment). */
 		const destination = async ({ cwd, env }: Location): Promise<Location> => {
+			if (natives().execution) throw forbidden("Protected sessions cannot relocate");
 			if (env) return { cwd: await envs().manager.workingDirectory(env, cwd, false), env };
 			const local = resolve(expandHome(cwd));
 			if (!(await stat(local)).isDirectory()) throw new Error("Working directory is not a directory");
@@ -592,7 +593,11 @@ export default defineFacet((host) => {
 				// A chosen ID already in the catalog is a retry of the same request (its answer was lost).
 				const existing = id === undefined ? undefined : catalog.sessions.value.find((row) => row.id === id);
 				if (existing) return existing;
-				if (env) cwd = await envs().manager.workingDirectory(env, cwd, createDirectory);
+				if (natives().execution) {
+					// 网页首个会话传入 ~，它只指向虚拟机的 HOME。
+					if (cwd === "~") cwd = WORKSPACE;
+					if (env != null || cwd !== WORKSPACE) throw forbidden("Protected sessions require /workspace");
+				} else if (env) cwd = await envs().manager.workingDirectory(env, cwd, createDirectory);
 				else {
 					cwd = expandHome(cwd);
 					if (!isAbsolute(cwd)) throw new Error("The working directory must be an absolute path");
@@ -714,10 +719,11 @@ export default defineFacet((host) => {
 			}
 			if (!isOwner(principal)) throw forbidden("sessions are owner-only");
 			const lifecycle = self.get(SessionOperations, {});
-			const defaultCwd = deriveTyped(
-				self,
-				[catalog.sessions],
-				([sessions]) => sessions.find((session) => session.archivedAt === null)?.cwd ?? homedir(),
+			const natives = serverOf(self);
+			const defaultCwd = deriveTyped(self, [catalog.sessions], ([sessions]) =>
+				natives().execution
+					? WORKSPACE
+					: (sessions.find((session) => session.archivedAt === null)?.cwd ?? homedir()),
 			);
 			const defaultEnv = deriveTyped(
 				self,

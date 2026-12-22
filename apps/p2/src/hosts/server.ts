@@ -14,7 +14,7 @@ import {
 	webSocketLink,
 } from "@earendil-works/chord";
 import { filesFacet } from "@earendil-works/chord/app/files";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withContextValue } from "@earendil-works/chord/context";
 import type { RolloutResult } from "@earendil-works/chord/plugins";
 import { WebSocketServer } from "ws";
 import { type Ctx, createHost, type Host, type HostError, hostErrorText, Server } from "../runtime/chord.ts";
@@ -33,6 +33,7 @@ import { takeProcessLock } from "../runtime/process-lock.ts";
 import {
 	Authenticators,
 	findRoute,
+	OwnerConnection,
 	PageCookies,
 	type RequestAccess,
 	type RequestOrigin,
@@ -60,6 +61,7 @@ import {
 	requestOrigin,
 	sameOrigin,
 } from "./principals.ts";
+import { PROTECTED_PLUGINS, prepareProtection, verifyProfile } from "./protected.ts";
 import { SessionWorkers } from "./session-workers.ts";
 import { limitedSocket, MAX_CLIENT_FRAME } from "./socket-limits.ts";
 import { createWeb, isPublicFile } from "./web.ts";
@@ -124,14 +126,16 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	if (!Array.isArray(resume) || !resume.every((id: unknown) => typeof id === "string"))
 		throw new Error("Invalid dev resume list");
 	const dataDir = options.dataDir ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+	const execution = await prepareProtection(APP, dataDir, dev, options);
+	const selection = execution ? PROTECTED_PLUGINS : options.plugins;
 	const external = await externalPlugins(
 		dataDir,
-		selectPlugins(listPlugins(), options.plugins),
-		options.plugins !== undefined || process.env.P2_EXTERNAL_PLUGINS === "off",
+		selectPlugins(listPlugins(), selection),
+		selection !== undefined || process.env.P2_EXTERNAL_PLUGINS === "off",
 	);
 	const listingOf = () =>
 		new Map([...listPlugins(), ...external.facets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-	let plugins = selectPlugins(listingOf(), options.plugins);
+	let plugins = selectPlugins(listingOf(), selection);
 	const devModules = dev
 		? new LoadedModules(loadedModuleHashes, loadedPluginFiles, join(dataDir, "dev-modules"))
 		: undefined;
@@ -154,6 +158,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	let telemetry: ServerTelemetry | undefined;
 	let store: Awaited<ReturnType<typeof openHostStore>>;
 	try {
+		verifyProfile(dataDir, execution !== undefined);
 		assertMigrated(dataDir);
 		if (telemetryEnabled()) telemetry = await openTelemetry(dataDir);
 		store = await openHostStore(serverDirectory(dataDir), { outbox: false }, BACKGROUND_CONTEXT);
@@ -180,7 +185,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		},
 	});
 	const p2Plugins = createP2Plugins(
-		options.plugins,
+		selection,
 		(error) => console.error("p2 plugins:", error),
 		BACKGROUND_CONTEXT,
 		external.roots.map((path) => ({ path, required: options.requireExternal === true })),
@@ -239,6 +244,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			app: APP,
 			dataDir,
 			fake,
+			...(execution ? { isolation: execution.config } : {}),
 			entry: fileURLToPath(new URL("./worker.ts", import.meta.url)),
 			execArgv: [
 				"--import",
@@ -357,6 +363,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 						name: "@p2/core",
 						facet: serverCore(host, info, {
 							resourceOptions: options.resources ?? {},
+							execution,
 							workers,
 							root: (fn, context) => host.root(fn, context),
 						}),
@@ -385,6 +392,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			if (result.stopped) throw result.stopped.error;
 		}
 	} catch (error) {
+		await execution?.close();
 		processLogs.notice("server", `Server startup failed: ${error instanceof Error ? error.message : String(error)}`);
 		await workers.close(BACKGROUND_CONTEXT).catch(() => {});
 		await host.close(BACKGROUND_CONTEXT).catch(() => {});
@@ -406,6 +414,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	const performReload = async (
 		requested: readonly string[],
 	): Promise<{ plugins: readonly string[]; value: RolloutResult }> => {
+		if (execution) throw new Error("Protected execution forbids plugin reload");
 		if (reloading) throw new Error("A p2 plugin reload is already running");
 		reloading = true;
 		try {
@@ -466,7 +475,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 				runtimeDirectory: APP,
 				loadedModules: devModules,
 				setChanges: () => {
-					const next = selectPlugins(listingOf(), options.plugins);
+					const next = selectPlugins(listingOf(), selection);
 					return [
 						...next.filter((name) => !plugins.includes(name)),
 						...plugins.filter((name) => !next.includes(name)),
@@ -688,10 +697,12 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	sockets.on("connection", (socket, request: IncomingMessage) => {
 		const principal = upgraded.get(request);
 		if (principal === undefined) return socket.terminate();
+		const lifetime = new AbortController();
+		socket.once("close", () => lifetime.abort());
 		host.accept(
 			webSocketLink(limitedSocket(socket)),
 			{ principal, limits: { part: MAX_CLIENT_FRAME } },
-			BACKGROUND_CONTEXT,
+			withContextValue(OwnerConnection, lifetime.signal, BACKGROUND_CONTEXT),
 		);
 	});
 	if (dev) {
@@ -730,6 +741,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		reload,
 		close: () => {
 			closing ??= (async () => {
+				await execution?.close();
 				process.off("message", onDevMessage);
 				await closeDevChannel?.();
 				await watcher?.close();

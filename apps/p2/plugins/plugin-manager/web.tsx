@@ -9,7 +9,17 @@ import {
 	Translations,
 	withCancel,
 } from "@p2/app/v1";
-import { closeLayers, openLayer, Sheet, Slots, useMessages, useNavigation, useObject, useSheet } from "@p2/app/v1/web";
+import {
+	closeLayers,
+	openLayer,
+	PluginSlots,
+	Sheet,
+	Slots,
+	useMessages,
+	useNavigation,
+	useObject,
+	useSheet,
+} from "@p2/app/v1/web";
 import { useEffect, useState } from "react";
 import "./style.css";
 
@@ -124,6 +134,7 @@ function Manager({ refresh }: { refresh: () => void }) {
 					{t("refresh")}
 				</button>
 				{error && <p role="alert">{t("error")}</p>}
+				<PluginSlots prefix="plugin-management" />
 				<h3>{t("external")}</h3>
 				{!report && !error && <p>{t("loading")}</p>}
 				{report && (

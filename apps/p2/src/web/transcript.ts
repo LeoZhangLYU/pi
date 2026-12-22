@@ -12,6 +12,7 @@ import type {
 	TranscriptItem,
 	TranscriptView,
 } from "@earendil-works/pi-durable";
+import type { ReactElement } from "react";
 
 type ArtifactState = { artifacts: ArtifactInfo[] };
 
@@ -93,7 +94,7 @@ export type Item =
 			streaming: boolean;
 	  }
 	| { type: "failure"; key: string; text: string }
-	| { type: "marker"; key: string; label: string; detail?: string }
+	| { type: "marker"; key: string; label: string | ReactElement; detail?: string }
 	| { type: "tool"; key: string; tool: ToolView }
 	/** Entries between two loaded ones are missing (`TranscriptStore.fillGap`); `loading` while they load. */
 	| { type: "gap"; key: string; gap: Gap; loading: boolean };
@@ -255,7 +256,10 @@ function cachedItems(entry: EntryRecord, inputs: readonly unknown[], build: () =
 export type ReplyQuote = { entryId: number; name: string; excerpt: string };
 
 /** What a plugin adds to its entry kind's messages (see `TranscriptEntries` in plugins/chat/contract.ts). */
-export type EntryDisplayOf = (kind: string, data: unknown) => { replyTo?: ReplyQuote; note?: string } | undefined;
+export type EntryDisplayOf = (
+	kind: string,
+	data: unknown,
+) => { replyTo?: ReplyQuote; note?: string; marker?: { label: ReactElement; detail: string } } | undefined;
 
 /** A `p2.shell` entry as a marker: `$ command`, and the output with how it ended. */
 function shellItems(key: string, raw: unknown): Item[] {
@@ -466,7 +470,9 @@ export function buildTranscript(
 			items.push(
 				...cachedItems(entry, [display], () => {
 					const person = messageData(entry.data);
-					return person ? [personItem(entry, person, [], true)] : [];
+					if (person) return [personItem(entry, person, [], true)];
+					const marker = display?.(entry.kind, entry.data)?.marker;
+					return marker ? [{ type: "marker", key, ...marker }] : [];
 				}),
 			);
 		}

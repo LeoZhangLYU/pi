@@ -7,6 +7,7 @@ import {
 	defineDoc,
 	ROOT_CONVERSATION_ID,
 	type Session,
+	type SubmissionId,
 } from "@earendil-works/pi-durable";
 
 /**
@@ -16,7 +17,12 @@ import {
 export type MainBranch = { conversation: number; label: string | null };
 
 /** `p2.main`: the current main conversation and the top-level conversations in creation order. */
-export type MainState = { conversation: number; branches: MainBranch[] };
+export type MainState = {
+	conversation: number;
+	branches: MainBranch[];
+	/** 早于或等于此提交号的输入不能假定当前主分支一直活跃。 */
+	switchedThrough?: SubmissionId;
+};
 
 /**
  * The session's top-level conversations (`docs/tree.md`): conversation 1 and the branches `/tree` created, in creation

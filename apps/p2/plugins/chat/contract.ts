@@ -19,6 +19,7 @@ import {
 	unsafe,
 } from "@p2/app/v1";
 import type { ActiveStats } from "@p2/app/v1/worker";
+import type { ReactElement } from "react";
 
 /**
  * Durable's conversation view as clients hold it: a window over the transcript (the newest 50 to 100 entries, `before`
@@ -264,6 +265,8 @@ export const SendRouters =
 export type EntryDisplay = {
 	readonly replyTo?: { readonly entryId: number; readonly name: string; readonly excerpt: string };
 	readonly note?: string;
+	/** 无模型、无作者的展示条目只允许贡献标记，不生成对话输入。 */
+	readonly marker?: { label: ReactElement; detail: string };
 };
 
 /**

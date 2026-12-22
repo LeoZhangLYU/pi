@@ -13,6 +13,7 @@ import { ModelConfig } from "../../plugins/models/contract.ts";
 import { Scheduler } from "../../plugins/schedule/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
 import { Subagents } from "../../plugins/subagents/contract.ts";
+import { CapabilityLookup } from "../../plugins/system-team/contract.ts";
 import { MessageTrace } from "../../plugins/trace/contract.ts";
 import { WECHAT_SESSION_ID, WechatDelivery, Weixin } from "../../plugins/wechat/contract.ts";
 import { type Fixture, hire, holdIn, poll, startFixture, textsOf, until } from "./helpers.ts";
@@ -57,8 +58,11 @@ describe("wechat answer forwarding (fake provider)", () => {
 	/** How many messages the signed-in owner sent (one, so the task's answer has no message of its own). */
 	let inbound = 0;
 	const originalFetch = globalThis.fetch;
+	const previous = process.env.P2_SYSTEM_TEAM;
+	let confirmation: string | undefined;
 
 	before(async () => {
+		process.env.P2_SYSTEM_TEAM = "observe";
 		fixture = await startFixture();
 		server = fixture.server.host;
 		app = fixture.browser();
@@ -119,6 +123,17 @@ describe("wechat answer forwarding (fake provider)", () => {
 								},
 							]
 						: [];
+				if (confirmation) {
+					msgs.push({
+						message_type: 1,
+						item_list: [{ type: 1, text_item: { text: confirmation } }],
+						message_id: 14,
+						from_user_id: "owner-1",
+						context_token: "ctx-2",
+						create_time_ms: Date.now(),
+					});
+					confirmation = undefined;
+				}
 				inbound += msgs.filter((msg) => msg.from_user_id === "owner-1").length;
 				return json({ ret: 0, get_updates_buf: "buf", msgs });
 			}
@@ -142,6 +157,8 @@ describe("wechat answer forwarding (fake provider)", () => {
 	});
 	after(async () => {
 		globalThis.fetch = originalFetch;
+		if (previous === undefined) delete process.env.P2_SYSTEM_TEAM;
+		else process.env.P2_SYSTEM_TEAM = previous;
 		await fixture?.close();
 	});
 
@@ -252,5 +269,122 @@ describe("wechat answer forwarding (fake provider)", () => {
 		assert.equal(sent.filter((text) => text.includes("Echo: [answered, no reply needed] Echo: staff")).length, 1);
 		assert.equal(sent.filter((text) => text.startsWith("Echo: [定时任务]")).length, 1);
 		assert.equal(sent.length, count);
+	});
+
+	it("同一轮补充消息不清除申请摘要，下一轮仍转发普通回答", async () => {
+		await poll(() => sent.some((text) => text.includes("Rewrite the user's WeChat message")), 60_000, "首次转发结束");
+		await until(chat.view, idle);
+		const offset = sent.length;
+		const request = await chat.send(
+			{
+				text: 'request_capability {"action":"assess","objective":"private document OCR"}',
+				requestId: "steered-request",
+			},
+			BACKGROUND_CONTEXT,
+		);
+		const extra = "补充：private document OCR 仅本地使用";
+		const steering = await chat.send(
+			{ text: extra, requestId: "steered-extra", whenBusy: "steer" },
+			BACKGROUND_CONTEXT,
+		);
+		const view = await until(chat.view, (v) => idle(v) && textsOf(v).includes(`Echo: ${extra}`));
+		const answer = view?.entries.findLast((e) => e.model?.[0]?.role === "assistant");
+		assert.ok(answer);
+		const trace = await holdIn(app, MessageTrace, { session: WECHAT_SESSION_ID, conversation: 1 }, "owner");
+		const run = await trace.lookup({ entry: answer.id }, BACKGROUND_CONTEXT);
+		assert.deepEqual(
+			run?.inputs.map((input) => input.submission),
+			[request.submissionId, steering.submissionId],
+		);
+		const result = view?.entries.flatMap((entry) => entry.model ?? []).findLast((m) => m.role === "toolResult");
+		assert.ok(result?.role === "toolResult" && result.toolName === "request_capability" && !result.isError);
+		const summary = result.content[0];
+		assert.ok(summary?.type === "text");
+		await chat.send({ text: "normal follow-up", requestId: "normal-after-steer" }, BACKGROUND_CONTEXT);
+		await poll(() => sent.includes("Echo: normal follow-up"), 60_000, "收到独立轮次的回答");
+		assert.deepEqual(sent.slice(offset), [summary.text, "Echo: normal follow-up"]);
+	});
+
+	it("中止申请轮次后，下一轮回答不被未完成的申请摘要替代", async () => {
+		await poll(() => sent.some((text) => text.includes("Rewrite the user's WeChat message")), 60_000, "首次转发结束");
+		await until(chat.view, idle);
+		const offset = sent.length;
+		const start = chat.view.value?.entries.at(-1)?.id ?? 0;
+		await chat.send(
+			{
+				text: 'request_capability {"action":"assess","objective":"interrupted request"}',
+				requestId: "interrupted-request",
+			},
+			BACKGROUND_CONTEXT,
+		);
+		await chat.send(
+			{ text: "slow confidential", requestId: "stop-before-answer", whenBusy: "steer" },
+			BACKGROUND_CONTEXT,
+		);
+		await until(
+			chat.view,
+			(v) =>
+				!idle(v) &&
+				textsOf(v).includes("slow confidential") &&
+				!!v?.entries.some(
+					(e) =>
+						e.id > start &&
+						e.model?.some((m) => m.role === "toolResult" && m.toolName === "request_capability" && !m.isError),
+				),
+		);
+		await chat.stop(BACKGROUND_CONTEXT);
+		await chat.send({ text: "after stop", requestId: "normal-after-stop" }, BACKGROUND_CONTEXT);
+		await poll(() => sent.length > offset, 60_000, "中止后的独立回答");
+		assert.deepEqual(sent.slice(offset), ["Echo: after stop"]);
+	});
+
+	it("排队的重置切断申请轮次，不替换重置后第一条回答", async () => {
+		await poll(() => sent.some((text) => text.includes("Rewrite the user's WeChat message")), 60_000, "首次转发结束");
+		await until(chat.view, idle);
+		const offset = sent.length;
+		const start = chat.view.value?.entries.at(-1)?.id ?? 0;
+		await chat.send(
+			{ text: 'request_capability {"action":"assess","objective":"reset request"}', requestId: "reset-request" },
+			BACKGROUND_CONTEXT,
+		);
+		await chat.reset({}, BACKGROUND_CONTEXT);
+		await chat.send({ text: "after reset", requestId: "normal-after-reset" }, BACKGROUND_CONTEXT);
+		const view = await until(chat.view, (v) => idle(v) && textsOf(v).includes("Echo: after reset"));
+		const entries = view?.entries.filter((entry) => entry.id > start) ?? [];
+		const result = entries.find((entry) =>
+			entry.model?.some((m) => m.role === "toolResult" && m.toolName === "request_capability"),
+		);
+		const reset = entries.find((entry) => entry.kind === "pi.reset");
+		assert.ok(result && reset?.byTaskId && result.id < reset.id);
+		await poll(() => sent.length > offset, 60_000, "重置后的回答");
+		assert.deepEqual(sent.slice(offset), ["Echo: after reset"]);
+	});
+
+	it("微信上的同意只是一条消息，不批准申请或返回需求详情", async () => {
+		await until(chat.view, idle);
+		const offset = sent.length;
+		const text =
+			'request_capability {"action":"assess","objective":"offline OCR","constraints":["local processing"]}';
+		await chat.send({ text, requestId: "assessment" }, BACKGROUND_CONTEXT);
+		const view = await until(chat.view, (v) => idle(v) && textsOf(v).includes(`Echo: ${text}`));
+		const result = view?.entries
+			.flatMap((entry) => entry.model ?? [])
+			.findLast((m) => m.role === "toolResult" && m.toolName === "request_capability");
+		assert.ok(result?.role === "toolResult" && !result.isError);
+		const summary = JSON.stringify(result.content);
+		assert.doesNotMatch(summary, /offline OCR|local processing/);
+		const id = summary.match(/[a-f0-9-]{36}/)?.[0];
+		assert.ok(id);
+		const lookup = await holdIn(app, CapabilityLookup, {}, "owner");
+		const before = await lookup.inspect({ id, session: WECHAT_SESSION_ID }, BACKGROUND_CONTEXT);
+		assert.equal(before?.assessment.phase, "unconfirmed");
+		const first = result.content[0];
+		assert.ok(first?.type === "text");
+		await poll(() => sent.length > offset, 60_000, "收到申请摘要");
+		assert.deepEqual(sent.slice(offset), [first.text]);
+		confirmation = `同意 ${id}`;
+		await poll(() => sent.some((message) => message.includes(`同意 ${id}`)), 60_000, "收到模拟微信回复");
+		assert.ok(sent.slice(offset).every((message) => !/offline OCR|local processing/.test(message)));
+		assert.deepEqual(await lookup.inspect({ id }, BACKGROUND_CONTEXT), before);
 	});
 });

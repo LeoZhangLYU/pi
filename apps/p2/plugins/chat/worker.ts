@@ -353,6 +353,12 @@ export default defineFacet((host) => {
 			};
 		const worker = workerOf(self);
 		const harness = harnessOf(self);
+		self.onLive(async (ctx) => {
+			const { init } = worker();
+			if (!init.isolation || init.values.session.resume === false) return;
+			harness().durable.resume();
+			await (await ctx.get(StatusReport, {})).push(ctx);
+		});
 		/** A participant's call: refused while the session moves, which waits for running calls (`Liveness.call`). */
 		const call = <T>(fn: () => Promise<T>): Promise<T> => worker().liveness.call(fn);
 		/** Refuses writes a plugin does not allow here (a one-shot agent's conversation); Stop is not one of them. */

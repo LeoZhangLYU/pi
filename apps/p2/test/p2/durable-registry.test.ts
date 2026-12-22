@@ -116,6 +116,54 @@ describe("durable registry bridge", () => {
 		assert.ok(published > before);
 	});
 
+	it("保护模式拒绝未知工具，自动安装的 tool_search 同样检查执行资格", async (t) => {
+		const source = (extension: string, name: string) =>
+			defineFacet((_host, self) => {
+				self.contribute(Extensions, {
+					[extension]: defineExtension({
+						name: extension,
+						tools: [
+							defineTool({
+								name,
+								description: name,
+								parameters: obj({}),
+								deferred: true,
+								execute: async () => ({}),
+							}),
+						],
+					}),
+				});
+			});
+		const fixture = await testHost({
+			address: Session({ id: "w" }),
+			kind: "worker",
+			facets: [source("unknown", "read")],
+		});
+		t.after(() => fixture.close());
+		const reader = durableRegistry(
+			await fixture.host.registry(Extensions, BACKGROUND_CONTEXT),
+			await fixture.host.registry(ExtensionSwitches, BACKGROUND_CONTEXT),
+			BACKGROUND_CONTEXT,
+			async () => {
+				throw new Error("lease revoked");
+			},
+		);
+		assert.throws(() => reader.snapshot(), /Unapproved/);
+		await fixture.reload([source("coding-tools", "unknown")]);
+		assert.throws(() => reader.snapshot(), /Unapproved/);
+		await fixture.reload([source("coding-tools", "read")]);
+		const snapshot = reader.snapshot();
+		for (const name of ["coding-tools", "tool-search"]) {
+			const tool = snapshot.extension(name)?.tools?.[0];
+			assert.ok(tool);
+			// 检查发生在读取任何工具 API 之前。
+			await assert.rejects(
+				async () => tool.execute({ query: "read" }, {} as never, BACKGROUND_CONTEXT),
+				/lease revoked/,
+			);
+		}
+	});
+
 	it("installs tool_search once while code mode is off and deferred tools the model may call exist", async (t) => {
 		const deferredTool = (name: string, callers?: readonly ("model" | "tools")[]) =>
 			defineFacet((_host, self) =>

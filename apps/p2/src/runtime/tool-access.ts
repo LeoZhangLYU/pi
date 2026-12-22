@@ -25,6 +25,8 @@ export type ToolAccess = {
 	 * tools by the sandbox), `never`, or only when the owner picked the capability.
 	 */
 	readonly locked?: "pass" | "never" | LockCapability;
+	/** 受保护的顶层对话在发送请求前重新检查动态许可；执行时仍须独立检查。 */
+	readonly mayOffer?: (conversation: number, context: Context) => Promise<boolean>;
 	/**
 	 * The MCP server this tool is one of, as the MCP plugin registers it: a team member gets an owner server's tools only
 	 * when its grants name the server (the subagents plugin filters by it); project servers are never filtered.
