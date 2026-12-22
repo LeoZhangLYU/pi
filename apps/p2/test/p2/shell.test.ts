@@ -154,7 +154,9 @@ describe("user shell commands", () => {
 		assert.equal(shells(owner.view.value).length, 2);
 		// The web shows it as a plain notice: `$ command`, the output fenced, how it ended.
 		const transcript = buildTranscript(wholeView(owner.view.value!));
-		const marker = transcript.items.find((item) => item.type === "marker" && item.label.startsWith("$ echo out"));
+		const marker = transcript.items.find(
+			(item) => item.type === "marker" && typeof item.label === "string" && item.label.startsWith("$ echo out"),
+		);
 		assert(marker?.type === "marker");
 		assert.match(marker.detail ?? "", /```\nout\nerr\n```|```\nerr\nout\n```/);
 		assert.match(marker.detail ?? "", /Exited with code 3/);

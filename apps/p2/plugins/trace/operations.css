@@ -1,0 +1,138 @@
+.sheet.ops {
+	max-width: min(94vw, 920px);
+}
+@media (max-width: 699px) {
+	.sheet.ops {
+		max-width: 100%;
+	}
+}
+.ops summary {
+	min-height: var(--row);
+	padding: var(--s3) 0;
+	cursor: pointer;
+}
+.ops details[open] summary {
+	background: var(--hover);
+}
+.ops-tabs {
+	display: flex;
+	gap: var(--s1);
+	margin-bottom: var(--s2);
+}
+.ops-tabs button {
+	text-align: center;
+	flex: 1;
+	min-width: 0;
+	border-radius: var(--radius);
+}
+.ops-tabs button[aria-pressed="true"] {
+	background: var(--hover);
+	font-weight: var(--fw-strong);
+}
+.ops h3 {
+	font-size: var(--fs-md);
+	margin: var(--s4) 0 var(--s1);
+}
+.ops-warning {
+	color: var(--bad);
+	min-height: var(--row);
+	font-size: var(--fs-sm);
+}
+.ops-facts {
+	margin: 0;
+}
+.ops-facts div {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--s2);
+	border-bottom: 1px solid var(--line);
+	padding: var(--s1) 0;
+}
+.ops-facts dt {
+	color: var(--muted);
+}
+.ops-facts dd {
+	margin: 0;
+	text-align: end;
+}
+.ops label {
+	display: grid;
+	gap: var(--s1);
+	margin-top: var(--s3);
+}
+.ops .input {
+	width: 100%;
+	min-width: 0;
+}
+.ops .sheet-body {
+	font-size: var(--fs-sm);
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.5;
+}
+.ops button,
+.ops input,
+.ops-link {
+	min-height: var(--row);
+}
+.ops button:active,
+.ops-link:active {
+	background: var(--hover);
+}
+@media (hover: hover) {
+	.ops button:hover,
+	.ops-link:hover {
+		background: var(--hover);
+	}
+}
+.ops-tree,
+.ops-tree ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.ops-tree ul {
+	padding-inline-start: var(--s5);
+}
+.ops-tree li {
+	position: relative;
+	padding-top: var(--s2);
+}
+.ops-tree ul > li::before {
+	content: "└";
+	position: absolute;
+	inset-inline-start: calc(-1 * var(--s5));
+	top: var(--s4);
+	color: var(--muted);
+}
+.ops-node {
+	display: flex;
+	align-items: baseline;
+	gap: var(--s2);
+	justify-content: space-between;
+}
+.ops-node button {
+	text-align: start;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.ops-node strong {
+	font-size: var(--fs-md);
+	margin-inline-end: var(--s1);
+}
+.ops small,
+.ops-detail {
+	display: block;
+	font-size: var(--fs-sm);
+	color: var(--muted);
+}
+.ops-state {
+	text-align: end;
+	flex: none;
+}
+.ops-link {
+	padding-inline: var(--s2);
+	color: var(--text);
+	text-decoration: underline;
+	text-underline-offset: var(--s1);
+}

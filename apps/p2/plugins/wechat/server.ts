@@ -24,6 +24,7 @@ import {
 	StatusStore,
 	WECHAT_SESSION_ID,
 	WechatDelivery,
+	WechatHealth,
 	Weixin,
 	WeixinService,
 	type WeixinState,
@@ -77,6 +78,48 @@ export function healModel(
 }
 
 export default defineFacet((host) => {
+	// 仅观察现有收发循环；健康查询不能持有 Weixin 或启动轮询。
+	let activity:
+		| { savedAt: number; botId: string; userId: string; lastPoll?: number; lastInbound?: number; expired: boolean }
+		| undefined;
+	host.serve(WechatHealth, (_params, principal, self) => {
+		if (!isOwner(principal)) throw forbidden("owners only");
+		const catalog = self.get(Catalog, {});
+		const server = self.get(Server, {});
+		return {
+			variant: "owner",
+			members: {
+				snapshot: async () => {
+					const store = await WechatStore.open(server.info.value.dataDir);
+					const account = await store.read();
+					if (!account) return { configured: false, expired: false };
+					const row = catalog.sessions.value.find((s) => s.id === WECHAT_SESSION_ID);
+					const box = row && (await store.readOutbox(account, row.createdAt));
+					const last = box && (await store.readReceipts(box)).at(-1);
+					const current =
+						activity?.savedAt === account.savedAt &&
+						activity.botId === account.botId &&
+						activity.userId === account.userId
+							? activity
+							: undefined;
+					return {
+						configured: true,
+						expired: current?.expired ?? false,
+						...(current?.lastPoll ? { lastPoll: current.lastPoll } : {}),
+						...(current?.lastInbound ? { lastInbound: current.lastInbound } : {}),
+						...(box
+							? {
+									pending: box.pending.length,
+									attempts: box.pending.reduce((n, p) => n + p.attempts, 0),
+									overdue: box.pending.filter((p) => p.nextAt > 0 && p.nextAt < Date.now() - 60000).length,
+								}
+							: {}),
+						...(last ? { lastAccepted: last.acceptedAt } : {}),
+					};
+				},
+			},
+		};
+	});
 	// The bot runs as its own local object: one is created the first time anyone gets it and stays up with the
 	// process, which is what a receive loop needs. The owner's view below only forwards to it.
 	// `linger`: once the settings page (or anything else) has got the bot, its object stays live long after the last
@@ -401,6 +444,7 @@ export default defineFacet((host) => {
 				if (controller.signal.aborted) return;
 				awaitingAnswer = true;
 				sentAt = Date.now();
+				if (activity) activity.lastInbound = sentAt;
 			};
 
 			// 只有第一次绑定既有会话才跳过历史回答。之后从上次已入队的位置继续，而非从最新回答开始。
@@ -678,7 +722,20 @@ export default defineFacet((host) => {
 						}
 						const result = await getUpdates(fetch, account, buf, controller.signal);
 						if (controller.signal.aborted) return;
+						if (
+							activity?.savedAt !== account.savedAt ||
+							activity.botId !== account.botId ||
+							activity.userId !== account.userId
+						)
+							activity = {
+								savedAt: account.savedAt,
+								botId: account.botId,
+								userId: account.userId,
+								expired: false,
+							};
 						const decision = nextPollDelay(result, backoff);
+						activity.expired = decision.stop;
+						if (result.ok) activity.lastPoll = Date.now();
 						if (decision.stop) {
 							await set({ status: "error", error: "token-expired", account: undefined }, ctx);
 							return;

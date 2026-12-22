@@ -148,7 +148,8 @@ workerMain(
 					}
 				}
 			}, context);
-			harness.durable.resume();
+			// 保护会话可仅为后台核验或投递而启动；等有权参与的用户打开对话再恢复旧业务。
+			if (!init.isolation) harness.durable.resume();
 		}
 		return { busy: liveness };
 	},

@@ -1,0 +1,175 @@
+.capability-result {
+	min-height: var(--row);
+	max-width: 100%;
+	text-align: start;
+	color: var(--text);
+	text-decoration: underline;
+	text-underline-offset: var(--s1);
+	cursor: pointer;
+}
+.capability-result:active,
+.capability-search button:active {
+	background: var(--user);
+}
+.capability-sheet {
+	padding: var(--x);
+}
+.capability-details {
+	overflow-wrap: anywhere;
+}
+.capability-details dl {
+	margin-block: var(--s4);
+}
+.capability-details dt,
+.capability-details time,
+.capability-search label {
+	color: var(--muted);
+	font-size: var(--fs-sm);
+}
+.capability-details dd {
+	margin: var(--s1) 0 var(--s3);
+	white-space: pre-wrap;
+}
+.capability-details code {
+	display: block;
+	font-family: var(--mono);
+}
+.capability-search {
+	display: flex;
+	align-items: end;
+	gap: var(--s2);
+	flex-wrap: wrap;
+	padding-block: var(--s3);
+}
+.capability-search label {
+	flex: 1;
+	min-width: 0;
+}
+.capability-search input,
+.capability-search button {
+	min-height: var(--row);
+	padding-inline: var(--s2);
+	color: var(--text);
+	border-radius: var(--radius);
+}
+.capability-search input {
+	width: 100%;
+	margin-top: var(--s1);
+	background: var(--bg);
+	border: 1px solid var(--line);
+	font-size: var(--fs-md);
+}
+.capability-search button {
+	background: var(--hover);
+	cursor: pointer;
+}
+.capability-search p {
+	width: 100%;
+}
+.system-controls {
+	overflow-wrap: anywhere;
+	padding-top: var(--s3);
+	margin-top: var(--s3);
+	border-top: 1px solid var(--line);
+}
+.system-controls fieldset {
+	min-inline-size: 0;
+	padding: 0;
+	border: 0;
+	margin: 0;
+}
+.system-controls section,
+.system-controls details {
+	padding-block: var(--s3);
+	border-top: 1px solid var(--line);
+	margin-top: var(--s2);
+}
+.system-controls p {
+	margin-block: var(--s2);
+	white-space: pre-wrap;
+}
+.system-controls small,
+.system-form label {
+	display: block;
+	color: var(--muted);
+	font-size: var(--fs-sm);
+}
+.system-row {
+	display: flex;
+	align-items: center;
+	gap: var(--s2);
+	flex-wrap: wrap;
+	min-height: var(--row);
+	margin-block: var(--s2);
+}
+.system-row > span,
+.system-row > strong {
+	flex: 1;
+	min-width: 0;
+}
+.system-controls button,
+.system-controls summary,
+.system-controls select {
+	cursor: pointer;
+	min-height: var(--row);
+}
+.system-controls button,
+.system-controls select,
+.system-form input:not([type="checkbox"]),
+.system-form textarea {
+	min-height: var(--row);
+	max-width: 100%;
+	padding: var(--s2) var(--s3);
+	color: var(--text);
+	font: inherit;
+	border-radius: var(--radius);
+	background: var(--hover);
+}
+.system-controls button:active,
+.system-controls summary:active {
+	background: var(--user);
+}
+.system-controls button:disabled {
+	cursor: wait;
+	color: var(--muted);
+}
+.system-controls [data-testid="system-confirm"] {
+	background: var(--text);
+	color: var(--bg);
+}
+.system-controls [role="alert"] {
+	color: var(--bad);
+}
+.system-form,
+.system-preview {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--s3);
+	padding-block: var(--s3);
+}
+.system-form input:not([type="checkbox"]),
+.system-form select,
+.system-form textarea {
+	display: block;
+	width: 100%;
+	font-size: var(--fs-md);
+	margin-top: var(--s1);
+	background: var(--bg);
+	border: 1px solid var(--line);
+}
+.system-form label.system-check {
+	display: flex;
+	align-items: center;
+	gap: var(--s1);
+	min-height: var(--row);
+	color: var(--text);
+}
+.system-preview > div {
+	white-space: pre-wrap;
+}
+.system-preview .system-row {
+	justify-content: flex-end;
+}
+.system-controls summary {
+	line-height: var(--row);
+}

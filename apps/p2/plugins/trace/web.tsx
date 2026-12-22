@@ -1,4 +1,12 @@
-import { BACKGROUND_CONTEXT, type Context, contribute, defineFacet, Translations, withCancel } from "@p2/app/v1";
+import {
+	BACKGROUND_CONTEXT,
+	type Context,
+	contribute,
+	defineFacet,
+	liveIn,
+	Translations,
+	withCancel,
+} from "@p2/app/v1";
 import {
 	closeLayers,
 	openLayer,
@@ -9,24 +17,35 @@ import {
 	Slots,
 	TraceAction,
 	useMessages,
+	useNavigation,
 	useObject,
 	useOwner,
+	useReadable,
 	useRoute,
 	useSheet,
 	useStatus,
 } from "@p2/app/v1/web";
 import { type ReactNode, useContext, useEffect, useState } from "react";
+import { Sessions } from "../sessions/contract.ts";
 import { type Delivery, WECHAT_SESSION_ID, WechatDelivery } from "../wechat/contract.ts";
-import { MessageTrace, type Trace } from "./contract.ts";
+import { type Chain, MessageTrace, TeamTrace, type Trace } from "./contract.ts";
+import { labels } from "./labels.ts";
 import { traceMessages } from "./messages.ts";
+import { metrics } from "./metrics.ts";
+import { OperationsButton, OperationsHost, TeamButton } from "./Operations.tsx";
 import "./style.css";
 
 const name = "message-trace";
 
 export default defineFacet((host) => {
 	contribute(host, "p2.web-message-trace", (self) => {
-		self.contribute(Slots, { [name]: TraceLayer });
-		self.contribute(Translations, traceMessages.translations);
+		self.contribute(Slots, {
+			[name]: TraceLayer,
+			"operations-alerts": OperationsHost,
+			"team-operations": TeamButton,
+			"sidebar-foot:operations": OperationsButton,
+		});
+		self.contribute(Translations, [...traceMessages.translations, ...labels.translations, ...metrics.translations]);
 	});
 });
 
@@ -36,15 +55,17 @@ function TraceLayer({ children }: { children?: ReactNode }) {
 	const route = useRoute();
 	const sheet = useSheet(name);
 	if (!owner || !session || session !== route.session) return children;
-	const entry = Number(sheet?.locator);
+	const target = /^(?:(\d+):)?(\d+)$/.exec(sheet?.locator ?? "");
+	const conversation = target?.[1] ? Number(target[1]) : route.conversation;
+	const entry = Number.isSafeInteger(conversation) && conversation > 0 ? Number(target?.[2]) : NaN;
 	return (
 		<TraceAction.Provider value={Button}>
 			{children}
 			{sheet && (
 				<TraceSheet
-					key={`${session}:${route.conversation}:${entry}`}
+					key={`${session}:${conversation}:${entry}`}
 					session={session}
-					conversation={route.conversation}
+					conversation={conversation}
 					entry={entry}
 				/>
 			)}
@@ -95,8 +116,18 @@ type Target = { session: string; conversation: number; entry: number };
 function TraceSheet(target: Target) {
 	const { t } = useMessages(traceMessages);
 	const [version, refresh] = useState(0);
+	const nav = useNavigation();
+	const route = useRoute();
 	return (
-		<Sheet title={t("title")} onClose={closeLayers} className="trace-sheet" testId={name}>
+		<Sheet
+			title={t("title")}
+			onClose={closeLayers}
+			onBack={
+				route.layers.length > 1 ? () => void nav.close((r) => ({ ...r, layers: r.layers.slice(0, -1) })) : undefined
+			}
+			className="trace-sheet"
+			testId={name}
+		>
 			{Number.isSafeInteger(target.entry) && target.entry > 0 ? (
 				<>
 					<button
@@ -120,6 +151,8 @@ function TraceSheet(target: Target) {
 function TraceBody({ session, conversation, entry }: Target) {
 	const { t } = useMessages(traceMessages);
 	const reader = useObject(MessageTrace, { session, conversation });
+	const sessions = liveIn(useObject(Sessions, session === WECHAT_SESSION_ID ? {} : undefined), "owner");
+	const main = useReadable(sessions?.sessions)?.find((s) => s.id === session)?.main;
 	const trace = useLookup<Trace | null>(reader, useStatus(reader), entry);
 	if (trace === "failed") return <output>{t("unavailable")}</output>;
 	if (!trace) return <output>{trace === null ? t("missing") : t("loading")}</output>;
@@ -134,7 +167,10 @@ function TraceBody({ session, conversation, entry }: Target) {
 			</div>
 			{trace.problem && <div className="trace-error">{t(trace.problem)}</div>}
 			{trace.partial && <div className="muted">{t("partial")}</div>}
-			{session === WECHAT_SESSION_ID && trace.answer !== undefined && <DeliveryRow entry={trace.answer} />}
+			{session === WECHAT_SESSION_ID && conversation === main && trace.answer !== undefined && (
+				<DeliveryRow entry={trace.answer} />
+			)}
+			<ChainSection session={session} conversation={conversation} entry={entry} />
 			<ol className="trace-steps">
 				{[...trace.inputs, ...trace.events]
 					.sort((a, b) => a.entry - b.entry)
@@ -172,6 +208,107 @@ function TraceBody({ session, conversation, entry }: Target) {
 			</ol>
 		</>
 	);
+}
+
+function ChainSection({ session, conversation, entry }: Target) {
+	const { t } = useMessages(traceMessages);
+	const [shown, toggle] = useState(false);
+	const ref = useObject(TeamTrace, shown ? { session, conversation } : undefined);
+	const chain = useLookup<Chain | null>(ref, useStatus(ref), entry);
+	return (
+		<div>
+			<button
+				className="ops-link"
+				type="button"
+				data-testid="team-trace"
+				aria-expanded={shown}
+				onClick={() => toggle(!shown)}
+			>
+				{t("chain")}
+			</button>
+			{shown &&
+				(!chain || chain === "failed" ? (
+					<output>{chain === undefined ? t("loading") : t("unavailable")}</output>
+				) : (
+					<>
+						<div>
+							{chain.tokens.toLocaleString()} Token · {t("estimate")}{" "}
+							{chain.cost > 0 ? chain.cost.toFixed(5) : "—"}
+							{chain.unpriced > 0 && ` · ${t("unpriced")}`}
+						</div>
+						{chain.partial && <output>{t("partial")}</output>}
+						{!chain.hops.length && <output>{t("noLink")}</output>}
+						<ol className="trace-steps">
+							{chain.hops.map((h, i) => (
+								<li className="trace-line" key={`${h.parent}:${i}`} data-hop={h.via}>
+									<div>
+										#{h.parent}
+										<small>{t(h.via)}</small>
+									</div>
+									<div>
+										<strong>{h.name}</strong> {h.delegation !== undefined && `#${h.delegation}`}{" "}
+										{h.status && hopStatus(h.status, t)}
+										{h.entry !== undefined && (
+											<button
+												type="button"
+												className="ops-link"
+												onClick={() =>
+													openLayer({ kind: "sheet", name, locator: `${h.conversation}:${h.entry}` })
+												}
+											>
+												#{h.entry}
+											</button>
+										)}
+										{h.shared ? (
+											<small>{t("shared")}</small>
+										) : (
+											h.entry !== undefined && (
+												<>
+													<small>
+														{t("calls")} {h.models} · {t("tools")} {h.tools} ·{" "}
+														{h.finalizeProblem ? "—" : h.tokens.toLocaleString()} Token
+													</small>
+													{h.at !== undefined && h.endedAt !== undefined && (
+														<small>
+															{t("elapsed")} {Math.max(0, h.endedAt - h.at)} ms
+														</small>
+													)}
+													{(h.errors > 0 || h.retries > 0) && (
+														<small>
+															{t("errors")} {h.errors} · {t("retries")} {h.retries}
+														</small>
+													)}
+													{h.fallback && <small>{t("fallback")}</small>}
+													{h.finalize && <small>{t(h.finalizeProblem ?? "finalize")}</small>}
+												</>
+											)
+										)}
+									</div>
+								</li>
+							))}
+						</ol>
+					</>
+				))}
+		</div>
+	);
+}
+
+function hopStatus(
+	status: string,
+	t: (key: "complete" | "working" | "waiting" | "stopping" | "stopped" | "failed" | "placed" | "unanswered") => string,
+) {
+	if (status === "done") return t("complete");
+	if (
+		status === "working" ||
+		status === "waiting" ||
+		status === "stopping" ||
+		status === "stopped" ||
+		status === "failed" ||
+		status === "placed" ||
+		status === "unanswered"
+	)
+		return t(status);
+	return "";
 }
 
 function Clock({ at }: { at?: number }) {

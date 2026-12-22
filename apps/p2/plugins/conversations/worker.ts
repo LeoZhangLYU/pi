@@ -1,17 +1,22 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import {
 	AssistantEntry,
+	CompactionEntry,
 	type Cursor,
+	type Conversation as DurableConversation,
 	defineExtension,
 	type EntryId,
 	type EntryRecord,
 	LiveDoc,
+	ResetEntry,
 	type RunFailure,
 	section,
+	ToolResultEntry,
 } from "@earendil-works/pi-durable";
-import { bool, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import { bool, compile, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import {
 	type AcceptsTable,
+	type Context,
 	defineFacet,
 	expectVariant,
 	forbidden,
@@ -35,7 +40,11 @@ import {
 } from "@p2/app/v1/worker";
 import { Conversation } from "../chat/contract.ts";
 import { StatusReport } from "../status/contract.ts";
+import { SummarySchema, summaryText } from "../system-team/contract.ts";
+import { WECHAT_SESSION_ID } from "../wechat/contract.ts";
 import { Conversations, PeerConversation, type Query, type Reply } from "./contract.ts";
+
+const capabilitySummary = compile(SummarySchema);
 
 /** The tool's arguments: one flat object for every action, checked per action by `queryOf`. */
 const PARAMETERS = obj(
@@ -224,6 +233,7 @@ export default defineFacet((host) => {
 								}
 							} else {
 								// Forward from the cursor: the oldest completed answer after it, so a watcher drains in order.
+								const wechat = worker().init.values.session.id === WECHAT_SESSION_ID;
 								let scanned = 0;
 								for (; scanned < 2000 && chosen === undefined; ) {
 									const page = await main.entries(
@@ -235,8 +245,9 @@ export default defineFacet((host) => {
 									for (const entry of page.items) {
 										scanned++;
 										lastScanned = entry.id;
-										const text = completedText(entry);
-										if (text === undefined) continue;
+										const answer = completedText(entry);
+										if (answer === undefined) continue;
+										const text = wechat ? await wechatAnswer(main, entry.id, answer, ctx) : answer;
 										chosen = {
 											text: text.slice(0, 65536),
 											entryId: entry.id,
@@ -335,6 +346,44 @@ function replyText(result: Reply): string {
 		case "restore":
 			return `Restored ${result.to}.`;
 	}
+}
+
+const unavailable = "无法获取能力申请摘要，请在原对话中查看。";
+
+// 转发游标可能停在一轮中间。按回答倒查，不让同一轮的引导消息或压缩摘要切断申请。
+async function wechatAnswer(main: DurableConversation, id: EntryId, answer: string, ctx: Context) {
+	const results: ToolResultMessage[] = [];
+	let cursor: Cursor | undefined;
+	history: for (let scanned = 0; scanned < 2000; ) {
+		const page = await main.entries({ maxEntryId: id }, 100, cursor, ctx);
+		for (const entry of page.items) {
+			scanned++;
+			if (entry.id === id) continue;
+			const message = entry.model?.[0];
+			if (message?.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "length"))
+				break history;
+			// 空闲时提交的新输入没有任务归属；排队的引导消息由生成任务在工具之后写入。
+			if (
+				ResetEntry.is(entry) ||
+				(message?.role === "user" && entry.byTaskId === undefined && !CompactionEntry.is(entry))
+			)
+				break history;
+			if (ToolResultEntry.is(entry) && message?.role === "toolResult" && message.toolName === "request_capability")
+				results.push(message);
+		}
+		if (!page.next) break;
+		if (scanned >= 2000) return unavailable;
+		cursor = page.next;
+	}
+	const summaries = new Map<string, string>();
+	for (const message of results.reverse()) {
+		if (!message.isError && capabilitySummary.check(message.details)) {
+			summaries.set(message.details.id, summaryText(message.details));
+		} else {
+			summaries.set("error", unavailable);
+		}
+	}
+	return summaries.size ? [...summaries.values()].join("\n") : answer;
 }
 
 /** The text of `entry` when it is a completed answer (a stop, non-empty assistant message), else undefined. */

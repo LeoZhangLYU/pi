@@ -14,7 +14,7 @@ import {
 	serveNative,
 } from "@p2/app/v1";
 import { listLocalDirectory } from "@p2/app/v1/node";
-import { Hosts, Server } from "@p2/app/v1/server";
+import { Hosts, Server, serverOf } from "@p2/app/v1/server";
 import { Catalog, type Session } from "../sessions/contract.ts";
 import { StatusStore } from "../status/contract.ts";
 import { type Child, ChildStore } from "../subagents/contract.ts";
@@ -129,6 +129,7 @@ export default defineFacet((host) => {
 
 	host.serve(EnvService, (_params, self) => {
 		const server = self.get(Server, {});
+		const natives = serverOf(self);
 		const catalog = self.get(Catalog, {});
 		const children = self.get(ChildStore, {});
 		const tested = self.state(Tests);
@@ -149,9 +150,13 @@ export default defineFacet((host) => {
 				),
 			(opened) => opened.close(),
 		);
+		const available = () => {
+			if (natives().execution) throw forbidden("Protected sessions cannot use SSH or host sandboxes");
+			return manager.value;
+		};
 		self.contribute(EnvManagers, {
 			get manager() {
-				return manager.value;
+				return available();
 			},
 		});
 		// envs.json as the store last read it validly, and why the last read failed: `reload` resolves after the store
@@ -166,8 +171,8 @@ export default defineFacet((host) => {
 			tests: self.derive([tested], ([value]) => value.tests),
 			failure: self.derive([snapshot], ([value]) => value.error),
 			test: async ({ name }, ctx) => {
-				const config = await manager.value.config(name);
-				const test = await manager.value.test(name);
+				const config = await available().config(name);
+				const test = await available().test(name);
 				await tested.change((draft) => {
 					draft.tests[name] = { revision: envRevision(config), test };
 				}, ctx);
@@ -185,6 +190,7 @@ export default defineFacet((host) => {
 		(_params, principal, self) => {
 			if (!isOwner(principal)) throw forbidden("environments are owner-only");
 			const service = self.get(EnvService, {});
+			const natives = serverOf(self);
 			const manager = nativeOf(self, EnvManagers, "The SSH manager");
 			const catalog = self.get(Catalog, {});
 			const store = self.get(ChildStore, {});
@@ -253,8 +259,10 @@ export default defineFacet((host) => {
 						return { publicKey, identityFile: manager().manager.keyPath(name) };
 					},
 					publicKey: async ({ name }) => (await manager().manager.publicKey(name)) ?? null,
-					listDirectory: ({ env, path }) =>
-						env ? manager().manager.listDirectory(env, path) : listLocalDirectory(path),
+					listDirectory: ({ env, path }) => {
+						if (natives().execution) throw forbidden("Protected sessions cannot browse host directories");
+						return env ? manager().manager.listDirectory(env, path) : listLocalDirectory(path);
+					},
 					sandboxStatus: ({ name }) => manager().manager.sandboxStatus(name),
 					sandboxStart: ({ name }) => manager().manager.sandboxStart(name),
 					sandboxStop: ({ name }) => manager().manager.sandboxStop(name),

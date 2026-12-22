@@ -11,6 +11,7 @@ import { portsActivity } from "../../plugins/ports/activity.tsx";
 import { powershellActivity } from "../../plugins/powershell/activity.tsx";
 import { sendFileActivity } from "../../plugins/send-file/activity.tsx";
 import { subagentActivity } from "../../plugins/subagents/activity.tsx";
+import { draftActivity, requestActivity } from "../../plugins/system-team/activity.tsx";
 import { terminalActivity } from "../../plugins/terminals/activity.tsx";
 import type { Detail, ToolActivityTable } from "../../src/web/activity/model.ts";
 import { Messages, rowEstimates, transcriptRows } from "../../src/web/Chat.tsx";
@@ -29,6 +30,8 @@ export const PLUGIN_TOOLS: ToolActivityTable = new Map(
 		conversations: conversationsActivity,
 		ports: portsActivity,
 		powershell: powershellActivity,
+		request_capability: requestActivity,
+		suggest_team_change: draftActivity,
 		send_file: sendFileActivity,
 		subagent: subagentActivity,
 		terminal: terminalActivity,

@@ -21,6 +21,7 @@
 	"files": {
 		"includes": [
 			"src/**",
+			"examples/**",
 			"plugins/**",
 			"!plugins/terminals/vendor",
 			"test/**",

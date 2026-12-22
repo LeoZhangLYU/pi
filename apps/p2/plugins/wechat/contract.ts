@@ -24,6 +24,24 @@ import {
  */
 export const WECHAT_SESSION_ID = "e7c1a9b2-3d4f-4a5b-8c6d-7e8f9a0b1c2d";
 
+const HealthSchema = obj({
+	configured: bool(),
+	lastPoll: opt(num()),
+	lastInbound: opt(num()),
+	lastAccepted: opt(num()),
+	pending: opt(int()),
+	attempts: opt(int()),
+	overdue: opt(int()),
+	expired: bool(),
+});
+export type BotHealth = Static<typeof HealthSchema>;
+export const WechatHealth = remote("p2.wechat-health", {
+	version: 1,
+	params: {},
+	hostAddress: serverHost,
+	variants: { owner: { methods: { snapshot: method(undefined, HealthSchema) } } },
+});
+
 const DeliverySchema = union([
 	obj({ status: literal("unknown") }),
 	obj({ status: literal("pending"), attempts: int(), nextAt: int() }),

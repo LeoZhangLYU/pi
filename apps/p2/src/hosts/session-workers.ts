@@ -2,7 +2,9 @@
 // stopped when idle, its failure kept until a retry. On top: worker generations (in the worker principal and start
 // data), logs and owner notices, restarts after a crash (as v1), and the lifecycle steps of relocation and cloning,
 // serialized per session.
-import { realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { FollowAttachment, FollowObserver } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -19,6 +21,7 @@ import type {
 	WorkerState as SessionWorkerState,
 } from "../runtime/server.ts";
 import { WorkerBoundary } from "../runtime/session-worker.ts";
+import type { IsolationConfig } from "../runtime/system-execution.ts";
 import type { WorkerInit } from "../runtime/worker.ts";
 
 export type SessionWorkersOptions = {
@@ -27,6 +30,7 @@ export type SessionWorkersOptions = {
 	readonly app: string;
 	readonly dataDir: string;
 	readonly fake: boolean;
+	readonly isolation?: IsolationConfig;
 	readonly entry: string;
 	readonly execArgv: readonly string[];
 	readonly env?: Readonly<Record<string, string>>;
@@ -50,6 +54,7 @@ export class SessionWorkers implements SessionWorkerControl {
 	#baseInputs: BaseInputs | undefined;
 	readonly #options: SessionWorkersOptions;
 	readonly #generations = new Map<string, number>();
+	readonly #machineHomes = new Map<string, string>();
 	readonly #operations = new Map<string, Promise<unknown>>();
 	readonly #listeners = new Set<(event: HostEvent) => void>();
 	/** The followers of every worker's state (`observe`), and the state they were given last. */
@@ -129,7 +134,10 @@ export class SessionWorkers implements SessionWorkerControl {
 					this.#generations.set(session, generation);
 					processLogs.append(`${SESSION_PREFIX}${session}`, "event", `Starting worker generation ${generation}`);
 					const values = await options.values(session, context);
+					context.abortSignal?.throwIfAborted();
+					const isolation = options.isolation && { ...options.isolation, home: this.#newHome(session) };
 					const init: WorkerInit = {
+						...(isolation ? { isolation } : {}),
 						app: options.app,
 						dataDir: options.dataDir,
 						fake: options.fake,
@@ -332,9 +340,25 @@ export class SessionWorkers implements SessionWorkerControl {
 	}
 
 	/** Stops every worker; their exits are no news to subscribers (the server's objects close next). */
-	close(context: Context): Promise<void> {
+	async close(context: Context): Promise<void> {
 		this.#listeners.clear();
-		return this.workers.close(context);
+		await this.workers.close(context);
+		for (const session of this.#machineHomes.keys()) this.#removeHome(session);
+	}
+
+	// Worker 异常退出时无法运行自己的关闭钩子，Server 只回收本代分配的目录。
+	#newHome(session: string): string {
+		this.#removeHome(session);
+		const home = mkdtempSync(join(tmpdir(), "p2-machine-"));
+		this.#machineHomes.set(session, home);
+		return home;
+	}
+
+	#removeHome(session: string): void {
+		const home = this.#machineHomes.get(session);
+		if (!home) return;
+		rmSync(home, { recursive: true, force: true });
+		this.#machineHomes.delete(session);
 	}
 
 	/**
@@ -455,6 +479,7 @@ export class SessionWorkers implements SessionWorkerControl {
 			return;
 		}
 		const session = error.address.slice("session|".length);
+		this.#removeHome(session);
 		const exit = this.#exits.get(session);
 		this.#exits.delete(session);
 		const reason = exit ?? (error.error instanceof Error ? error.error.message : String(error.error));
@@ -502,6 +527,7 @@ export class SessionWorkers implements SessionWorkerControl {
 				const state = states[key];
 				if (JSON.stringify(state) === JSON.stringify(this.#states[key])) continue;
 				const session = key.slice("session|".length);
+				if (!state && !this.#status(session)) this.#removeHome(session);
 				const generation = this.generation(session);
 				const event: HostEvent =
 					state === undefined

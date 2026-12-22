@@ -63,6 +63,9 @@ export type Session = Static<typeof SessionSchema>;
 /** Cleanup completed before an archive call returns (e.g. session-owned port forwards). */
 export const SessionArchived = keyedRegistry<(session: string, ctx: Ctx) => Promise<void>>("p2.session-archived");
 
+/** 锁已持久化；原先已获准的工作须在锁定调用返回前停止或完成。 */
+export const SessionLocked = keyedRegistry<(session: string, ctx: Ctx) => Promise<void>>("p2.session-locked");
+
 /**
  * What a copy of a session takes over from its source (`/clone`, `/fork`; e.g. its project), called once the copy's row
  * exists and before its copying starts.

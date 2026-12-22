@@ -1,0 +1,9 @@
+{
+	"name": "task-notices",
+	"version": "1.0.0",
+	"type": "module",
+	"p2": {
+		"apiVersion": "1",
+		"displayName": "任务通知"
+	}
+}

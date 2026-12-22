@@ -6,7 +6,14 @@ import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Watchable, WatchCall, WatchHandle } from "@earendil-works/chord/watch";
-import type { Api, AssistantMessage, Message, Model } from "@earendil-works/pi-ai";
+import {
+	type Api,
+	type AssistantMessage,
+	lazyStream,
+	type Message,
+	type Model,
+	type Context as ModelContext,
+} from "@earendil-works/pi-ai";
 import type { Models, ModelsSimpleStreamOptions } from "@earendil-works/pi-ai/models";
 import {
 	AgentDoc,
@@ -32,7 +39,7 @@ import {
 	type Self,
 	serveKeyed,
 } from "./chord.ts";
-import { durableContext, durableRegistry, ExtensionSwitches, Extensions } from "./durable.ts";
+import { durableContext, durableRegistry, ExtensionSwitches, Extensions, protectedRequest } from "./durable.ts";
 import { hostFiles, sessionDirectory } from "./host-dirs.ts";
 import { isRooted, type Location, type LocationInput, sameLocation } from "./location.ts";
 import { topLevelConversations } from "./main-conversation.ts";
@@ -42,6 +49,7 @@ import { runFailedLine } from "./report-log.ts";
 import { purgeConversations } from "./session-purge.ts";
 import { durableStorage } from "./session-store.ts";
 import { type SessionInit, WorkerBoundary } from "./session-worker.ts";
+import { type IsolatedMachine, type IsolationConfig, openIsolatedMachine, WORKSPACE } from "./system-execution.ts";
 
 export { ExtensionSwitches, Extensions } from "./durable.ts";
 export { type Location, LocationSchema, locationText, sameLocation } from "./location.ts";
@@ -55,6 +63,7 @@ export type WorkerInit = {
 	readonly dataDir: string;
 	readonly fake: boolean;
 	readonly generation: number;
+	readonly isolation?: IsolationConfig & { readonly home?: string };
 	readonly values: { readonly session: SessionInit } & Readonly<Record<string, JsonValue>>;
 };
 
@@ -347,6 +356,7 @@ export const RelocationChecks = keyedRegistry<RelocationCheck>("p2.relocation-ch
 /** The session's Harness and its environments, opened by the core (`HarnessHost`), read at each use. */
 export type HarnessParts = {
 	readonly durable: DurableHarness;
+	readonly verifyIsolation?: () => Promise<void>;
 	/**
 	 * Every conversation's location and environment (also supplied to Durable): the session's for the main
 	 * conversation and its followers, a subagent's own (its environment and cwd, e.g. a git worktree) otherwise.
@@ -732,11 +742,48 @@ function openHarness(
 	};
 	// Model access is looked up at each use: the models plugin may reload or replace its configuration. Every generation
 	// request passes through `streamSimple` here, after Durable and the Harness's identity wrapper completed it.
+	const isolation = init.isolation;
+	let isolated: IsolatedMachine | undefined;
+	const verify = isolation
+		? async () => {
+				if (!isolated) throw new Error("Protected execution unavailable");
+				await isolated.check();
+			}
+		: undefined;
+	const observing = new AbortController();
+	const registry = durableRegistry(extensions, switches, durableContext(observing.signal), verify);
+	let reader: DocumentReader | undefined;
+	const prepare = verify
+		? async (request: ModelContext, options?: ModelsSimpleStreamOptions) => {
+				await verify();
+				if (!reader) throw new Error("The session's Harness is not open");
+				const context = options?.signal ? durableContext(options.signal) : BACKGROUND_CONTEXT;
+				return protectedRequest(request, options?.sessionId, registry, reader, context);
+			}
+		: undefined;
 	const requests = new WeakMap<AssistantMessage, ModelRequest>();
 	const models = new Proxy({} as Models, {
 		get: (_target, key) => {
 			const current = configured().models();
-			if (key === "streamSimple") return remembering(current, requests);
+			if (key === "streamSimple") return remembering(current, requests, prepare);
+			if (verify && key === "completeSimple") {
+				const complete: Models["completeSimple"] = (...args) => models.streamSimple(...args).result();
+				return complete;
+			}
+			if (verify && key === "fetchDeferred") {
+				const fetch: Models["fetchDeferred"] = (model, handle, options) =>
+					lazyStream(
+						model,
+						async () => {
+							await verify();
+							options?.signal?.throwIfAborted();
+							return current.streamDeferred(model, handle, options);
+						},
+						undefined,
+						options?.signal,
+					).result();
+				return fetch;
+			}
 			const value: unknown = Reflect.get(current, key, current);
 			return typeof value === "function" ? value.bind(current) : value;
 		},
@@ -749,6 +796,12 @@ function openHarness(
 	});
 	/** A machine: this one, or a remote environment's from the plugin providing them. */
 	const open = async (env: string | null, signal: AbortSignal): Promise<Machine> => {
+		if (isolation !== undefined) {
+			if (env !== null || session.cwd !== WORKSPACE || isolated)
+				throw new Error("Protected session cannot switch machines");
+			isolated = await openIsolatedMachine(init.app, isolation, "business", { signal, home: isolation.home });
+			return isolated;
+		}
 		if (env === null) return localMachine();
 		const remote = await whenPresent(environments, "remote", signal);
 		return remote.open(env);
@@ -758,7 +811,6 @@ function openHarness(
 		(await whenPresent(environments, "remote", signal)).sandbox(env);
 	const place = async (harness: DurableHarness, at: Location, context: Context) =>
 		(await placements.value.get("subagents")?.place(harness, at, values, context)) ?? { followers: [], own: [] };
-	let reader: DocumentReader | undefined;
 	/** The team member `id` is, when a plugin says it is one (subagents); no plugin: never a member. */
 	const lookupMember = async (
 		read: DocumentReader,
@@ -788,7 +840,6 @@ function openHarness(
 		},
 		(created) => created.close(),
 	);
-	const observing = new AbortController();
 	const durable: Native<DurableHarness> = self.open(
 		async (ctx) => {
 			// Generation needs model access: open once the models plugin has contributed it.
@@ -799,7 +850,7 @@ function openHarness(
 				storage,
 				{
 					models,
-					registry: durableRegistry(extensions, switches, durableContext(observing.signal)),
+					registry,
 					settings,
 					// The worker's recorder: Durable's submission and phase spans and the provider requests under them.
 					...(telemetry === undefined ? {} : { telemetry }),
@@ -866,6 +917,7 @@ function openHarness(
 		},
 	);
 	return {
+		verifyIsolation: verify,
 		get durable() {
 			return durable.value;
 		},
@@ -897,14 +949,31 @@ function openHarness(
 }
 
 /** `models.streamSimple` that remembers each request by its terminal message, for `HarnessParts.requestOf`. */
-function remembering(models: Models, requests: WeakMap<AssistantMessage, ModelRequest>): Models["streamSimple"] {
+function remembering(
+	models: Models,
+	requests: WeakMap<AssistantMessage, ModelRequest>,
+	prepare?: (request: ModelContext, options?: ModelsSimpleStreamOptions) => Promise<ModelContext>,
+): Models["streamSimple"] {
 	return (model, context, options) => {
-		const stream = models.streamSimple(model, context, options);
+		let sent = context;
+		// Durable 会把工具异常当作下一轮的输入，不能仅靠工具报错阻止再次调用模型。
+		const stream = prepare
+			? lazyStream(
+					model,
+					async () => {
+						sent = await prepare(context, options);
+						options?.signal?.throwIfAborted();
+						return models.streamSimple(model, sent, options);
+					},
+					undefined,
+					options?.signal,
+				)
+			: models.streamSimple(model, context, options);
 		// Registered before the caller awaits result(): the entry exists when Durable's afterResponse hooks run.
 		// result() never rejects; pi-ai encodes failures as `stopReason: "error"`.
 		void stream.result().then((message) => {
 			const { signal: _signal, telemetry: _telemetry, onPayload: _onPayload, ...kept } = options ?? {};
-			requests.set(message, { model, messages: context.messages, options: kept });
+			requests.set(message, { model, messages: sent.messages, options: kept });
 		});
 		return stream;
 	};

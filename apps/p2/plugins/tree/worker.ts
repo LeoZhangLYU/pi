@@ -13,6 +13,7 @@ import {
 	type Harness,
 	type JsonObject,
 	ROOT_CONVERSATION_ID,
+	type Tx,
 } from "@earendil-works/pi-durable";
 import {
 	type AcceptsTable,
@@ -302,13 +303,13 @@ async function navigate(
 			? ((await durable.snapshotAsOf(AgentDoc, chosen.conversationId, entry, context)) ?? {})
 			: undefined;
 	const conversation = await durable.commit(async (tx) => {
+		const state = await switching(tx, target);
 		let to = target;
 		if (to === undefined && point) to = (await tx.forkConversation(point.conversationId, point.id, OWNERLESS)).id;
 		else if (to === undefined) {
 			to = (await tx.createConversation(OWNERLESS)).id;
 			Object.assign(await tx.doc(AgentDoc, to), JSON.parse(JSON.stringify(agent)) as JsonObject);
 		}
-		const state = await tx.doc(MainDoc);
 		state.conversation = to;
 		if (!state.branches.some((branch) => branch.conversation === to))
 			state.branches.push({ conversation: to, label: previewOf(chosen)?.text ?? null });
@@ -324,8 +325,18 @@ async function select(durable: Harness, id: ConversationId, context: Context): P
 	if (!(await isTopLevel(durable, id, context))) throw new Error("Unknown branch");
 	if (id === (await mainConversation(durable, context))) return;
 	await durable.commit(async (tx) => {
-		(await tx.doc(MainDoc)).conversation = id;
+		(await switching(tx, id)).conversation = id;
 	}, context);
+}
+
+// 新建分支之前必须先读提交表。仅看最终主分支会漏掉两次推送之间的切走又切回。
+async function switching(tx: Tx, to: ConversationId | undefined) {
+	const state = await tx.doc(MainDoc);
+	if (state.conversation !== to) {
+		const [last] = (await tx.scanSubmissions({ order: "descending" }, 1)).items;
+		if (last) state.switchedThrough = last.id;
+	}
+	return state;
 }
 
 /**

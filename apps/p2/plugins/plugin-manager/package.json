@@ -1,0 +1,5 @@
+{
+	"name": "plugin-manager",
+	"private": true,
+	"type": "module"
+}

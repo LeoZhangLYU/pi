@@ -10,8 +10,9 @@ import {
 	isWorker,
 	record,
 	SessionLockSchema,
+	serveKeyed,
 } from "@p2/app/v1";
-import { SessionLock, SessionLocks } from "./contract.ts";
+import { SessionLock, SessionLocked, SessionLocks } from "./contract.ts";
 
 const Locks = defineState("p2.session-locks", {
 	schema: obj({ locks: record(SessionLockSchema) }),
@@ -22,7 +23,9 @@ const Locks = defineState("p2.session-locks", {
 });
 
 export function serveLocks(host: FacetHost): void {
+	serveKeyed(host, SessionLocked);
 	host.serve(SessionLocks, (_params, self) => {
+		const locked = self.registry(SessionLocked);
 		const state = self.state(Locks);
 		return {
 			locks: deriveTyped(self, [state], ([value]) => value.locks),
@@ -31,6 +34,7 @@ export function serveLocks(host: FacetHost): void {
 					if (lock === null) delete draft.locks[session];
 					else draft.locks[session] = lock;
 				}, ctx);
+				if (lock !== null) for (const stop of locked.value.values()) await stop(session, ctx);
 				return null;
 			},
 		};

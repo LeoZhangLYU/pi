@@ -11,7 +11,9 @@ import {
 	deriveTyped,
 	expectVariant,
 	forbidden,
+	type Self,
 	serveKeyed,
+	serveNative,
 	signalOf,
 } from "@p2/app/v1";
 import { ExtensionSwitches } from "@p2/app/v1/node";
@@ -32,6 +34,8 @@ import {
 	ReadOnlyConversations,
 	resolveDirectory,
 	SkillCatalogue,
+	TeamEventReader,
+	TeamEvents,
 	toolsByName,
 	WorkerStarts,
 	workerOf,
@@ -44,6 +48,7 @@ import {
 	memberOf,
 	oneShotMember,
 	Subagents as Registry,
+	readTeamEvents,
 	roleOf,
 } from "./contract.worker.ts";
 import { teamFiles } from "./files.ts";
@@ -302,11 +307,9 @@ export default defineFacet((host, self) => {
 		});
 	});
 
-	// The Team panel's work list: the registry's delegations, newest first, followed.
-	host.serve(TeamWork, ({ session }, principal, self) => {
-		if (!canView(principal, session)) throw forbidden("viewers only");
+	function followTeam(self: Self) {
 		const harness = harnessOf(self);
-		const registry = self.follow(async (observer, ctx) => {
+		return self.follow(async (observer, ctx) => {
 			const durable = harness().durable;
 			const observed = await durable.observeDoc(Registry, ROOT_CONVERSATION_ID, observer, ctx);
 			if (observed !== undefined) return observed;
@@ -316,6 +319,15 @@ export default defineFacet((host, self) => {
 			}, ctx);
 			return durable.observeDoc(Registry, ROOT_CONVERSATION_ID, observer, ctx);
 		});
+	}
+	serveNative(host, TeamEventReader);
+	self.contribute(TeamEventReader, readTeamEvents);
+	host.serve(TeamEvents, (_params, self) => ({
+		recent: deriveTyped(self, [followTeam(self)], ([value]) => value.completions ?? []),
+	}));
+	host.serve(TeamWork, ({ session }, principal, self) => {
+		if (!canView(principal, session)) throw forbidden("viewers only");
+		const registry = followTeam(self);
 		return {
 			variant: "reader",
 			members: {

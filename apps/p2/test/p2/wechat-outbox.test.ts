@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, whenLive } from "@p2/app/v1";
 import { Chat } from "../../plugins/chat/contract.ts";
 import { Sessions } from "../../plugins/sessions/contract.ts";
-import { WECHAT_SESSION_ID, WechatDelivery, Weixin } from "../../plugins/wechat/contract.ts";
+import { WECHAT_SESSION_ID, WechatDelivery, WechatHealth, Weixin } from "../../plugins/wechat/contract.ts";
 import { WechatStore } from "../../plugins/wechat/store.ts";
 import { type P2Server, startServer } from "../../src/hosts/server.ts";
 import { clientHost, holdIn, localOwner, poll, textsOf, until } from "./helpers.ts";
@@ -81,6 +81,14 @@ test(
 			assert.ok(receipts[0]!.acceptedAt > 0);
 			const pending = before.pending[0]!;
 			assert.ok(pending.attempts > 0);
+			const health = await holdIn(owner, WechatHealth, {}, "owner");
+			const metrics = await health.snapshot(BACKGROUND_CONTEXT);
+			assert.equal(metrics.pending, 1);
+			assert.equal(metrics.attempts, pending.attempts);
+			assert.equal(metrics.expired, true);
+			assert.ok(metrics.lastPoll);
+			assert.equal(metrics.lastAccepted, receipts[0]!.acceptedAt);
+			assert.doesNotMatch(JSON.stringify(metrics), /Echo:|owner|context|clientId|botId|Token/);
 			const delivery = await holdIn(owner, WechatDelivery, {}, "owner");
 			assert.deepEqual(await delivery.lookup({ entry: pending.entryId }, BACKGROUND_CONTEXT), {
 				status: "pending",

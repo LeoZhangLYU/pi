@@ -234,10 +234,12 @@ describe("one-shot agents and subagent archiving in the browser", { skip: !brows
 			await browser.evaluate(`document.querySelector('[data-testid=team-member-main] > small')?.textContent`),
 			"Idle",
 		);
-		// Read only: no buttons inside but Close.
-		assert.equal(
-			await browser.evaluate(`document.querySelectorAll('${TEAM_PANEL} button:not(.side-panel-resize)').length`),
-			1,
+		// 成员行保持只读；独立的运行中心不提供派工操作。
+		assert.deepEqual(
+			await browser.evaluate(
+				`[...document.querySelectorAll('${TEAM_PANEL} button:not(.side-panel-resize)')].map(e=>e.getAttribute('aria-label')||e.textContent)`,
+			),
+			["Close", "Operations"],
 		);
 		assert.equal(
 			await browser.evaluate(

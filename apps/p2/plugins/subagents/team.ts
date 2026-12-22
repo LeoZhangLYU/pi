@@ -276,6 +276,11 @@ export function endDelegation(
 	if (!delegation || !isOpen(delegation)) return delegation;
 	delegation.status = status;
 	delegation.endedAt = now;
+	// 派工编号和时间戳都不能用作完成游标，多项委派可能在同一次结算中结束。
+	state.completions ??= [];
+	const recent = state.completions;
+	recent.push({ seq: (recent.at(-1)?.seq ?? 0) + 1, id: delegation.id, member: delegation.to, status, at: now });
+	if (recent.length > 256) recent.shift();
 	if (result?.trim()) delegation.result = clip(result.trim(), DELEGATION_RESULT);
 	if (stoppedBy !== undefined) delegation.stoppedBy = stoppedBy;
 	const ended = Object.values(state.delegations ?? {})

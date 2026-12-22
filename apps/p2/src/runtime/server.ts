@@ -12,7 +12,7 @@ import {
 	method,
 	Translations,
 } from "@earendil-works/chord";
-import type { Context } from "@earendil-works/chord/context";
+import { type Context, createContextKey } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { CredentialStore, ModelsStore } from "@earendil-works/pi-ai";
 import type { MutableModels } from "@earendil-works/pi-ai/models";
@@ -35,6 +35,10 @@ import type { SignInState } from "./page.ts";
 import { pageMessages } from "./page-messages.ts";
 import { isOwner, type P2Principal } from "./principals.ts";
 import { record } from "./schema.ts";
+import type { ProtectedExecution } from "./system-execution.ts";
+
+// 同一个 Owner 的多个标签页共享 Remote 实例；高权限确认必须另行绑定服务器接受的那条连接。
+export const OwnerConnection = createContextKey<AbortSignal>("p2.owner-connection");
 
 export const ServerInfoSchema = obj({
 	/** The p2 app directory (`apps/p2`): its sources, docs and vendored files, for facets that start or describe them. */
@@ -126,6 +130,7 @@ export interface SessionWorkerControl {
 
 /** The server's natives, contributed by the core facet from the start. */
 export type ServerParts = {
+	readonly execution?: ProtectedExecution;
 	readonly resourceOptions: ServerResourceOptions;
 	readonly workers: SessionWorkerControl;
 	/**

@@ -218,6 +218,32 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 							),
 						]);
 					const text = userText(transcript.messages.findLast((message) => message.role === "user"));
+					const systemPrompt = transcript.messages.find((message) => message.role === "system");
+					const systemText =
+						systemPrompt?.role === "system"
+							? typeof systemPrompt.content === "string"
+								? systemPrompt.content
+								: systemPrompt.content.map((part) => part.text).join("")
+							: "";
+					const systemRole = /^P2_SYSTEM_TEAM_ROLE=(manager|operator|developer|reviewer)/.exec(systemText)?.[1];
+					if (systemRole) {
+						const answer =
+							systemRole === "manager"
+								? {
+										kind: "plan",
+										plan: {
+											operator: "Confirm this scope",
+											developer: "Prepare one Unicode sample",
+											reviewer: "Verify the frozen sample",
+										},
+									}
+								: systemRole === "operator"
+									? { kind: "scope", applicable: true }
+									: systemRole === "developer"
+										? { kind: "sample", sample: "A😀", expected: 2 }
+										: { kind: "review", passed: true };
+						return fauxAssistantMessage([fauxText(JSON.stringify(answer))]);
+					}
 					if (text.startsWith("empty-result ")) {
 						if (text === "empty-result delegate" && transcript.messages.at(-1)?.role === "user")
 							return fauxAssistantMessage(
@@ -361,7 +387,7 @@ export function createFakeModels(options: CreateModelsOptions = {}) {
 																		)
 																	: text.startsWith("team ")
 																		? fauxToolCall("team", JSON.parse(text.slice("team ".length)))
-																		: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|read|mcp__\w+) \{/.test(
+																		: /^(artifact|history_(search|read|handoff)|location_(envs|dirs|move)|tool_search|terminal|remember|read|request_capability|suggest_team_change|text_stats|mcp__\w+) \{/.test(
 																					text,
 																				)
 																			? fauxToolCall(
