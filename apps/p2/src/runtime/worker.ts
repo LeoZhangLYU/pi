@@ -39,8 +39,17 @@ import {
 	type Self,
 	serveKeyed,
 } from "./chord.ts";
-import { durableContext, durableRegistry, ExtensionSwitches, Extensions, protectedRequest } from "./durable.ts";
+import {
+	durableContext,
+	durableRegistry,
+	ExtensionSwitches,
+	Extensions,
+	hasLicensedTools,
+	licensedRequest,
+} from "./durable.ts";
 import { hostFiles, sessionDirectory } from "./host-dirs.ts";
+import { businessMachine } from "./local-business.ts";
+import type { BusinessProfile } from "./local-profile.ts";
 import { isRooted, type Location, type LocationInput, sameLocation } from "./location.ts";
 import { topLevelConversations } from "./main-conversation.ts";
 import { deniedForMember } from "./member-env.ts";
@@ -63,9 +72,14 @@ export type WorkerInit = {
 	readonly dataDir: string;
 	readonly fake: boolean;
 	readonly generation: number;
+	readonly business?: BusinessProfile;
 	readonly isolation?: IsolationConfig & { readonly home?: string };
 	readonly values: { readonly session: SessionInit } & Readonly<Record<string, JsonValue>>;
 };
+
+export function deferScheduling(init: WorkerInit) {
+	return !!init.isolation || (!!init.business && init.values.localBackground === true);
+}
 
 /**
  * Where the session works now. A worker starts at its spawn location (`SessionInit`) and follows `Sessions.relocate`
@@ -753,21 +767,22 @@ function openHarness(
 	const observing = new AbortController();
 	const registry = durableRegistry(extensions, switches, durableContext(observing.signal), verify);
 	let reader: DocumentReader | undefined;
-	const prepare = verify
-		? async (request: ModelContext, options?: ModelsSimpleStreamOptions) => {
-				await verify();
-				if (!reader) throw new Error("The session's Harness is not open");
-				const context = options?.signal ? durableContext(options.signal) : BACKGROUND_CONTEXT;
-				return protectedRequest(request, options?.sessionId, registry, reader, context);
-			}
-		: undefined;
+	const prepare = async (request: ModelContext, options?: ModelsSimpleStreamOptions) => {
+		if (verify) await verify();
+		if (!reader) throw new Error("The session's Harness is not open");
+		const context = options?.signal ? durableContext(options.signal) : BACKGROUND_CONTEXT;
+		return licensedRequest(request, options?.sessionId, registry, reader, context);
+	};
 	const requests = new WeakMap<AssistantMessage, ModelRequest>();
 	const models = new Proxy({} as Models, {
 		get: (_target, key) => {
 			const current = configured().models();
-			if (key === "streamSimple") return remembering(current, requests, prepare);
-			if (verify && key === "completeSimple") {
-				const complete: Models["completeSimple"] = (...args) => models.streamSimple(...args).result();
+			if (key === "streamSimple") return remembering(current, requests, !!verify, prepare);
+			if (key === "completeSimple") {
+				const complete: Models["completeSimple"] = (...args) =>
+					verify || hasLicensedTools(args[1])
+						? models.streamSimple(...args).result()
+						: current.completeSimple(...args);
 				return complete;
 			}
 			if (verify && key === "fetchDeferred") {
@@ -802,7 +817,8 @@ function openHarness(
 			isolated = await openIsolatedMachine(init.app, isolation, "business", { signal, home: isolation.home });
 			return isolated;
 		}
-		if (env === null) return localMachine();
+		if (env === null)
+			return init.business ? businessMachine(init.business, session.id, init.dataDir) : localMachine();
 		const remote = await whenPresent(environments, "remote", signal);
 		return remote.open(env);
 	};
@@ -952,23 +968,25 @@ function openHarness(
 function remembering(
 	models: Models,
 	requests: WeakMap<AssistantMessage, ModelRequest>,
-	prepare?: (request: ModelContext, options?: ModelsSimpleStreamOptions) => Promise<ModelContext>,
+	protectedMode: boolean,
+	prepare: (request: ModelContext, options?: ModelsSimpleStreamOptions) => Promise<ModelContext>,
 ): Models["streamSimple"] {
 	return (model, context, options) => {
 		let sent = context;
 		// Durable 会把工具异常当作下一轮的输入，不能仅靠工具报错阻止再次调用模型。
-		const stream = prepare
-			? lazyStream(
-					model,
-					async () => {
-						sent = await prepare(context, options);
-						options?.signal?.throwIfAborted();
-						return models.streamSimple(model, sent, options);
-					},
-					undefined,
-					options?.signal,
-				)
-			: models.streamSimple(model, context, options);
+		const stream =
+			protectedMode || hasLicensedTools(context)
+				? lazyStream(
+						model,
+						async () => {
+							sent = await prepare(context, options);
+							options?.signal?.throwIfAborted();
+							return models.streamSimple(model, sent, options);
+						},
+						undefined,
+						options?.signal,
+					)
+				: models.streamSimple(model, context, options);
 		// Registered before the caller awaits result(): the entry exists when Durable's afterResponse hooks run.
 		// result() never rejects; pi-ai encodes failures as `stopReason: "error"`.
 		void stream.result().then((message) => {

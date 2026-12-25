@@ -201,14 +201,14 @@ export default defineFacet((host) => {
 						existing.cwd === server.info.value.dataDir ||
 						existing.cwd.startsWith(`${server.info.value.dataDir}/`)
 					) {
-						await catalog.update({ id: existing.id, cwd: homedir() }, ctx);
+						await catalog.update({ id: existing.id, cwd: natives().local?.business?.roots[0] ?? homedir() }, ctx);
 					}
 					return existing;
 				}
 				return catalog.create(
 					{
 						id: WECHAT_SESSION_ID,
-						cwd: homedir(),
+						cwd: natives().local?.business?.roots[0] ?? homedir(),
 						title: "微信",
 						// The owner's default model: the bot's conversation belongs to the owner, not to a place with its
 						// own model choice.

@@ -60,10 +60,12 @@ export async function openIsolatedMachine(
 			return [
 				"/usr/bin/env",
 				"-i",
+				`--chdir=${home}`,
 				"PATH=/usr/bin:/bin",
 				`HOME=${home}`,
-				`TMPDIR=${home}`,
-				`GONDOLIN_SESSIONS_DIR=${home}/sessions`,
+				// QEMU 继承启动器的专用目录；Linux 的 Unix 套接字路径最多 107 字节。
+				"TMPDIR=/proc/self/cwd",
+				"GONDOLIN_SESSIONS_DIR=/proc/self/cwd/sessions",
 				process.execPath,
 				join(app, "scripts/system-vm.mjs"),
 				config.image,

@@ -5,6 +5,13 @@ export * from "../../runtime/default-model.ts";
 export * from "../../runtime/durable.ts";
 export * from "../../runtime/environments.ts";
 export { sessionDirectory, telemetryStore } from "../../runtime/host-dirs.ts";
+export {
+	businessCommand,
+	businessDirectory,
+	businessPolicyDigest,
+	listBusinessDirectory,
+} from "../../runtime/local-business.ts";
+export type { BusinessProfile } from "../../runtime/local-profile.ts";
 export * from "../../runtime/locked-file.ts";
 export * from "../../runtime/logs.ts";
 export * from "../../runtime/observe.ts";

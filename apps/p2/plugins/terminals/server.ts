@@ -12,7 +12,7 @@ import {
 	until,
 	type WorkerPrincipal,
 } from "@p2/app/v1";
-import { Hosts, Server, Upgrades, type WorkerState } from "@p2/app/v1/server";
+import { Hosts, Server, ServerNatives, Upgrades, type WorkerState } from "@p2/app/v1/server";
 import { Catalog, SessionArchived } from "../sessions/contract.ts";
 import { ChildStore, conversationLocation } from "../subagents/contract.ts";
 import { AgentTerminals, TerminalServiceObject, TerminalServices, Terminals } from "./contract.ts";
@@ -41,8 +41,10 @@ export default defineFacet((host) => {
 	});
 	host.serve(TerminalServiceObject, (_params, self) => {
 		const server = self.get(Server, {});
+		const natives = self.registry(ServerNatives);
 		const serviceResource = self.open(
-			async () => new TerminalService(server.info.value.dataDir, server.info.value.app),
+			async () =>
+				new TerminalService(server.info.value.dataDir, server.info.value.app, natives.value?.local?.business),
 			(service) => service.close(),
 		);
 		self.contribute(TerminalServices, {

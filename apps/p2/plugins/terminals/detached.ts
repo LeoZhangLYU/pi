@@ -6,6 +6,7 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { type BusinessProfile, businessPolicyDigest } from "@p2/app/v1/node";
 import { encodeFrame, MAX_BACKLOG, readFrames, type TerminalEvent } from "./protocol.ts";
 
 export async function terminalHostAddress(directory: string): Promise<string> {
@@ -20,8 +21,9 @@ export async function terminalHostAddress(directory: string): Promise<string> {
 }
 
 /** The terminal host's code version: a hash of the files it runs, under the p2 app directory `app`. */
-export async function terminalHostVersion(app: string): Promise<string> {
+export async function terminalHostVersion(app: string, business?: BusinessProfile): Promise<string> {
 	const hash = createHash("sha256");
+	if (business) hash.update(JSON.stringify(business)).update(businessPolicyDigest(app));
 	for (const file of [
 		"main.ts",
 		"log-preload.ts",
@@ -62,7 +64,7 @@ export async function connectRunningTerminalHost(directory: string): Promise<Soc
 }
 
 /** Connects to the data directory's terminal host, starting it from the p2 app directory `app` when none runs. */
-export async function connectTerminalHost(directory: string, app: string): Promise<Socket> {
+export async function connectTerminalHost(directory: string, app: string, business?: BusinessProfile): Promise<Socket> {
 	const address = await terminalHostAddress(directory);
 	try {
 		return await connectOnce(address);
@@ -77,6 +79,7 @@ export async function connectTerminalHost(directory: string, app: string): Promi
 				pathToFileURL(join(app, "plugins/terminals/log-preload.ts")).href,
 				join(app, "plugins/terminals/main.ts"),
 				directory,
+				...(business ? [JSON.stringify(business)] : []),
 			],
 			{
 				detached: true,
@@ -99,6 +102,33 @@ export async function connectTerminalHost(directory: string, app: string): Promi
 	}
 }
 
+export async function terminalCompatible(directory: string, app: string, business: BusinessProfile) {
+	const expected = await terminalHostVersion(app, business);
+	const socket = await connectOnce(await terminalHostAddress(directory)).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ECONNREFUSED" && error.code !== "ENOENT") throw error;
+	});
+	if (!socket) return true;
+	try {
+		return await new Promise<boolean>((resolve) => {
+			socket.setTimeout(2000, () => resolve(false));
+			socket.once("error", () => resolve(false));
+			socket.once("close", () => resolve(false));
+			readFrames(socket, (frame) =>
+				resolve(
+					!!frame &&
+						typeof frame === "object" &&
+						"type" in frame &&
+						frame.type === "hello" &&
+						"version" in frame &&
+						frame.version === expected,
+				),
+			);
+		});
+	} finally {
+		socket.destroy();
+	}
+}
+
 /** One attachment to the detached terminal host: a socket whose end never stops the host or its programs. */
 export type TerminalAttachment = {
 	/** Resolves once the host said hello; rejects when it could not be reached or the socket closed before. */
@@ -117,6 +147,8 @@ export function attachTerminalHost(
 	app: string,
 	onFrame: (frame: unknown) => void,
 	onDetached: () => void,
+	business?: BusinessProfile,
+	expectedVersion?: string,
 ): TerminalAttachment {
 	let socket: Socket | undefined;
 	let ended = false;
@@ -130,7 +162,7 @@ export function attachTerminalHost(
 		ready.reject(new Error("Terminal host is disconnected"));
 		if (notify) onDetached();
 	};
-	void connectTerminalHost(directory, app).then(
+	void connectTerminalHost(directory, app, business).then(
 		(connected) => {
 			if (ended) {
 				connected.destroy();
@@ -140,7 +172,14 @@ export function attachTerminalHost(
 			connected.on("error", () => end(true));
 			connected.on("close", () => end(true));
 			readFrames(connected, (frame) => {
-				if (!(frame instanceof Uint8Array) && (frame as TerminalEvent).type === "hello") ready.resolve();
+				if (!(frame instanceof Uint8Array) && (frame as TerminalEvent).type === "hello") {
+					if (
+						business &&
+						(!frame || typeof frame !== "object" || !("version" in frame) || frame.version !== expectedVersion)
+					)
+						return end(true);
+					ready.resolve();
+				}
 				onFrame(frame);
 			});
 		},

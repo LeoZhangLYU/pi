@@ -99,7 +99,8 @@ test(
 		await t.test("a script opens a window, types into it and reads its output", async () => {
 			const value = (await script(
 				[
-					'const opened = await tools.terminal({ command: "new-window", args: ["-n", "dev", "-w", "/^hello-agent$/", "echo hello-age\'\'nt"] });',
+					// 登录提示可能晚于首条命令的回显，先换行，避免把提示符当作命令输出。
+					'const opened = await tools.terminal({ command: "new-window", args: ["-n", "dev", "-w", "/^hello-agent$/", "echo; echo hello-age\'\'nt"] });',
 					'const sent = await tools.terminal({ command: "send-keys", args: ["-t", "dev", "-w", "/^two$/", "echo t\'\'wo", "Enter"] });',
 					'const windows = await tools.terminal({ command: "list-windows" });',
 					"return { opened, sent, windows };",

@@ -1,11 +1,13 @@
 // 本地 Owner 通过同一条 Chord 连接预览和确认，不直接访问任务存储。
 import { randomUUID } from "node:crypto";
+import { closeSync, openSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { type WebSocketLike, webSocketLink } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { compile } from "@earendil-works/pi-schema";
 import { WebSocket } from "ws";
 import { ChangeSchema, type Confirmation, SystemControl } from "../plugins/system-team/contract.ts";
+import { LocalChangeSchema, LocalControl } from "../plugins/system-team/local-contract.ts";
 import { createHost } from "../src/runtime/chord.ts";
 import { dataDirectory, localOwnerSignIn } from "../src/runtime/local-owner.ts";
 import { SERVER } from "../src/runtime/principals.ts";
@@ -15,9 +17,14 @@ async function main() {
 	const origin = new URL(`http://127.0.0.1:${Number(process.env.PORT ?? 8788)}`);
 	const login = await localOwnerSignIn(origin, dataDirectory());
 	if (login.kind !== "signed-in") throw new Error(login.message);
-	const socket = new WebSocket(`ws://${origin.host}/chord`, {
-		headers: { Origin: origin.origin, Cookie: login.cookie },
-	});
+	const local = process.env.P2_SYSTEM_TEAM === "local";
+	const fd = local ? openSync(dataDirectory(), "r") : undefined;
+	const socket = new WebSocket(
+		fd === undefined ? `ws://${origin.host}/chord` : `ws+unix:///proc/self/fd/${fd}/system-owner.sock:/chord`,
+		{
+			headers: { Origin: origin.origin, Cookie: login.cookie },
+		},
+	);
 	const host = createHost({
 		onError: () => {
 			/* 命令失败通过引用返回，避免向终端输出连接细节。 */
@@ -30,7 +37,8 @@ async function main() {
 	host.connect(webSocketLink(socket as unknown as WebSocketLike), { principal: SERVER }, BACKGROUND_CONTEXT);
 	try {
 		await host.load([], BACKGROUND_CONTEXT);
-		const ref = host.hold(SystemControl, {}, BACKGROUND_CONTEXT);
+		const localRef = local ? host.hold(LocalControl, {}, BACKGROUND_CONTEXT) : undefined;
+		const ref = localRef ?? host.hold(SystemControl, {}, BACKGROUND_CONTEXT);
 		const startup = AbortSignal.timeout(10000);
 		await Promise.race([
 			whenLive(ref),
@@ -39,9 +47,10 @@ async function main() {
 			),
 		]);
 		const api = liveIn(ref, "owner");
-		if (!api) throw new Error("需要已启用保护模式的实例");
+		if (!api) throw new Error("需要已启用的系统团队实例");
 		const schema = compile(ChangeSchema);
-		let pending: Confirmation | undefined;
+		const localSchema = compile(LocalChangeSchema);
+		let pending: Pick<Confirmation, "operationId" | "previewId"> | undefined;
 		const command = async (line: string) => {
 			const [verb, target, ...json] = line.trim().split(/\s+/);
 			if (verb === "confirm" && !target && pending) {
@@ -65,13 +74,19 @@ async function main() {
 				);
 			const view = await api.inspect({ target }, BACKGROUND_CONTEXT);
 			if (verb === "inspect") return view;
-			if (!api.enabled.value) throw new Error("系统团队已停发，仅支持 inspect 和 receipt");
+			if (!local && !api.enabled.value) throw new Error("系统团队已停发，仅支持 inspect 和 receipt");
 			const value: unknown = JSON.parse(line.trim().replace(/^preview\s+\S+\s+/, ""));
-			if (!json.length || !schema.check(value)) throw new Error("变更格式不正确");
-			const { previewId, ...preview } = await api.preview(
-				{ target, expectedRevision: view.revision, change: value },
-				BACKGROUND_CONTEXT,
-			);
+			const localApi = localRef && liveIn(localRef, "owner");
+			const expectedRevision = view.revision;
+			if (!json.length) throw new Error("缺少变更");
+			const proposal =
+				localApi && localSchema.check(value)
+					? await localApi.preview({ target, expectedRevision, change: value }, BACKGROUND_CONTEXT)
+					: schema.check(value)
+						? await api.preview({ target, expectedRevision, change: value }, BACKGROUND_CONTEXT)
+						: undefined;
+			if (!proposal) throw new Error("变更格式不正确");
+			const { previewId, ...preview } = proposal;
 			pending = { previewId, operationId: randomUUID() };
 			return preview;
 		};
@@ -100,6 +115,7 @@ async function main() {
 		input.close();
 		await host.close(BACKGROUND_CONTEXT);
 		socket.close();
+		if (fd !== undefined) closeSync(fd);
 	}
 }
 main().catch((error) => {

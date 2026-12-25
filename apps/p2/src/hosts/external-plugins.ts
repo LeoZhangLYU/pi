@@ -213,19 +213,28 @@ export async function installLocal(dataDir: string, source: string) {
 	}
 }
 
+async function installedRoot(dataDir: string, row: PluginIndexData["plugins"][number]) {
+	const { digest } = row.versions.find((v) => v.version === row.selected)!;
+	const root = resolve(dataDir, "plugins", digest);
+	if ((await snapshot(root)) !== digest) throw new Error("Plugin snapshot changed");
+	return root;
+}
+
+export async function verifyInstalledPlugins(dataDir: string) {
+	for (const row of (await readIndex(dataDir)).plugins) if (row.enabled) await installedRoot(dataDir, row);
+}
+
 export async function externalPlugins(dataDir: string, builtins: readonly string[], skip: boolean) {
 	const loaded = new Map<string, string>();
 	const failed = new Set<string>();
 	const roots: string[] = [];
 	const facets = new Map<string, PluginFacets>();
-	if (!skip) {
-		const index = await readIndex(dataDir);
-		for (const row of index.plugins) {
+	const selected = skip ? undefined : await readIndex(dataDir);
+	if (selected) {
+		for (const row of selected.plugins) {
 			if (!row.enabled) continue;
 			try {
-				const { digest } = row.versions.find((v) => v.version === row.selected)!;
-				const root = resolve(dataDir, "plugins", digest);
-				if ((await snapshot(root)) !== digest) throw new Error("Plugin snapshot changed");
+				const root = await installedRoot(dataDir, row);
 				const plugin = await inspect(root);
 				if (plugin.name !== row.name || plugin.version !== row.selected) throw new Error("Plugin identity changed");
 				if (plugin.facets.web) {
@@ -280,5 +289,12 @@ export async function externalPlugins(dataDir: string, builtins: readonly string
 			};
 		});
 	});
-	return { roots, facets, facet, failed };
+	async function verifiedSelection() {
+		if (failed.size) return false;
+		const current = await readIndex(dataDir);
+		return selected
+			? JSON.stringify(current) === JSON.stringify(selected)
+			: !current.plugins.some((row) => row.enabled);
+	}
+	return { roots, facets, facet, failed, verifiedSelection };
 }

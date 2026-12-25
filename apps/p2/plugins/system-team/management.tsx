@@ -1,34 +1,37 @@
 import { BACKGROUND_CONTEXT, type HeldIn, withCancel } from "@p2/app/v1";
 import { useConnected, useMessages, useObject, useReadable } from "@p2/app/v1/web";
 import { useEffect, useRef, useState } from "react";
-import {
-	type Change,
-	type ControlView,
-	type Draft,
-	type Preview,
-	roles,
-	SystemControl,
-	type Team,
-} from "./contract.ts";
+import { type Change, type ControlView, type Draft, roles, SystemControl, type Team } from "./contract.ts";
 import { controls } from "./control-messages.ts";
+import { LocalControl, type LocalPreview, type LocalView } from "./local-contract.ts";
+import { Budget } from "./local-panel.tsx";
 import { Members, TaskControls } from "./members.tsx";
 
-type Api = HeldIn<typeof SystemControl, "owner">;
+type LocalApi = HeldIn<typeof LocalControl, "owner">;
+type Api = HeldIn<typeof SystemControl, "owner"> | LocalApi;
 type Props = { target: string; draft?: Draft };
-type Pending = { preview: Preview; operationId: string; fromDraft: boolean };
+type Pending = { preview: LocalPreview; operationId: string; fromDraft: boolean };
 
 export function useControl() {
 	const api = useObject(SystemControl, {}, { variant: "owner" });
+	const local = useObject(LocalControl, {}, { variant: "owner" });
 	const enabled = useReadable(api?.enabled);
+	const localEnabled = useReadable(local?.enabled);
 	const connected = useConnected();
-	return connected && enabled ? api : undefined;
+	return connected
+		? localEnabled && local
+			? { api: local, local }
+			: enabled && api
+				? { api }
+				: undefined
+		: undefined;
 }
 
 export function Management(props: Props) {
 	const api = useControl();
 	const { t } = useMessages(controls);
 	if (!api) return props.draft || props.target === "defaults" ? <p role="alert">{t("direct")}</p> : null;
-	return <Panel key={props.target} api={api} {...props} />;
+	return <Panel key={props.target} {...api} {...props} />;
 }
 
 function resolveDraft(draft: Draft, team: Team): Change | undefined {
@@ -49,9 +52,9 @@ function resolveDraft(draft: Draft, team: Team): Change | undefined {
 	}
 }
 
-function Panel({ api, target, draft }: Props & { api: Api }) {
+function Panel({ api, local, target, draft }: Props & { api: Api; local?: LocalApi }) {
 	const { t } = useMessages(controls);
-	const [view, setView] = useState<ControlView>();
+	const [view, setView] = useState<ControlView | LocalView>();
 	const [pending, setPending] = useState<Pending>();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<"failed" | "expired" | "noDraft">();
@@ -67,7 +70,8 @@ function Panel({ api, target, draft }: Props & { api: Api }) {
 		const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
 		void api.inspect({ target }, context).then(
 			(next) => {
-				if (!context.abortSignal?.aborted) setView((prev) => (prev && prev.revision < next.revision ? next : prev));
+				if (!context.abortSignal?.aborted)
+					setView((prev) => (prev && prev.revision <= next.revision ? next : prev));
 			},
 			() => {
 				if (!context.abortSignal?.aborted) setError("failed");
@@ -95,7 +99,7 @@ function Panel({ api, target, draft }: Props & { api: Api }) {
 				}
 				const current = await api.inspect({ target }, context);
 				if (context.abortSignal?.aborted) return;
-				if (!recovered && draft && reload === 0) {
+				if (!("active" in current && !current.active) && !recovered && draft && reload === 0) {
 					const change = resolveDraft(draft, current.team);
 					if (!change) setError("noDraft");
 					else {
@@ -135,13 +139,18 @@ function Panel({ api, target, draft }: Props & { api: Api }) {
 		setView(undefined);
 		setReload((n) => n + 1);
 	}
-	async function propose(change: Change) {
+	async function propose(change: Change | { action: "start" }) {
 		if (!view || busy) return;
 		setBusy(true);
 		setSaved(false);
 		setError(undefined);
 		try {
-			const preview = await api.preview({ target, expectedRevision: view.revision, change }, BACKGROUND_CONTEXT);
+			const expectedRevision = view.revision;
+			const preview =
+				change.action === "start"
+					? await local?.preview({ target, expectedRevision, change }, BACKGROUND_CONTEXT)
+					: await api.preview({ target, expectedRevision, change }, BACKGROUND_CONTEXT);
+			if (!preview) throw new Error("需要本机模式");
 			setPending({ preview, operationId: crypto.randomUUID(), fromDraft: false });
 		} catch {
 			setError("failed");
@@ -199,10 +208,35 @@ function Panel({ api, target, draft }: Props & { api: Api }) {
 						<Review pending={pending} team={view.team} dismiss={() => setPending(undefined)} confirm={confirm} />
 					)}
 					<div hidden={!!pending} key={view.revision}>
+						{"active" in view && !view.active && <output>{t("budgetStop")}</output>}
+						{"canStart" in view && view.canStart && view.budget && (
+							<Budget budget={view.budget} preview={() => propose({ action: "start" })} />
+						)}
+						{"budgetIssue" in view && view.budgetIssue && (
+							<p data-testid="system-budget-issue" aria-live="polite">
+								<strong>{t("budgetIssueTitle")}</strong> · {t(view.budgetIssue.role)}
+								<br />
+								{t(
+									view.budgetIssue.kind === "model"
+										? "budgetModel"
+										: view.budgetIssue.kind === "price"
+											? "budgetPrice"
+											: "budgetRoute",
+								)}
+							</p>
+						)}
 						{view.task ? (
-							<TaskControls task={view.task} team={view.team} preview={propose} />
+							<TaskControls
+								task={view.task}
+								team={view.team}
+								preview={propose}
+								suspended={"active" in view && !view.active}
+								awaitingBudget={"phase" in view && view.phase === "awaiting_budget"}
+							/>
 						) : (
-							<Members team={view.team} preview={propose} />
+							<fieldset disabled={"active" in view && !view.active}>
+								<Members team={view.team} preview={propose} />
+							</fieldset>
 						)}
 						{view.history.length > 0 && (
 							<details>
@@ -210,7 +244,7 @@ function Panel({ api, target, draft }: Props & { api: Api }) {
 								{view.history.map((r) => (
 									<p key={r.operationId}>
 										{view.task && r.target === "defaults" && `${t("defaults")} · `}
-										{t(r.action)} · {t("version")} {r.revision}
+										{t(r.action === "start" ? "started" : r.action)} · {t("version")} {r.revision}
 										{r.fields.length > 0 && <small>{r.fields.join(", ")}</small>}
 										{r.members.length > 0 && (
 											<small>
@@ -267,6 +301,8 @@ function Review({
 				"session",
 				"conversation",
 				"version",
+				"objective",
+				"constraints",
 				"capability",
 				"access",
 				"artifact",
@@ -318,20 +354,24 @@ function Review({
 		<section data-testid="system-preview" className="system-preview">
 			{pending.fromDraft && <small>{t("suggestion")}</small>}
 			<strong>{t(p.action)}</strong>
-			<p>
-				{p.action === "grant_text_stats"
-					? t("grantHint")
-					: p.action === "revoke_text_stats"
-						? t("revokeHint")
-						: p.action === "reject_text_stats"
-							? t("rejectHint")
-							: p.action === "clear"
-								? t("clearHint")
-								: global
-									? t("global")
-									: t("only")}
-			</p>
-			{!global && <small>{p.target}</small>}
+			{p.budget ? (
+				<Budget budget={p.budget} />
+			) : (
+				<p>
+					{p.action === "grant_text_stats"
+						? t("grantHint")
+						: p.action === "revoke_text_stats"
+							? t("revokeHint")
+							: p.action === "reject_text_stats"
+								? t("rejectHint")
+								: p.action === "clear"
+									? t("clearHint")
+									: global
+										? t("global")
+										: t("only")}
+				</p>
+			)}
+			{p.action !== "start" && !global && <small>{p.target}</small>}
 			{global && p.action === "reset" && <p>{t("defaultsNote")}</p>}
 			{p.affected.length > 0 && (
 				<p>
@@ -341,11 +381,14 @@ function Review({
 			{p.diff.map((d) => (
 				<div key={d.field}>
 					<strong>{label(d.field)}</strong>
-					<small>
-						{t("before")}: {display(d.field, d.before)}
-					</small>
+					{!p.budget && (
+						<small>
+							{t("before")}: {display(d.field, d.before)}
+						</small>
+					)}
 					<div>
-						{t("after")}: {display(d.field, d.after)}
+						{!p.budget && `${t("after")}: `}
+						{display(d.field, d.after)}
 					</div>
 				</div>
 			))}
@@ -357,7 +400,7 @@ function Review({
 					{t("dismiss")}
 				</button>
 				<button type="button" data-testid="system-confirm" onClick={confirm}>
-					{t("confirm")}
+					{t(p.action === "start" ? "budgetConfirm" : "confirm")}
 				</button>
 			</div>
 		</section>

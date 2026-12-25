@@ -52,7 +52,11 @@ export class Dispatcher {
 	revalidate() {
 		for (const [id, job] of this.#active) {
 			if (!this.#options.permitted(job.projectId, job.conversation)) this.#control.revoke(id, "source");
-			else if (this.#model(this.#control.inspect(id).task!) !== job.model) this.#control.revoke(id, "unavailable");
+			else {
+				const task = this.#control.inspect(id).task!;
+				if (this.#model(task) !== job.model || (this.#control.budget && !this.#control.budget.permit(task)))
+					this.#control.revoke(id, "unavailable");
+			}
 		}
 	}
 	#model(task: Task) {

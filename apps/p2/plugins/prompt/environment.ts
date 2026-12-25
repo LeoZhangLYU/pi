@@ -3,7 +3,13 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { BACKGROUND_CONTEXT } from "@p2/app/v1";
 import { Observer } from "@p2/app/v1/node";
-import { agentsCandidates, type LoadedPrompt, loadPromptResources, type PromptFiles } from "./context-files.ts";
+import {
+	agentsCandidates,
+	type LoadedPrompt,
+	loadPromptResources,
+	localFiles,
+	type PromptFiles,
+} from "./context-files.ts";
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -48,6 +54,8 @@ export type PromptSource = {
 	skillsRoot: () => Promise<string>;
 	/** The global prompt templates directory: `<data>/prompts` locally, `~/.pi/p2/prompts` remotely. */
 	promptsRoot?: () => Promise<string>;
+	/** 受限本机环境不挂载模板目录，仅由 Worker 按原有权限读取。 */
+	hostTemplates?: boolean;
 	/** A remote env's name, for messages. */
 	remote?: string;
 	/** How often to load while the environment cannot be watched. */
@@ -76,12 +84,18 @@ export function promptObserver(source: PromptSource): Observer {
 						{ path: await source.skillsRoot(), recursive: true, exclude: SKILL_EXCLUDES },
 						{ path: paths.join(cwd, ".pi", "skills"), recursive: true, exclude: SKILL_EXCLUDES },
 						// Prompt templates: `.md` files directly in these directories.
-						{ path: await promptsRoot() },
+						...(source.hostTemplates ? [] : [{ path: await promptsRoot() }]),
 						{ path: paths.join(cwd, ".pi", "prompts") },
 					];
 				},
 			},
-			{ env: new NodeExecutionEnv({ cwd: directory }), targets: () => [{ path: join(directory, "AGENTS.md") }] },
+			{
+				env: new NodeExecutionEnv({ cwd: directory }),
+				targets: () => [
+					{ path: join(directory, "AGENTS.md") },
+					...(source.hostTemplates ? [{ path: join(directory, "prompts") }] : []),
+				],
+			},
 		],
 		async (retrying) => {
 			let timer: ReturnType<typeof setTimeout> | undefined;
@@ -94,6 +108,7 @@ export function promptObserver(source: PromptSource): Observer {
 							envFiles(env, await source.paths()),
 							await source.skillsRoot(),
 							await promptsRoot(),
+							source.hostTemplates ? localFiles : undefined,
 						))(),
 					new Promise<never>((_resolve, reject) => {
 						timer = setTimeout(() => reject(new Error("Loading timed out")), LOAD_TIMEOUT_MS);

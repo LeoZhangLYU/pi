@@ -4,7 +4,7 @@
 
 import { posix, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
-import { type Connection, nodePlatform, openProcess, RemoteError } from "@earendil-works/pi-env";
+import { Connection, nodePlatform, openProcess, RemoteError } from "@earendil-works/pi-env";
 import {
 	type AuthProvider,
 	type McpTransport,
@@ -12,6 +12,8 @@ import {
 	StdioTransport,
 	StreamableHttpTransport,
 } from "@earendil-works/pi-mcp";
+import { businessCommand } from "@p2/app/v1/node";
+import type { LocalAdmission } from "@p2/app/v1/server";
 import { expandHostVariables } from "./config.ts";
 import type { EnvConnections } from "./environments.ts";
 import type { Connect, RemoteConnect } from "./placement.ts";
@@ -34,7 +36,34 @@ export type AuthProviders = (server: OAuthServer) => AuthProvider;
  * The transports of an instance connecting as `connect`; an environment's connection is taken from `envs`, an OAuth
  * server's tokens from `auth`.
  */
-export function transportsFor(connect: Connect, envs: EnvConnections, auth: AuthProviders): Transports {
+export function transportsFor(
+	connect: Connect,
+	envs: EnvConnections,
+	auth: AuthProviders,
+	local?: LocalAdmission,
+): Transports {
+	const business = local?.business;
+	if (business && connect.kind === "host") {
+		const connection = new Connection({ command: async () => businessCommand(business, "mcp") });
+		return {
+			open: async () => ({
+				roots: connect.roots,
+				transport: new PipeTransport({
+					open: async ({ onStdout, onStderr }) =>
+						openProcess(connection, {
+							cwd: connect.cwd,
+							argv: [connect.command, ...connect.args],
+							env: connect.hostVariables ? expandValues(connect.env) : { ...connect.env },
+							onStdout,
+							onStderr,
+						}),
+				}),
+			}),
+			release: () => connection.close(),
+		};
+	}
+	if (business && (connect.kind === "http" || connect.kind === "remote"))
+		void local.invalidate("local-network-unverified");
 	switch (connect.kind) {
 		case "remote": {
 			const lease = envs.acquire(connect.environment, connect.config, connect.revision);

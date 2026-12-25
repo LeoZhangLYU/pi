@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-mcp";
 import { McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
 import { PluginError } from "@p2/app/v1";
+import type { LocalAdmission } from "@p2/app/v1/server";
 import { type Instance, type McpTool, signInLink } from "./contract.ts";
 import { type ConnectEnv, EnvConnections } from "./environments.ts";
 import type { InstanceSpec, Placement } from "./placement.ts";
@@ -35,6 +36,7 @@ export class Instances {
 	/** Tools last listed per instance ID (a reload's previous supervisor): listed until the server answers again. */
 	readonly #seed: ReadonlyMap<string, readonly McpTool[]>;
 	readonly #envs: EnvConnections;
+	readonly #local?: LocalAdmission;
 	readonly #auth: AuthProviders;
 	readonly #running = new Map<string, Connection>();
 	readonly #listeners = new Set<() => void>();
@@ -50,7 +52,9 @@ export class Instances {
 		seed: readonly Instance[],
 		connect: ConnectEnv,
 		auth: AuthProviders,
+		local?: LocalAdmission,
 	) {
+		this.#local = local;
 		this.#client = client;
 		this.#backoff = backoff;
 		this.#seed = new Map(seed.map((instance) => [instance.id, instance.tools]));
@@ -80,7 +84,7 @@ export class Instances {
 			if (!this.#running.has(id)) {
 				// Every leased ID comes from the same placement's instances.
 				const spec = placement.instances.get(id)!;
-				const transports = transportsFor(spec.connect, this.#envs, this.#auth);
+				const transports = transportsFor(spec.connect, this.#envs, this.#auth, this.#local);
 				const connection = new Connection(
 					spec,
 					transports,

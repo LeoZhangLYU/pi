@@ -200,7 +200,13 @@ function AccessState({ session }: { session: string }) {
 	return t(locks[session] || row.archivedAt !== null ? "suspended" : "ready");
 }
 
-export function TaskControls({ team, task, preview }: Props & { task: Task }) {
+export function TaskControls({
+	team,
+	task,
+	preview,
+	suspended,
+	awaitingBudget,
+}: Props & { task: Task; suspended?: boolean; awaitingBudget?: boolean }) {
 	const { t } = useMessages(controls);
 	const work = task.work;
 	const artifact = work?.artifacts.find((a) => a.digest === work.current);
@@ -224,10 +230,12 @@ export function TaskControls({ team, task, preview }: Props & { task: Task }) {
 	return (
 		<>
 			<strong data-testid={work ? "system-progress" : undefined}>
-				{task.phase === "ready" && work ? (
+				{suspended && (task.phase === "ready" || task.phase === "waiting") ? (
+					t("halted")
+				) : task.phase === "ready" && work ? (
 					<AccessState session={work.projectId} />
 				) : (
-					t(task.active && !task.pending && !work ? "running" : task.phase)
+					t(awaitingBudget ? "start" : task.active && !task.pending && !work ? "running" : task.phase)
 				)}
 				{task.active &&
 					!task.pending &&
@@ -237,7 +245,7 @@ export function TaskControls({ team, task, preview }: Props & { task: Task }) {
 			{work && (
 				<section>
 					<p>
-						{t(task.phase === "ready" ? "statsEnabled" : "textStats")} · v{work.version}
+						{t(!suspended && task.phase === "ready" ? "statsEnabled" : "textStats")} · v{work.version}
 					</p>
 					<small>
 						{t("calls")}: {work.calls} · {work.tokens} tokens · ≈ ${work.usd.toFixed(4)} · {t("rounds")}:{" "}
@@ -283,7 +291,7 @@ export function TaskControls({ team, task, preview }: Props & { task: Task }) {
 					</details>
 					{task.phase === "awaiting_owner" && (
 						<div className="system-row">
-							{action("grant_text_stats")}
+							{!suspended && action("grant_text_stats")}
 							{action("reject_text_stats")}
 						</div>
 					)}
@@ -293,7 +301,8 @@ export function TaskControls({ team, task, preview }: Props & { task: Task }) {
 							{action("revoke_text_stats")}
 						</>
 					)}
-					{!task.active &&
+					{!suspended &&
+						!task.active &&
 						!task.pending &&
 						work.attempt > 0 &&
 						work.clearedThrough !== work.attempt &&
@@ -310,7 +319,7 @@ export function TaskControls({ team, task, preview }: Props & { task: Task }) {
 				<div className="system-row">
 					{task.control === "auto" && action("takeover")}
 					{(task.phase === "waiting" || (!!task.active && !task.pending)) && action("pause")}
-					{task.phase === "paused" && !task.pending && action("return")}
+					{task.phase === "paused" && !task.pending && !suspended && action("return")}
 					{action("cancel")}
 				</div>
 			)}
@@ -319,7 +328,7 @@ export function TaskControls({ team, task, preview }: Props & { task: Task }) {
 					{t("checkpoint")}: {task.checkpoint}
 				</p>
 			)}
-			{!stopped && !task.pending && task.control === "manual" ? (
+			{!stopped && !task.pending && !suspended && task.control === "manual" ? (
 				<form
 					className="system-form"
 					onSubmit={(event) => {
@@ -358,7 +367,7 @@ export function TaskControls({ team, task, preview }: Props & { task: Task }) {
 							{t(m.role)} · {m.name}
 							<small>{m.enabled ? (m.model ?? t("inherit")) : t("disabled")}</small>
 						</span>
-						{!stopped && !task.pending && (
+						{!stopped && !task.pending && !suspended && (
 							<select
 								aria-label={`${t("reassign")} · ${t(m.role)}`}
 								data-testid={`system-reassign-${m.role}`}
@@ -381,7 +390,7 @@ export function TaskControls({ team, task, preview }: Props & { task: Task }) {
 						)}
 					</div>
 				))}
-				{!stopped && !task.pending && (
+				{!stopped && !task.pending && !suspended && (
 					<>
 						<small>{t("once")}</small>
 						{action("reset")}

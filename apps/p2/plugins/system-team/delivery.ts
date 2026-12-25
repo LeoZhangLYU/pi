@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { compile } from "@earendil-works/pi-schema";
-import { awaitWithContext, type Context, type Ctx, PluginError, withAbortSignal } from "@p2/app/v1";
+import { type Context, type Ctx, PluginError, withAbortSignal } from "@p2/app/v1";
 import type { ServerParts, WorkerState } from "@p2/app/v1/server";
 import {
 	CapabilityResult,
@@ -16,6 +16,7 @@ import {
 const validate = compile(ResultEventSchema);
 type Delivery = { session: string; event: ResultEvent };
 type Issued = Delivery & { generation: number };
+export type BackgroundOpen = <T>(session: string, open: (call: Ctx) => Promise<T>, ctx: Context) => Promise<T>;
 export type Drain = (issued: Issued) => Promise<void>;
 const select = `SELECT r.session,r.task AS continuationId,r.conversation,q.requestId,q.eventId,q.phase,q.notice,q.approval,q.reason
 	FROM system_results q JOIN requests r ON r.id=q.requestId WHERE q.state='pending'`;
@@ -97,10 +98,16 @@ export class ResultQueue {
 		if (ids.length) await this.drain(ids, stop, () => undefined);
 	}
 
+	async drainAll(stop: Drain) {
+		const ids = [...this.#issued.keys()];
+		if (ids.length) await this.drain(ids, stop, () => undefined);
+	}
+
 	async drain<T>(ids: string[], stop: Drain, change: () => T): Promise<T> {
 		if (ids.some((id) => this.#draining.has(id))) throw new PluginError("conflict", "等待核对在途统计");
 		for (const id of ids) this.#draining.add(id);
 		try {
+			this.#changed?.();
 			const issued = ids.flatMap((id) => this.#issued.get(id) ?? []);
 			await Promise.all(issued.map(stop));
 			for (const id of ids) this.#issued.delete(id);
@@ -184,6 +191,7 @@ export async function deliver(
 	queue: ResultQueue,
 	access: (session: string, event: ResultEvent) => ResultPermission,
 	generation: (session: string) => number | undefined,
+	background: BackgroundOpen,
 	ctx: Ctx,
 ) {
 	const failures: unknown[] = [];
@@ -195,11 +203,18 @@ export async function deliver(
 		if (permission === "inactive" || permission === "retry") continue;
 		const deadline = withAbortSignal(AbortSignal.timeout(30000), ctx);
 		try {
-			const target = await awaitWithContext(ctx.get(CapabilityResult, { session }), deadline);
-			const current = access(session, event);
-			if (current === "inactive") queue.inactive(event);
-			if (current === "inactive" || current === "retry") continue;
-			const result = await target.deliver(event, deadline);
+			const result = await background(
+				session,
+				async (call) => {
+					const target = await call.get(CapabilityResult, { session });
+					const current = access(session, event);
+					if (current === "inactive") queue.inactive(event);
+					if (current === "inactive" || current === "retry") return;
+					return target.deliver(event, call);
+				},
+				deadline,
+			);
+			if (!result || access(session, event) === "retry") continue;
 			deadline.abortSignal?.throwIfAborted();
 			if (
 				!queue.ack(item, result, generation(session)) &&

@@ -64,12 +64,13 @@ export default defineFacet((host) => {
 				// Another machine (the conversation's: a subagent's own location may be elsewhere than the session's) gets
 				// its own copy. Decided from the environment, never from a location's name.
 				const context = durableContext(ctx);
-				const { env } = await conversationEnvironment(
+				const { env, location } = await conversationEnvironment(
 					harness().environments,
 					conversation as ConversationId,
 					context,
 				);
-				if (isLocalEnvironment(env)) return attachments;
+				// 本机受限环境只读挂载本会话的持久副本，不能改用临时 HOME。
+				if (isLocalEnvironment(env) || (worker().init.business && location.env === null)) return attachments;
 				const paths = env instanceof RemoteExecutionEnv ? await remotePaths(env.connection) : posix;
 				const directory = paths.join(value(await env.absolutePath("~/.pi/p2/uploads", context)), session);
 				value(await env.createDir(directory, { recursive: true }, context));

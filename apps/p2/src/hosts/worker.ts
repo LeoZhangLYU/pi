@@ -20,6 +20,7 @@ import { HOST, SERVER } from "../runtime/principals.ts";
 import { follow } from "../runtime/refs.ts";
 import { telemetryEnabled } from "../runtime/telemetry.ts";
 import {
+	deferScheduling,
 	HarnessHost,
 	HarnessNative,
 	Liveness,
@@ -148,8 +149,8 @@ workerMain(
 					}
 				}
 			}, context);
-			// 保护会话可仅为后台核验或投递而启动；等有权参与的用户打开对话再恢复旧业务。
-			if (!init.isolation) harness.durable.resume();
+			// 后台核验和投递不能顺带恢复中断的业务轮次。
+			if (!deferScheduling(init)) harness.durable.resume();
 		}
 		return { busy: liveness };
 	},

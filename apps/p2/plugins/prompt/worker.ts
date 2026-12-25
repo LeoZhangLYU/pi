@@ -88,7 +88,12 @@ type PromptFiles = {
 };
 
 /** Watches the files at `at` (through `environment`) and loads them. */
-function promptLoads(dataDir: string, at: Location, environment: Promise<ExecutionEnv>): PromptLoads {
+function promptLoads(
+	dataDir: string,
+	at: Location,
+	environment: Promise<ExecutionEnv>,
+	hostTemplates: boolean,
+): PromptLoads {
 	let current = EMPTY;
 	let closed = false;
 	const listeners = new Set<(loaded: Loaded) => void>();
@@ -102,6 +107,7 @@ function promptLoads(dataDir: string, at: Location, environment: Promise<Executi
 	const observer = environment.then((env) =>
 		promptObserver({
 			env,
+			hostTemplates,
 			directory: dataDir,
 			cwd: at.cwd,
 			paths: async () => (env instanceof RemoteExecutionEnv ? remotePaths(env.connection) : nodePath),
@@ -258,7 +264,8 @@ export default defineFacet((host) => {
 			async () => {
 				const environments = harness().environments;
 				const dataDir = worker().init.dataDir;
-				const open = (at: Location): PromptLoads => promptLoads(dataDir, at, environments.at(at));
+				const open = (at: Location): PromptLoads =>
+					promptLoads(dataDir, at, environments.at(at), !!worker().init.business && at.env === null);
 				const session = movingPromptLoads(worker().location, open);
 				const own = new Map<string, PromptLoads>();
 				const files: PromptFiles = {

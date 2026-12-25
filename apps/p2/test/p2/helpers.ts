@@ -565,9 +565,9 @@ export async function poll(
 	timeoutMs = 20_000,
 	what = "condition",
 ): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
+	const deadline = performance.now() + timeoutMs;
 	while (!(await check())) {
-		if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+		if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
 }

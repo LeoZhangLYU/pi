@@ -17,8 +17,9 @@ export class RequestStore {
 	readonly #db: DatabaseSync;
 
 	readonly control?: Control;
-	constructor(path: string, policy?: Policy) {
-		this.#db = new DatabaseSync(path);
+	constructor(path: string, policy?: Policy | "history") {
+		this.#db = new DatabaseSync(path, { readOnly: policy === "history" });
+		if (policy === "history") return;
 		this.#db.exec(`CREATE TABLE IF NOT EXISTS requests (
 			id TEXT PRIMARY KEY, session TEXT NOT NULL, task INTEGER NOT NULL, conversation INTEGER NOT NULL,
 			payload TEXT NOT NULL, UNIQUE (session, task)

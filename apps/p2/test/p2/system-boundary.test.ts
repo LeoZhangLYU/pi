@@ -125,6 +125,18 @@ test("恢复遗漏隐藏文件的保护目录时拒绝按普通实例启动", re
 	assert.ok(existsSync(join(restored, ".p2-protected")));
 });
 
+test("受保护 Worker 的专用目录超过 Unix 套接字路径上限时仍能启动并隔离会话", real, async (t) => {
+	const { root } = setup(t);
+	const home = mkdtempSync(join(root, `p2-machine-${"x".repeat(108)}`));
+	const machine = await openIsolatedMachine(APP, isolationConfig(image!), "business", { home });
+	try {
+		assert.equal(evaluateBoundary(await machine.check()).mode, "protected");
+		assert.ok(existsSync(join(home, "sessions")));
+	} finally {
+		machine.close();
+	}
+});
+
 test("受保护 Worker 异常退出时宿主回收它的临时目录", real, async (t) => {
 	const { root, start } = setup(t);
 	const previous = process.env.TMPDIR;

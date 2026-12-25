@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { cookieValue, localOwnerProof, privateWrite } from "@p2/app/v1/server";
@@ -54,7 +54,9 @@ export class OwnerAccess {
 			await writeFile(path, key, { mode: 0o600, flag: "wx" });
 		}
 		if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid owner key");
-		await chmod(path, 0o600);
+		// local 的启动凭据绑定此文件的变更时间。旧版或普通宿主的 chmod 会打断连续性。
+		if (process.env.P2_SYSTEM_TEAM !== "local" || ((await stat(path)).mode & 0o7777) !== 0o600)
+			await chmod(path, 0o600);
 		// The previous cookie WAS the owner key. Rotate it once before using a private signing key,
 		// otherwise an old device could manufacture signed cookies after the format change.
 		const schemePath = join(directory, "owner-cookie-version");

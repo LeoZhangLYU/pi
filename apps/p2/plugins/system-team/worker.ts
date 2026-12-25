@@ -1,13 +1,16 @@
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
-import { contribute, defineFacet, expectVariant, forbidden, signalOf, untilAborted } from "@p2/app/v1";
+import { type Context, contribute, defineFacet, expectVariant, forbidden, signalOf, untilAborted } from "@p2/app/v1";
 import {
 	CommitSignal,
 	ConversationStops,
 	ExtensionSwitches,
 	Extensions,
+	type HarnessParts,
 	harnessOf,
 	mainConversation,
 	sessionLock,
+	type WorkerInit,
+	type WorkerParts,
 	workerOf,
 } from "@p2/app/v1/worker";
 import {
@@ -18,17 +21,46 @@ import {
 	ResultAccess,
 	VerifyTextStats,
 } from "./contract.ts";
+import { LocalRequests } from "./local-contract.ts";
 import { ACTIVATION_SAMPLE, textStats } from "./text-count.ts";
 import { textStatsTool } from "./text-stats.ts";
 import { requestTool, suggestion } from "./tool.ts";
 import { ResultCommits, stopWaiting } from "./wait.ts";
 
+function statsWorker({ isolation, business, values }: WorkerInit) {
+	return (
+		values.session.resume !== false &&
+		values.capabilityRequests === true &&
+		(!!isolation || (!!business && values.localRequests === true))
+	);
+}
+
+async function checkSession(
+	{ init, root }: WorkerParts,
+	{ verifyIsolation }: HarnessParts,
+	session: string,
+	conversation: number,
+	ctx: Context,
+) {
+	if (!statsWorker(init) || init.values.session.id !== session) throw forbidden("Managed session required");
+	if (init.isolation && verifyIsolation) return verifyIsolation();
+	const epoch = init.business?.epoch;
+	if (
+		!epoch ||
+		!(await root(
+			async (call) =>
+				expectVariant(await call.get(LocalRequests, {}), "worker").check({ epoch, conversation }, call),
+			ctx,
+		))
+	)
+		throw forbidden("本机会话资格已变化");
+}
+
 export default defineFacet((host) => {
 	const commits = new ResultCommits();
 	const waiting = new Set<number>();
 	contribute(host, "p2.result-wake", (self) => {
-		const { isolation, values } = workerOf(self)().init;
-		if (!isolation || values.session.resume === false || values.capabilityRequests !== true) return;
+		if (!statsWorker(workerOf(self)().init)) return;
 		const access = self.get(ResultAccess, {});
 		const harness = harnessOf(self);
 		// 排队重置或原轮次未结束时不轮询、不启动业务；下一次输入结算或收件箱变化再试。
@@ -68,20 +100,12 @@ export default defineFacet((host) => {
 			members: {
 				verify: async ({ conversation }, ctx) => {
 					const { init } = worker();
-					const { durable, verifyIsolation } = harness();
-					if (
-						!init.isolation ||
-						!verifyIsolation ||
-						init.values.session.id !== session ||
-						init.values.session.resume === false ||
-						init.values.capabilityRequests !== true
-					)
-						throw forbidden("Protected session required");
-					await verifyIsolation();
+					const { durable } = harness();
+					await checkSession(worker(), harness(), session, conversation, ctx);
 					if ((await sessionLock(durable, ctx)) || (await mainConversation(durable, ctx)) !== conversation)
 						throw forbidden("Original conversation required");
 					const count = textStats(ACTIVATION_SAMPLE);
-					await verifyIsolation();
+					await checkSession(worker(), harness(), session, conversation, ctx);
 					return { generation: init.generation, count };
 				},
 			},
@@ -97,21 +121,13 @@ export default defineFacet((host) => {
 				deliver: (event, ctx) =>
 					worker().liveness.call(async () => {
 						const { init, root } = worker();
-						const { durable, verifyIsolation } = harness();
-						if (
-							!init.isolation ||
-							!verifyIsolation ||
-							init.values.session.id !== session ||
-							init.values.session.resume === false ||
-							init.values.capabilityRequests !== true
-						)
-							throw forbidden("Protected session required");
+						const { durable } = harness();
 						const receipt = { requestId: event.requestId, eventId: event.eventId, generation: init.generation };
 						const id = await mainConversation(durable, ctx);
 						if (id !== event.conversation) return { ...receipt, state: "inactive" as const };
 						const target = await durable.conversation(id, ctx);
 						if (!target) throw forbidden("Missing conversation");
-						await verifyIsolation();
+						await checkSession(worker(), harness(), session, id, ctx);
 						const interrupted =
 							(await durable.snapshot(LiveDoc, id, ctx))?.run &&
 							(await durable.inspect(ctx)).scheduling === "paused";
@@ -144,7 +160,7 @@ export default defineFacet((host) => {
 	contribute(host, "p2.system-team-tools", (self) => {
 		const worker = workerOf(self);
 		const { values, isolation } = worker().init;
-		if (isolation && values.session.resume !== false) {
+		if ((isolation || worker().init.business) && values.session.resume !== false) {
 			const harness = harnessOf(self);
 			self.contribute(ConversationStops, {
 				"system-team": async (conversation, ctx) => {
@@ -154,6 +170,7 @@ export default defineFacet((host) => {
 			});
 		}
 		if (values.capabilityRequests !== true || values.session.resume === false) return;
+		const propose = worker().init.business && values.localRequests === true;
 		const tool = requestTool(
 			(call, context) =>
 				worker().root(
@@ -170,16 +187,29 @@ export default defineFacet((host) => {
 								context,
 							),
 					}
-				: undefined,
+				: propose
+					? {
+							mode: "propose",
+							session: values.session.id,
+							request: ({ tool: _, ...input }, context) =>
+								worker().root(
+									async (ctx) =>
+										expectVariant(await ctx.get(LocalRequests, {}), "worker").propose(
+											{ ...input, kind: "stats" },
+											ctx,
+										),
+									context,
+								),
+						}
+					: undefined,
 		);
 		self.contribute(Extensions, {
-			"system-team": { name: "system-team", tools: isolation ? [tool, suggestion] : [tool] },
+			"system-team": { name: "system-team", tools: isolation || propose ? [tool, suggestion] : [tool] },
 		});
 	});
 	contribute(host, "p2.text-stats-tools", (self) => {
 		const worker = workerOf(self);
-		const { values, isolation } = worker().init;
-		if (!isolation || values.capabilityRequests !== true || values.session.resume === false) return;
+		if (!statsWorker(worker().init)) return;
 		const view = self.get(CapabilityTextStats, {});
 		const enabled = self.writable(false);
 		const name = "system-text-stats";

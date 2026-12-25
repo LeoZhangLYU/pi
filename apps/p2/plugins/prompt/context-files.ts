@@ -127,6 +127,7 @@ export async function loadPromptResources(
 	files: PromptFiles = localFiles,
 	skillsRoot = join(directory, "skills"),
 	promptsRoot = join(directory, "prompts"),
+	templateFiles: PromptFiles = files,
 ): Promise<LoadedPrompt> {
 	const agents: { text: string; global: boolean }[] = [];
 	const fingerprint: string[] = [];
@@ -178,12 +179,13 @@ export async function loadPromptResources(
 		[promptsRoot, "global"],
 		[files.paths.join(cwd, ".pi", "prompts"), "project"],
 	] as const) {
-		const entries = (await files.entries(root)) ?? [];
+		const from = source === "global" ? templateFiles : files;
+		const entries = (await from.entries(root)) ?? [];
 		for (const entry of entries
 			.filter((item) => item.kind === "file" && item.name.endsWith(".md"))
 			.sort((a, b) => a.name.localeCompare(b.name))) {
 			const path = files.paths.join(root, entry.name);
-			const content = await files.readText(path).catch(() => undefined);
+			const content = await from.readText(path).catch(() => undefined);
 			if (content === undefined) continue;
 			fingerprint.push(`${path}\n${content}`);
 			try {

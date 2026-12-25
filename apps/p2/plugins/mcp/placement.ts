@@ -226,7 +226,7 @@ function stdioSpec(
 				command: expandHome(command),
 				args: args.map(expandHome),
 				env,
-				cwd: resolve(base ?? homedir(), expandHome(cwd ?? ".")),
+				cwd: hostStdioCwd(base, cwd),
 				roots: base === null ? [] : [pathToFileURL(base).href],
 				hostVariables,
 			},
@@ -254,6 +254,10 @@ function stdioSpec(
 			hostVariables,
 		},
 	};
+}
+
+export function hostStdioCwd(base: string | null, cwd?: string) {
+	return resolve(base ?? homedir(), expandHome(cwd ?? "."));
 }
 
 /** `~` and `~/…` name the home directory, as in a shell (and in pi). */

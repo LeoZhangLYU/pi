@@ -1,6 +1,6 @@
 import { hash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { arr, compile, int, lit, obj, oneOf, type Static, str } from "@earendil-works/pi-schema";
+import { arr, compile, int, lit, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import { snapshotDigest } from "@p2/app/v1/server";
 import type { Task } from "./control-contract.ts";
 
@@ -8,6 +8,7 @@ const permissions = ["main", "top-level"] as const;
 const dependencies = ["text_stats:v1"] as const;
 const digest = str({ pattern: "^[a-f0-9]{64}$" });
 const approval = obj({
+	localEpoch: opt(str()),
 	task: str(),
 	session: str(),
 	conversation: int({ minimum: 1 }),
@@ -59,11 +60,12 @@ export function reviewed(task: Task) {
 	return { w, a, r };
 }
 
-export function binding(task: Task) {
+export function binding(task: Task, localEpoch?: string) {
 	const evidence = reviewed(task);
 	if (!evidence) return;
 	const { w, a, r } = evidence;
 	const details = {
+		...(localEpoch ? { localEpoch } : {}),
 		task: task.id,
 		session: w.projectId,
 		conversation: w.conversation,
@@ -92,10 +94,11 @@ export function binding(task: Task) {
 	return { ...details, digest: fingerprint };
 }
 
-export function matchesApproval(record: TextStatsApproval, task: Task, now = Date.now()) {
-	const current = binding(task);
+export function matchesApproval(record: TextStatsApproval, task: Task, now = Date.now(), localEpoch?: string) {
+	const current = binding(task, localEpoch);
 	return (
 		!!current &&
+		record.localEpoch === localEpoch &&
 		(record.status === "ready" || (record.status === "verifying" && now < record.expiresAt)) &&
 		task.phase === record.status &&
 		task.control === "auto" &&
@@ -109,10 +112,15 @@ export function matchesApproval(record: TextStatsApproval, task: Task, now = Dat
 
 export class TextStatsApprovals {
 	readonly #db: DatabaseSync;
-	constructor(db: DatabaseSync) {
+	readonly #epoch?: string;
+	constructor(db: DatabaseSync, epoch?: string) {
+		this.#epoch = epoch;
 		this.#db = db;
 		db.exec(`CREATE TABLE IF NOT EXISTS system_approvals(task TEXT PRIMARY KEY, session TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL) STRICT;
  CREATE UNIQUE INDEX IF NOT EXISTS one_active_text_stats ON system_approvals(session) WHERE status IN ('verifying','ready');`);
+	}
+	matches(record: TextStatsApproval, task: Task, now: number) {
+		return matchesApproval(record, task, now, this.#epoch);
 	}
 	#read(row: Record<string, unknown>): TextStatsApproval {
 		if (typeof row.payload !== "string") throw new Error("Invalid approval");
@@ -139,7 +147,7 @@ export class TextStatsApprovals {
 			.map((row) => this.#read(row));
 	}
 	grant(task: Task, actor: string, operation: string, createdAt: number, expiresAt: number) {
-		const details = binding(task);
+		const details = binding(task, this.#epoch);
 		if (!details || createdAt >= expiresAt || this.active(details.session)) throw new Error("Approval unavailable");
 		const record: TextStatsApproval = { ...details, status: "verifying", actor, operation, createdAt, expiresAt };
 		this.#db

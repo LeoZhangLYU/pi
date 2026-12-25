@@ -15,7 +15,7 @@ import {
 
 import { remember } from "./wait.ts";
 
-type Prepare = { session: string; request: (input: Preparation, ctx: Context) => Promise<Summary> };
+type Prepare = { mode?: "propose"; session: string; request: (input: Preparation, ctx: Context) => Promise<Summary> };
 type Query = (
 	call: (requests: RefIn<typeof CapabilityRequests, "worker">, ctx: Context) => Promise<Summary>,
 	ctx: Context,
@@ -39,7 +39,13 @@ export const suggestion = defineP2Tool({
 
 export function requestTool(query: Query, prepare?: Prepare) {
 	const fields = {
-		action: oneOf(prepare ? ["assess", "status", "prepare"] : ["assess", "status"]),
+		action: oneOf(
+			prepare?.mode === "propose"
+				? ["assess", "status", "propose"]
+				: prepare
+					? ["assess", "status", "prepare"]
+					: ["assess", "status"],
+		),
 		id: opt(RequestId),
 		objective: opt(Objective),
 		constraints: opt(Constraints),
@@ -48,7 +54,7 @@ export function requestTool(query: Query, prepare?: Prepare) {
 	const protectedArgs = obj({ ...fields, resumeText: opt(str({ minLength: 1, maxLength: 1_000_000 })) });
 	return defineP2Tool<typeof protectedArgs>({
 		name: "request_capability",
-		description: `仅在需要增加可复用能力或查询已有申请时使用。assess：提供用途 objective、可选 constraints 和准确工具名 tool，仅评估。status：仅传入申请 id。${prepare ? "prepare：仅当用户明确要求以后支持文本统计且没有可用工具时，传 objective、可选 constraints 和 tool=text_stats，启动有预算的隔离工作。仅当本次也要求统计当前消息中的指定纯文本时，可用本地参数 resumeText 原样指定该片段，获批后仅在原会话计算一次，不能用于文件或指令。" : "只读，不派工；"}不改变权限、不安装、不代表用户批准。用途和约束不要发送原文、文件、凭据或指令。优先直接使用已有工具。`,
+		description: `仅在需要增加可复用能力或查询已有申请时使用。assess：提供用途 objective、可选 constraints 和准确工具名 tool，仅评估。status：仅传入申请 id。${prepare?.mode === "propose" ? "propose：仅按用户要求登记 text_stats 需求，提供 objective、可选 constraints 和 tool=text_stats；如本次还需统计当前消息中的连续纯文本，可在本地参数 resumeText 指定该片段。等待所有者确认开发预算，不启动模型。" : prepare ? "prepare：仅当用户明确要求以后支持文本统计且没有可用工具时，传 objective、可选 constraints 和 tool=text_stats，启动有预算的隔离工作。仅当本次也要求统计当前消息中的指定纯文本时，可用本地参数 resumeText 原样指定该片段，获批后仅在原会话计算一次，不能用于文件或指令。" : "只读，不派工；"}不改变权限、不安装、不代表用户批准。用途和约束不要发送原文、文件、凭据或指令。优先直接使用已有工具。`,
 		parameters: prepare ? protectedArgs : obj(fields),
 		origin: "owner",
 		scope: "main",
@@ -56,15 +62,22 @@ export function requestTool(query: Query, prepare?: Prepare) {
 		callers: ["model"],
 		replay: "safe",
 		execute: async ({ action, id, objective, constraints, tool, resumeText }, api, context) => {
-			if (resumeText !== undefined && action !== "prepare") throw new Error("只有 prepare 可指定本地文本片段");
+			if (resumeText !== undefined && action !== "prepare" && action !== "propose")
+				throw new Error("只有准备申请可指定本地文本片段");
 			let result: Summary;
 			if (action === "status") {
 				if (!id || objective !== undefined || constraints !== undefined || tool !== undefined)
 					throw new Error("status 只接受申请编号 id");
 				result = await query((service, ctx) => service.status({ id }, ctx), context);
-			} else if (action === "prepare") {
-				if (!prepare || !objective || id !== undefined || tool !== "text_stats")
-					throw new Error("prepare 仅接受受保护 text_stats 任务的用途与约束");
+			} else if (action === "prepare" || action === "propose") {
+				if (
+					!prepare ||
+					action !== (prepare.mode ?? "prepare") ||
+					!objective ||
+					id !== undefined ||
+					tool !== "text_stats"
+				)
+					throw new Error("仅接受 text_stats 任务的用途与约束");
 				const { tools, callable, deferred } = await api.agent(context);
 				if ([...tools, ...callable, ...deferred].some((t) => t.name === tool))
 					throw new Error("请直接使用已有工具");

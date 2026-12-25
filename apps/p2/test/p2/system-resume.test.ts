@@ -9,6 +9,7 @@ import { type Conversation, createRegistry, Harness, type SubmissionDraft } from
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
 	awaitWithContext,
+	type Ctx,
 	createHost,
 	BACKGROUND_CONTEXT as ctx,
 	defineFacet,
@@ -16,13 +17,15 @@ import {
 	INPUT_ENTRY,
 	SERVER,
 	Server,
+	Session,
 } from "@p2/app/v1";
 import { MainDoc, SessionLockDoc } from "@p2/app/v1/worker";
 import { createP2Models } from "../../plugins/models/models.ts";
 import { SessionLock, SessionLocked } from "../../plugins/sessions/contract.ts";
 import { serveLocks } from "../../plugins/sessions/locks.ts";
 import { buildContext } from "../../plugins/system-team/context.ts";
-import { type Change, RESULT_ENTRY, type ResultEvent } from "../../plugins/system-team/contract.ts";
+import { CapabilityResult, type Change, RESULT_ENTRY, type ResultEvent } from "../../plugins/system-team/contract.ts";
+import { deliver } from "../../plugins/system-team/delivery.ts";
 import { RequestStore } from "../../plugins/system-team/store.ts";
 import { requestTool } from "../../plugins/system-team/tool.ts";
 import { ResultCommits, receive, stopWaiting } from "../../plugins/system-team/wait.ts";
@@ -235,6 +238,119 @@ async function approved(t: TestContext) {
 	return { ...f, item, actor, preview };
 }
 
+test("领取后失信，排空通知未到时也不能用排队前的许可续算", async (t) => {
+	const { control, item, root, entries } = await approved(t);
+	const { session, event } = item;
+	const gate = Promise.withResolvers<void>();
+	const blocked = root.commit(() => gate.promise, ctx);
+	const lost = new AbortController();
+	const commits = new ResultCommits();
+	const queued = commits.deliver(
+		root,
+		session,
+		event,
+		async () => (lost.signal.aborted ? "retry" : control.delivery(session, event, 2)),
+		ctx,
+	);
+	await Promise.resolve();
+	assert.ok(control.results.inFlight(event.requestId));
+	lost.abort();
+	gate.resolve();
+	await blocked;
+	assert.equal(await queued, "retry");
+	assert.deepEqual(await entries(), []);
+	assert.deepEqual(control.results.pending(), [item]);
+});
+
+test("领取后失信：已排队的业务事务不得续算或确认签收", async (t) => {
+	const { control, item, root, entries } = await approved(t);
+	const { session, event } = item;
+	const gate = Promise.withResolvers<void>();
+	const started = Promise.withResolvers<void>();
+	const blocked = root.commit(() => {
+		started.resolve();
+		return gate.promise;
+	}, ctx);
+	const commits = new ResultCommits();
+	let checks = 0;
+	const checked = Promise.withResolvers<void>();
+	const queued = commits.deliver(
+		root,
+		session,
+		event,
+		async () => {
+			checks++;
+			if (checks === 1) {
+				checked.resolve();
+				return control.delivery(session, event, 2);
+			}
+			return "retry";
+		},
+		ctx,
+	);
+	await Promise.all([started.promise, checked.promise]);
+	assert.ok(control.results.inFlight(event.requestId));
+	const draining = control.results.drainAll((issued) => commits.drain(issued.event, ctx));
+	assert.equal(control.delivery(session, event, 2), "retry");
+	gate.resolve();
+	await Promise.all([blocked, assert.rejects(queued, { name: "AbortError" }), draining]);
+	assert.equal(checks, 1);
+	assert.deepEqual(await entries(), []);
+	assert.deepEqual(control.results.pending(), [item]);
+});
+
+for (const lost of [true, false])
+	test(`投递引用存活期间保持后台启动，${lost ? "失信后迟到回执不能确认" : "正常回执可以签收"}`, async (t) => {
+		const { control, item } = await approved(t);
+		const { session } = item;
+		const host = createHost({ address: Session({ id: session }), principal: SERVER, onError: console.error });
+		t.after(() => host.close(ctx));
+		let background = false;
+		let resumed = false;
+		let trusted = true;
+		const report = await host.load(
+			[
+				{
+					name: "results",
+					facet: defineFacet((facet) => {
+						facet.serve(CapabilityResult, () => ({
+							variant: "server",
+							members: {
+								deliver: async ({ requestId, eventId }) => {
+									resumed = !background;
+									trusted = !lost;
+									return { requestId, eventId, generation: 2, state: "received" as const };
+								},
+								drain: async (key) => ({ ...key, generation: 2 }),
+							},
+						}));
+					}),
+				},
+			],
+			ctx,
+		);
+		assert.deepEqual(report.failed, []);
+		await host.root(async (call) => {
+			await deliver(
+				control.results,
+				(id, event) => (trusted ? control.delivery(id, event) : "retry"),
+				() => 2,
+				async <T>(_session: string, open: (scope: Ctx) => Promise<T>) => {
+					background = true;
+					try {
+						return await host.root(open, call);
+					} finally {
+						background = false;
+					}
+				},
+				call,
+			);
+			assert.deepEqual(control.results.pending(), lost ? [item] : []);
+			assert.equal(resumed, false, "后台引用存活期间已丢失启动原因");
+			assert.equal(background, false);
+		}, ctx);
+	});
+
 for (const revoke of [true, false])
 	test(`${revoke ? "撤销许可" : "收窄成员权限"}与已获准但仍在排队的业务提交交错，不按旧许可统计`, async (t) => {
 		const { control, item, actor, preview, root, entries } = await approved(t);
@@ -258,7 +374,9 @@ for (const revoke of [true, false])
 		);
 		await Promise.resolve();
 		const stopped = assert.rejects(queued, { name: "AbortError" });
+		assert.equal(control.allowed(session, 1), true);
 		const applying = control.confirm(actor, input, (issued) => commits.drain(issued.event, ctx));
+		const allowedDuringDrain = control.allowed(session, 1);
 		try {
 			assert.equal(control.receipt(actor, input.operationId), null, "业务事务还没退出就发出了撤权回执");
 			assert.equal(control.delivery(session, event, 2), "retry");
@@ -266,6 +384,7 @@ for (const revoke of [true, false])
 			gate.resolve();
 		}
 		await Promise.all([blocked, stopped, applying]);
+		assert.equal(allowedDuringDrain, false, "排空期间仍允许声明和调用统计");
 		assert.ok(control.receipt(actor, input.operationId));
 		assert.equal(control.allowed(session, 1), false);
 		assert.deepEqual(await entries(), [], "撤权成功后旧统计仍然落账");

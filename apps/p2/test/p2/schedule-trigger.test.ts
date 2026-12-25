@@ -268,7 +268,8 @@ describe("schedule trigger (fake provider)", () => {
 		}
 	});
 
-	it("records a task's failure without stopping the others, and retries the slot once", async () => {
+	it("records a task's failure without stopping the others, and retries the slot once", async (t) => {
+		t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
 		// Earlier tests' tasks would fire again on the next minute (an interval's grid): off, so the counts are exact.
 		for (const each of await scheduler.list(BACKGROUND_CONTEXT))
 			await scheduler.update({ id: each.id, enabled: false }, BACKGROUND_CONTEXT);
@@ -282,17 +283,21 @@ describe("schedule trigger (fake provider)", () => {
 		assert.ok((failed?.lastError ?? "").length > 0);
 		// The failed slot is kept for one retry: its next run has not moved yet.
 		assert.ok((failed?.nextRunAt ?? 0) <= Date.now());
-		assert.equal((await entry(healthy.id))?.lastStatus, "ok");
-		// Only the failed slot is left to retry (the healthy task's next run may be a minute-boundary instant away).
+		const fired = await entry(healthy.id);
+		assert.equal(fired?.lastStatus, "ok");
+		assert.ok(fired.nextRunAt > Date.now());
+		// 失败任务的重试可能跨过下一分钟；已停用的正常任务不应再被触发。
 		await scheduler.update({ id: healthy.id, enabled: false }, BACKGROUND_CONTEXT);
+		t.mock.timers.setTime(fired.nextRunAt + 1);
 
 		// The retry fails too; then the slot is given up and the next run is scheduled.
 		assert.equal((await scheduler.tick(BACKGROUND_CONTEXT)).triggered, 1);
 		const given = await entry(broken.id);
 		assert.equal(given?.lastStatus, "failed");
 		assert.ok((given?.nextRunAt ?? 0) > Date.now());
-		// The healthy task advanced on its success and is not fired again.
-		assert.ok(((await entry(healthy.id))?.nextRunAt ?? 0) > Date.now());
+		const unchanged = await entry(healthy.id);
+		assert.equal(unchanged?.lastRunAt, fired.lastRunAt);
+		assert.equal(unchanged?.nextRunAt, fired.nextRunAt);
 	});
 
 	it("keeps a change made while a run is in flight", async () => {

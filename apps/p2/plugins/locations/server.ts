@@ -1,6 +1,6 @@
 import { defineFacet, forbidden, isWorker, nativeOf } from "@p2/app/v1";
-import { envRevision, listLocalDirectory } from "@p2/app/v1/node";
-import { Hosts } from "@p2/app/v1/server";
+import { envRevision, listBusinessDirectory, listLocalDirectory } from "@p2/app/v1/node";
+import { Hosts, ServerNatives } from "@p2/app/v1/server";
 import { EnvManagers, EnvService } from "../envs/contract.ts";
 import { isSandbox } from "../envs/schema.ts";
 import { Catalog, SessionMoves } from "../sessions/contract.ts";
@@ -11,6 +11,7 @@ export default defineFacet((host) => {
 	host.serve(AgentLocations, (_params, principal, self) => {
 		if (!isWorker(principal)) throw forbidden("location tools are for session workers");
 		const { session, generation } = principal;
+		const natives = self.registry(ServerNatives);
 		const hosts = self.get(Hosts, {});
 		const envs = self.get(EnvService, {});
 		const managers = nativeOf(self, EnvManagers, "The SSH manager");
@@ -48,8 +49,10 @@ export default defineFacet((host) => {
 							}),
 					};
 				},
-				directories: async ({ env, path }) => {
+				directories: async ({ env, path }, ctx) => {
 					current();
+					const business = natives.value?.local?.business;
+					if (business && !env) return listBusinessDirectory(business, path, ctx);
 					return env ? managers().manager.listDirectory(env, path) : listLocalDirectory(path);
 				},
 				move: async ({ env, cwd }, ctx) => {

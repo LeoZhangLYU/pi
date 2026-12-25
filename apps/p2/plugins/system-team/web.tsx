@@ -18,6 +18,7 @@ import { TranscriptEntries } from "../chat/contract.ts";
 import { draftActivity, draftSheet, RequestDetails, requestActivity, sheetName, useDraft } from "./activity.tsx";
 import { CapabilityLookup, RESULT_ENTRY, RequestId, ResultData } from "./contract.ts";
 import { controls } from "./control-messages.ts";
+import { LocalNotice } from "./local-panel.tsx";
 import { Management, useControl } from "./management.tsx";
 import { labels } from "./messages.ts";
 import "./style.css";
@@ -63,6 +64,7 @@ function Search() {
 	if (!visible) return null;
 	return (
 		<>
+			<LocalNotice />
 			{control && (
 				<button
 					type="button"

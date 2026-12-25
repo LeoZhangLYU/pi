@@ -30,6 +30,7 @@ import {
 	WorkerBoundary,
 	withAbortSignal,
 } from "@p2/app/v1";
+import { businessDirectory } from "@p2/app/v1/node";
 import { Server, serverOf, WORKSPACE, WorkerInitValues } from "@p2/app/v1/server";
 import { EnvManagers, EnvService } from "../envs/contract.ts";
 import { ModelConfig, ModelResources } from "../models/contract.ts";
@@ -508,8 +509,13 @@ export default defineFacet((host) => {
 		]);
 
 		/** A destination as the move stores it: `~` expanded and checked to be a directory (on its environment). */
-		const destination = async ({ cwd, env }: Location): Promise<Location> => {
+		const destination = async ({ cwd, env }: Location, ctx: Ctx): Promise<Location> => {
 			if (natives().execution) throw forbidden("Protected sessions cannot relocate");
+			const business = natives().local?.business;
+			if (business) {
+				if (env !== null) throw forbidden("本机策略未批准远程环境");
+				return { cwd: await businessDirectory(business, cwd, false, ctx), env: null };
+			}
 			if (env) return { cwd: await envs().manager.workingDirectory(env, cwd, false), env };
 			const local = resolve(expandHome(cwd));
 			if (!(await stat(local)).isDirectory()) throw new Error("Working directory is not a directory");
@@ -593,7 +599,11 @@ export default defineFacet((host) => {
 				// A chosen ID already in the catalog is a retry of the same request (its answer was lost).
 				const existing = id === undefined ? undefined : catalog.sessions.value.find((row) => row.id === id);
 				if (existing) return existing;
-				if (natives().execution) {
+				const business = natives().local?.business;
+				if (business) {
+					if (env != null) throw forbidden("本机策略未批准远程环境");
+					cwd = await businessDirectory(business, cwd, createDirectory === true, ctx);
+				} else if (natives().execution) {
 					// 网页首个会话传入 ~，它只指向虚拟机的 HOME。
 					if (cwd === "~") cwd = WORKSPACE;
 					if (env != null || cwd !== WORKSPACE) throw forbidden("Protected sessions require /workspace");
@@ -626,7 +636,7 @@ export default defineFacet((host) => {
 			},
 			move: async ({ id, ...target }, ctx) => {
 				await liveSession(id, ctx);
-				const location = await destination(target);
+				const location = await destination(target, ctx);
 				const run = await relocations.start({ id, ...location, by: "agent" }, ctx);
 				const outcome = await run.outcome(ctx);
 				if (outcome.kind === "failed") throw new Error(failureText(outcome.error));
@@ -634,7 +644,7 @@ export default defineFacet((host) => {
 			},
 			relocate: async ({ id, ...target }, ctx) => {
 				await liveSession(id, ctx);
-				const location = await destination(target);
+				const location = await destination(target, ctx);
 				await relocations.start({ id, ...location, by: "owner" }, ctx);
 				return null;
 			},
@@ -723,7 +733,9 @@ export default defineFacet((host) => {
 			const defaultCwd = deriveTyped(self, [catalog.sessions], ([sessions]) =>
 				natives().execution
 					? WORKSPACE
-					: (sessions.find((session) => session.archivedAt === null)?.cwd ?? homedir()),
+					: (sessions.find((session) => session.archivedAt === null)?.cwd ??
+						natives().local?.business?.roots[0] ??
+						homedir()),
 			);
 			const defaultEnv = deriveTyped(
 				self,

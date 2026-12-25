@@ -52,18 +52,44 @@ const protectedTools = new Map<string, readonly string[]>([
 	["tool-search", ["tool_search"]],
 ]);
 
+const matches = (tool: { name: string }) => tool.name === licensed.tool;
+
+// 退出 local 或停发后，会话历史仍可能含有以前的声明。
+export function hasLicensedTools(request: ModelContext) {
+	return (
+		!!request.tools?.some(matches) ||
+		request.messages.some((message) => message.role === "system" && message.toolsAdded?.some(matches))
+	);
+}
+
 /** 历史声明会被部分提供商原样重放；只过滤发送副本，不能改写 Durable 历史。 */
-export async function protectedRequest(
+export async function licensedRequest(
 	request: ModelContext,
 	providerSession: string | undefined,
 	registry: RegistryReader<P2Tool>,
 	read: DocumentReader,
 	context: Context,
 ): Promise<ModelContext> {
+	if (!hasLicensedTools(request)) return request;
 	const { messages } = normalizeContext(request);
-	const matches = (tool: { name: string }) => tool.name === licensed.tool;
-	if (!messages.some((message) => message.role === "system" && message.toolsAdded?.some(matches))) return request;
-	if (providerSession && getCurrentTools(messages).some(matches) && !(await sessionLock(read, context))) {
+	const current = getCurrentTools(messages).find(matches);
+	const snapshot = registry.snapshot();
+	const stats = snapshot.extension(licensed.extension)?.tools?.find(matches);
+	// 普通原生插件可能使用相同的工具名；同名本身不能证明历史声明属于它。
+	if (
+		current &&
+		!stats &&
+		snapshot
+			.tools()
+			.some(
+				({ tool }) =>
+					matches(tool) &&
+					tool.description === current.description &&
+					JSON.stringify(tool.parameters) === JSON.stringify(current.parameters),
+			)
+	)
+		return request;
+	if (providerSession && current && !(await sessionLock(read, context))) {
 		// ProviderDoc 在分支上重新生成；不能用当前选中的主对话替另一条并发请求授权。
 		for (const id of await topLevelConversations(read, context)) {
 			if ((await read.snapshot(ProviderDoc, id, context))?.sessionId !== providerSession) continue;

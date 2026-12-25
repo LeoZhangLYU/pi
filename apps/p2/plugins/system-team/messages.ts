@@ -2,6 +2,16 @@ import { defineMessages } from "@p2/app/v1";
 
 export const labels = defineMessages("p2.capability-requests", {
 	en: {
+		readOnly: "Read-only assessment.",
+		trust: "Local trust is missing or lost. The administrator must verify the host offline.",
+		ownerChannel: "The private management channel is unavailable.",
+		extensions: "Isolation has not been verified for development mode or external plugins.",
+		network: "The environment or MCP network policy has not been verified.",
+		terminal: "A previous terminal cannot be verified.",
+		workspace: "Some workspaces are outside the approved directories.",
+		boundary: "The execution or resource checks failed.",
+		cliOnly: "Use the local management CLI to review or confirm changes.",
+		pausedDispatch: "System team dispatch is suspended.",
 		title: "Capability request",
 		progress: "View progress",
 		preparing: "Text statistics proposal",
@@ -32,6 +42,16 @@ export const labels = defineMessages("p2.capability-requests", {
 		invalid: "Enter the full request ID.",
 	},
 	"zh-CN": {
+		readOnly: "仅提供只读评估。",
+		trust: "本机信任记录缺失或已失效，请管理员离线核对。",
+		ownerChannel: "本机管理通道不可用。",
+		extensions: "开发模式或外部插件尚未通过隔离核对。",
+		network: "远程环境或 MCP 网络策略尚未通过核对。",
+		terminal: "已有终端的隔离条件无法核实。",
+		workspace: "部分会话的工作目录不在获准范围内。",
+		boundary: "执行隔离或资源限制未通过实测。",
+		cliOnly: "仅可在本机管理命令行核对或确认变更。",
+		pausedDispatch: "系统团队已停发。",
 		title: "能力申请",
 		progress: "查看进度",
 		preparing: "文本统计方案",

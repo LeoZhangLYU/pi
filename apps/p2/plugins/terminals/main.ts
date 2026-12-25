@@ -3,6 +3,8 @@ import { readFile, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { Connection, detectPlatform, openTerminal, type RemoteTerminal } from "@earendil-works/pi-env";
+import { businessCommand } from "../../src/runtime/local-business.ts";
+import type { BusinessProfile } from "../../src/runtime/local-profile.ts";
 import { takeProcessLock } from "../../src/runtime/process-lock.ts";
 import { localSystem, requireTerminalSupport, terminalDaemon } from "./daemon.ts";
 import { terminalHostAddress, terminalHostVersion } from "./detached.ts";
@@ -83,7 +85,8 @@ const address = await terminalHostAddress(directory);
 if (!address.startsWith("\0") && !address.startsWith("\\\\")) await rm(address, { force: true });
 /** The envs plugin's sandbox launcher (this host is a separate program, not a facet: no `pluginFile`). */
 const sandboxLauncher = fileURLToPath(new URL("../envs/sandbox/", import.meta.url));
-const version = await terminalHostVersion(fileURLToPath(new URL("../../", import.meta.url)));
+const business: BusinessProfile | undefined = process.argv[3] ? JSON.parse(process.argv[3]) : undefined;
+const version = await terminalHostVersion(fileURLToPath(new URL("../../", import.meta.url)), business);
 const ghostty = await Ghostty.load(await readFile(new URL("vendor/ghostty/ghostty-vt.wasm", import.meta.url)));
 
 /**
@@ -192,6 +195,7 @@ async function connection(env: string | null): Promise<{ connection: Connection;
 		let entry = connections.get("");
 		if (!entry) {
 			const started = (async () => {
+				if (business) return new Connection({ command: async () => businessCommand(business, "terminal") });
 				const { platform, arch } = localSystem();
 				const binary = await terminalDaemon(platform, arch, true);
 				return new Connection({ command: [binary], onLog: (text) => log(`pi-env: ${text}`) });

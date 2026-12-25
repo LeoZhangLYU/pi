@@ -156,6 +156,13 @@ export const RequestViewSchema = obj({
 	progress: opt(obj({ phase: propertiesOf(TaskSchema).phase, pending: bool(), suspended: bool() })),
 });
 export type RequestView = Static<typeof RequestViewSchema>;
-export const CapabilityLookup = evolve(CapabilityLookupV1, (e) =>
+export const CapabilityLookupV2 = evolve(CapabilityLookupV1, (e) =>
 	e.addState("owner", "updates", int()).result("inspect", union([RequestViewSchema, nul()])),
+);
+export const CapabilityLookup = evolve(CapabilityLookupV2, (e) =>
+	e.addState(
+		"owner",
+		"local",
+		obj({ mode: oneOf(["off", "observe", "local", "suspended"]), reason: str(), web: bool() }),
+	),
 );

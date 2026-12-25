@@ -31,23 +31,34 @@ import {
 	workerCore,
 } from "../../src/runtime/worker.ts";
 import { APP } from "./helpers.ts";
+import { localFixture } from "./local-fixture.ts";
 
 const MODEL = { provider: "faux", modelId: "faux-1" };
 
 const real = { skip: !process.env.P2_TEST_SYSTEM_IMAGE, timeout: 60000 };
 
-async function protectedHarness(t: TestContext, extensions: Record<string, Extension<P2Tool>>) {
+async function statsHarness(
+	t: TestContext,
+	extensions: Record<string, Extension<P2Tool>>,
+	business?: WorkerInit["business"],
+) {
 	const dataDir = mkdtempSync(join(tmpdir(), "p2-protected-turn-"));
 	const store = await openHostStore(sessionDirectory(dataDir, "s1"), { outbox: false }, BACKGROUND_CONTEXT);
 	const host = createHost({ address: Session({ id: "s1" }), principal: HOST, store, onError: console.error });
-	const session = { id: "s1", cwd: "/workspace", env: null, model: MODEL, thinkingLevel: "off" } as const;
+	const session = {
+		id: "s1",
+		cwd: business?.roots[0] ?? "/workspace",
+		env: null,
+		model: MODEL,
+		thinkingLevel: "off",
+	} as const;
 	const init: WorkerInit = {
 		app: APP,
 		dataDir,
 		fake: true,
 		generation: 1,
 		values: { session },
-		isolation: isolationConfig(process.env.P2_TEST_SYSTEM_IMAGE!),
+		...(business ? { business } : { isolation: isolationConfig(process.env.P2_TEST_SYSTEM_IMAGE!) }),
 	};
 	const core = workerCore(init, new Liveness(), new SessionLocation(session), store, (fn) =>
 		host.root(fn, BACKGROUND_CONTEXT),
@@ -107,7 +118,7 @@ test("已提交的工具结果保留，失联后不再请求下一轮模型", re
 			},
 		],
 	});
-	const { root, parts, sent, submit } = await protectedHarness(t, { "coding-tools": tools });
+	const { root, parts, sent, submit } = await statsHarness(t, { "coding-tools": tools });
 	await root.configure({ compaction: { keepRecentTokens: 1 } }, BACKGROUND_CONTEXT);
 	await submit("hello");
 	sent.length = 0;
@@ -121,43 +132,70 @@ test("已提交的工具结果保留，失联后不再请求下一轮模型", re
 	);
 });
 
-test("请求已准备后撤权或许可查询失联，实际发给模型的历史中不再声明该工具", real, async (t) => {
-	let permission = "allowed";
-	const prepared: string[][] = [];
-	const names = (messages: readonly Message[]) => getDeclaredTools(messages).map((tool) => tool.name);
-	const tool = textStatsTool(async (conversation) => {
-		if (permission === "offline") throw new Error("Disconnected");
-		return conversation === 1 && permission === "allowed";
-	});
-	const { sent, submit } = await protectedHarness(t, {
-		"system-text-stats": { name: "system-text-stats", tools: [tool] },
-		"coding-tools": {
-			name: "coding-tools",
-			tools: [{ name: "read", description: "fixture", parameters: obj({}), execute: async () => ({}) }],
-			hooks: [
-				hook(GenerationTask, {
-					beforeRequest({ messages }) {
-						prepared.push(names(messages));
-						if (prepared.length === 2) permission = "revoked";
-						return undefined;
+for (const mode of ["local", "protected"])
+	test(
+		`${mode} 请求已准备后撤权或许可查询失联，实际发给模型的历史中不再声明该工具`,
+		mode === "protected" ? real : {},
+		async (t) => {
+			let permission = "allowed";
+			const prepared: string[][] = [];
+			const names = (messages: readonly Message[]) => getDeclaredTools(messages).map((tool) => tool.name);
+			const tool = textStatsTool(async (conversation) => {
+				if (permission === "offline") throw new Error("Disconnected");
+				return conversation === 1 && permission === "allowed";
+			});
+			const { sent, submit } = await statsHarness(
+				t,
+				{
+					"system-text-stats": { name: "system-text-stats", tools: [tool] },
+					"coding-tools": {
+						name: "coding-tools",
+						tools: [{ name: "read", description: "fixture", parameters: obj({}), execute: async () => ({}) }],
+						hooks: [
+							hook(GenerationTask, {
+								beforeRequest({ messages }) {
+									prepared.push(names(messages));
+									if (prepared.length === 2) permission = "revoked";
+									return undefined;
+								},
+							}),
+						],
 					},
-				}),
-			],
+				},
+				mode === "local" ? (await localFixture(t)).profile.business : undefined,
+			);
+			await submit("first");
+			await submit("second");
+			permission = "offline";
+			await submit("third");
+			permission = "allowed";
+			await submit("fourth");
+			assert.equal(prepared.length, 4);
+			assert.ok(prepared.every((tools) => tools.includes("text_stats")));
+			assert.deepEqual(
+				sent.map((messages) => names(messages).includes("text_stats")),
+				[true, false, false, true],
+			);
+			assert.ok(sent.every((messages) => names(messages).includes("read")));
 		},
-	});
-	await submit("first");
-	await submit("second");
-	permission = "offline";
-	await submit("third");
-	permission = "allowed";
-	await submit("fourth");
-	assert.equal(prepared.length, 4);
-	assert.ok(prepared.every((tools) => tools.includes("text_stats")));
-	assert.deepEqual(
-		sent.map((messages) => names(messages).includes("text_stats")),
-		[true, false, false, true],
 	);
-	assert.ok(sent.every((messages) => names(messages).includes("read")));
+
+test("同名的普通原生插件工具仍按原注册表提供", async (t) => {
+	const ordinary = {
+		name: "text_stats",
+		description: "已注册的普通工具",
+		parameters: obj({}),
+		execute: async () => ({}),
+	};
+	const { sent, submit } = await statsHarness(
+		t,
+		{ ordinary: { name: "ordinary", tools: [ordinary] } },
+		(await localFixture(t)).profile.business,
+	);
+	await submit("plain");
+	assert.ok(
+		getDeclaredTools(sent[0]).some((tool) => tool.name === "text_stats" && tool.description === ordinary.description),
+	);
 });
 
 test("afterResponse hooks find the request that produced their message, once", async (t) => {

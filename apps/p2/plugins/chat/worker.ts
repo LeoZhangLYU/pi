@@ -43,6 +43,7 @@ import {
 	ContextTally,
 	ConversationConfigured,
 	ConversationStops,
+	deferScheduling,
 	HarnessConfig,
 	harnessOf,
 	InputGates,
@@ -355,7 +356,7 @@ export default defineFacet((host) => {
 		const harness = harnessOf(self);
 		self.onLive(async (ctx) => {
 			const { init } = worker();
-			if (!init.isolation || init.values.session.resume === false) return;
+			if (!deferScheduling(init) || init.values.session.resume === false) return;
 			harness().durable.resume();
 			await (await ctx.get(StatusReport, {})).push(ctx);
 		});

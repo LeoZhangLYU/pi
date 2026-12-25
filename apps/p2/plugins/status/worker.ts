@@ -2,7 +2,7 @@
 // (the sidebar's working dot). The worker pushes; the server never asks.
 import type { TaskGraph } from "@earendil-works/pi-durable";
 import { type Ctx, defineFacet, expectVariant } from "@p2/app/v1";
-import { harnessOf, workerOf } from "@p2/app/v1/worker";
+import { deferScheduling, harnessOf, workerOf } from "@p2/app/v1/worker";
 import { SessionStatus, StatusReport } from "./contract.ts";
 
 /** Live tasks, and conversations with foreground work: a background reporter does not make a conversation busy. */
@@ -24,7 +24,8 @@ export default defineFacet((host) => {
 		const report = async (ctx: Ctx): Promise<void> => {
 			// 冷启动只做后台写入时，恢复前的旧任务不应常驻进程或点亮工作指示器。
 			if (!started)
-				started = !worker().init.isolation || (await harness().durable.inspect(ctx)).scheduling === "running";
+				started =
+					!deferScheduling(worker().init) || (await harness().durable.inspect(ctx)).scheduling === "running";
 			const summary = started ? summarize(graph.value as TaskGraph) : { tasks: 0, busy: [] };
 			worker().liveness.setDurableTasks(summary.tasks);
 			await expectVariant(status, "reporter").report(summary, ctx);

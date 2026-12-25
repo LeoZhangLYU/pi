@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { compile, type Schema } from "@earendil-works/pi-schema";
 import { forbidden, type JobOutcome, jobTools, PluginError, type Reason, type SystemJob } from "@p2/app/v1";
 
-import { binding, matchesApproval, type TextStatsApproval, TextStatsApprovals } from "./approval.ts";
+import { binding, type TextStatsApproval, TextStatsApprovals } from "./approval.ts";
 import { pause, transition } from "./context.ts";
 import {
 	type Confirmation,
@@ -25,10 +25,12 @@ import {
 	TeamSchema,
 } from "./contract.ts";
 import { type Drain, ResultQueue } from "./delivery.ts";
+import { LocalBudget, type LocalPolicy } from "./local-control.ts";
 import { assigned, changeTask, changeTeam, eligible, initialTeam, interrupt, revoked } from "./roster.ts";
 import { ACTIVATION_COUNT } from "./text-count.ts";
 
 export type Policy = {
+	local?: LocalPolicy;
 	model: (name: string) => boolean;
 	now?: () => number;
 	changed?: () => void;
@@ -48,7 +50,7 @@ type Plan = {
 };
 type Lease = { id: string; epoch: number; member: string; signal: AbortSignal };
 
-function decode<T>(schema: Schema<T>) {
+export function decode<T>(schema: Schema<T>) {
 	const check = compile(schema);
 	return (raw: unknown): T => {
 		if (typeof raw !== "string") throw new Error("Missing control record");
@@ -105,13 +107,14 @@ export class Control {
 	readonly #running = new Map<string, AbortController>();
 	readonly #approvals: TextStatsApprovals;
 	readonly results: ResultQueue;
+	readonly budget?: LocalBudget;
 	constructor(db: DatabaseSync, policy: Policy) {
 		this.results = new ResultQueue(db, policy.changed);
 		this.#db = db;
 		this.#policy = policy;
 		this.#now = policy.now ?? Date.now;
 		this.#model = policy.model;
-		this.#approvals = new TextStatsApprovals(db);
+		this.#approvals = new TextStatsApprovals(db, policy.local?.epoch);
 		db.exec(`CREATE TABLE IF NOT EXISTS system_teams(revision INTEGER PRIMARY KEY,payload TEXT NOT NULL) STRICT;
 		CREATE TABLE IF NOT EXISTS system_tasks(id TEXT PRIMARY KEY REFERENCES requests(id),payload TEXT NOT NULL) STRICT;
 		CREATE TABLE IF NOT EXISTS system_operations(operation TEXT PRIMARY KEY,preview TEXT UNIQUE NOT NULL,target TEXT NOT NULL,receipt TEXT NOT NULL) STRICT;
@@ -149,6 +152,7 @@ export class Control {
 			});
 		}
 		this.#reconcileClears();
+		if (policy.local) this.budget = new LocalBudget(db, policy.local, this, this.#now, policy.changed);
 	}
 	// 清理意图占用原操作号，但只有目录确认消失才公布回执。恢复路径绝不删除文件。
 	#reconcileClears(target?: string) {
@@ -258,7 +262,7 @@ export class Control {
 							? "所有者已接管"
 							: (
 									{
-										waiting: "等待派工",
+										waiting: this.budget && work && !this.budget.permit(task) ? "待确认开发预算" : "等待派工",
 										working: "系统成员执行中",
 										reviewing: "独立复核中",
 										awaiting_owner: "等待所有者确认",
@@ -315,7 +319,12 @@ export class Control {
 	allowed(session: string, conversation: number) {
 		if (!this.#policy.canUse?.(session, conversation)) return false;
 		const record = this.#approvals.active(session);
-		return !!record && record.status === "ready" && matchesApproval(record, this.#task(record.task), this.#now());
+		return (
+			!!record &&
+			record.status === "ready" &&
+			!this.results.draining(record.task) &&
+			this.#approvals.matches(record, this.#task(record.task), this.#now())
+		);
 	}
 	delivery(session: string, event: ResultEvent, generation?: number): ResultPermission {
 		const grant = event.phase === "ready" ? this.#approvals.active(session) : undefined;
@@ -335,7 +344,7 @@ export class Control {
 			event.phase === "ready" &&
 			(grant?.task !== task.id ||
 				!this.#policy.canUse?.(session, event.conversation) ||
-				!matchesApproval(grant, task, this.#now()))
+				!this.#approvals.matches(grant, task, this.#now()))
 		)
 			return "retry";
 		if (access === "resume" && generation !== undefined) return this.results.issue({ session, event, generation });
@@ -351,7 +360,7 @@ export class Control {
 		const now = this.#now();
 		let reason: Reason | undefined;
 		if (now >= record.expiresAt) reason = "timeout";
-		else if (!matchesApproval(record, task, now)) reason = "invalid";
+		else if (!this.#approvals.matches(record, task, now)) reason = "invalid";
 		else if (!this.#policy.canGrant?.(task)) reason = "source";
 		return { task, record, reason };
 	}
@@ -387,7 +396,7 @@ export class Control {
 		for (const record of this.#approvals.list()) {
 			const task = this.#task(record.task);
 			if (sessions.has(record.session)) {
-				if (matchesApproval(record, task, this.#now())) continue;
+				if (this.#approvals.matches(record, task, this.#now())) continue;
 				if (record.status === "verifying") {
 					this.verified(record, undefined);
 					continue;
@@ -444,6 +453,7 @@ export class Control {
 	}
 	preview(caller: Caller, { target, expectedRevision, change }: Proposal): Preview {
 		caller.connection.throwIfAborted();
+		this.budget?.allow(change.action);
 		this.#checkPending(target, change.action);
 		const current = this.inspect(target);
 		if (current.revision !== expectedRevision) throw conflict();
@@ -486,11 +496,11 @@ export class Control {
 			if (change.action === "revoke_text_stats" && existing?.task !== target) throw conflict();
 			preview.impact =
 				change.action === "grant_text_stats"
-					? "只向原会话主对话和顶层分支授权，自动验证后生效；原分支中等待的文本统计可自动执行一次。无外部依赖，不安装插件。"
+					? "只向原会话主对话和顶层分支授权，自动验证后生效；原分支中等待的文本统计可自动执行一次。正式调用的输入和结果可能进入会话历史并发送给业务模型。无外部依赖，不安装插件。"
 					: change.action === "revoke_text_stats"
 						? "停止本会话的文本统计调用，不影响其他会话。"
 						: "拒绝本次申请，不改变已有许可。";
-			const details = binding(current.task!);
+			const details = binding(current.task!, this.#policy.local?.epoch);
 			if (details)
 				for (const [field, value] of Object.entries({
 					session: details.session,
@@ -565,12 +575,14 @@ export class Control {
 			if (!confirmed) throw conflict();
 			return confirmed;
 		}
+		if (this.budget?.receipt(caller, operationId, previewId)) throw conflict();
 		const plan = this.#previews.get(caller.connection)?.get(previewId);
 		if (!plan || plan.actor !== caller.actor || plan.preview.expiresAt <= this.#now())
 			throw forbidden("预览已失效，请重新预览");
 		const { team, task, preview, affected } = plan;
 		const { target, action } = preview;
 		requireSupport(action);
+		this.budget?.allow(action);
 		this.#checkPending(target, action);
 		const validate = () => {
 			const current = this.inspect(target);
@@ -682,6 +694,7 @@ export class Control {
 		const task = this.#task(id);
 		if (
 			task.revision !== expectedRevision ||
+			(this.budget && !this.budget.permit(task)) ||
 			task.phase !== "waiting" ||
 			task.control !== "auto" ||
 			task.active ||
@@ -732,7 +745,8 @@ export class Control {
 				"SELECT payload FROM system_tasks WHERE json_extract(payload,'$.phase')='waiting' AND json_type(payload,'$.work')='object' ORDER BY rowid",
 			)
 			.all()
-			.map((row) => readTask(row.payload));
+			.map((row) => readTask(row.payload))
+			.filter((task) => !this.budget || this.budget.permit(task));
 	}
 	recordUsage(lease: Lease, tokens: number, usd: number, reserve: boolean) {
 		if (this.#running.get(lease.id)?.signal !== lease.signal) throw conflict();
@@ -746,7 +760,7 @@ export class Control {
 			task.active?.epoch !== lease.epoch ||
 			h.memberId !== lease.member ||
 			h.state !== "running" ||
-			(reserve && (lease.signal.aborted || h.calls))
+			(reserve && (lease.signal.aborted || h.calls || (this.budget && !this.budget.permit(task))))
 		)
 			throw conflict();
 		w.tokens += tokens - h.tokens;
@@ -781,6 +795,7 @@ export class Control {
 		if (task.active?.epoch !== lease.epoch || task.active.id !== lease.member) return false;
 		const accepted =
 			!lease.signal.aborted &&
+			(!this.budget || !!this.budget.permit(task)) &&
 			task.epoch === lease.epoch &&
 			task.control === "auto" &&
 			checkpoint.length <= 2000 &&

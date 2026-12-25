@@ -2,13 +2,30 @@ import { defineMessages } from "@p2/app/v1";
 
 export const controls = defineMessages("p2.system-control", {
 	en: {
+		start: "Review development budget",
+		started: "Budget confirmed",
+		halted: "Suspended",
+		budgetConfirm: "Start within budget",
+		budgetScope:
+			"Cumulative limit for this request, including review and rework. Sends the requirements, role instructions and review samples to the listed models. Does not grant access to the tool.",
+		budgetIssueTitle: "Budget cannot be verified",
+		budgetModel: "No available model is configured. Check this role’s model or the platform default, then refresh.",
+		budgetPrice:
+			"The model’s price is missing or incomplete, so the cost cannot be estimated. Configure a verifiable input and output price, then refresh.",
+		budgetRoute:
+			"This model’s API route cannot be verified for local execution. Choose a supported local API route, then refresh.",
+		budgetPreview: "Review budget",
+		budgetStop: "Dispatch and tool calls are suspended. You can still stop tasks or revoke access.",
+		budgetTime: "seconds per call",
+		objective: "Purpose",
+		constraints: "Constraints",
 		reject_text_stats: "Reject request",
 		revoked: "Access revoked",
 		statsEnabled: "Text statistics · original session only",
 		verifiedSample: "Verified in the original conversation: 中🙂 → 2.",
 		checkingSample: "Checking 中🙂 in the original conversation. Not available yet.",
 		grantHint:
-			"Allow text_stats in this session’s main conversation and top-level branches only. No files, shell, network or external dependencies. After verification, a pending text count may run once in the original branch. Access survives restarts until revoked or invalidated.",
+			"Allow text_stats in this session’s main conversation and top-level branches only. No files, shell, network or external dependencies. Inputs and results may enter chat history and be sent to the business model. After verification, a pending text count may run once in the original branch. Access survives restarts until revoked or invalidated.",
 		revokeHint: "Stop text_stats for this session and its top-level branches.",
 		rejectHint: "Decline this request without changing existing access.",
 		session: "Session",
@@ -126,13 +143,28 @@ export const controls = defineMessages("p2.system-control", {
 		noSecrets: "Do not include credentials or private messages.",
 	},
 	"zh-CN": {
+		start: "待确认开发预算",
+		started: "已确认开发预算",
+		halted: "已停发",
+		budgetConfirm: "按此预算准备",
+		budgetScope:
+			"本次申请累计上限，含独立复核和返工。只向列出的模型发送开发需求、角色指令和复核样例。确认预算不会授权工具。",
+		budgetIssueTitle: "无法核对开发预算",
+		budgetModel: "没有可用模型。请检查此职责的模型设置或平台默认模型，然后刷新。",
+		budgetPrice: "模型价格缺失或不完整，无法估算费用。请配置可核对的输入和输出价格，然后刷新。",
+		budgetRoute: "无法核对此模型的本机 API 路由。请选择本机支持的 API 路由，然后刷新。",
+		budgetPreview: "核对开发预算",
+		budgetStop: "已停发，不能开工或调用工具。仍可停止任务、撤销许可。",
+		budgetTime: "秒/次",
+		objective: "用途",
+		constraints: "约束",
 		reject_text_stats: "拒绝申请",
 		revoked: "已撤销",
 		statsEnabled: "文本统计 · 仅限原会话",
 		verifiedSample: "原会话实测通过：中🙂 → 2。",
 		checkingSample: "正在原会话核验「中🙂」，暂不可用。",
 		grantHint:
-			"仅向原会话的主对话和顶层分支开放 text_stats。无文件、Shell、网络访问或外部依赖。自动验证通过后，原分支中等待的文本统计可自动执行一次。重启保留许可，直到撤销或失效。",
+			"仅向原会话的主对话和顶层分支开放 text_stats。工具本身不读文件、不运行命令、不联网。正式调用的输入和结果可能进入会话历史并发送给业务模型。核验后，原分支中等待的文本统计可自动执行一次。重启保留许可，直到撤销或失效。",
 		revokeHint: "停止原会话及其顶层分支使用文本统计。",
 		rejectHint: "拒绝本次申请，不改变已有权限。",
 		session: "目标会话",

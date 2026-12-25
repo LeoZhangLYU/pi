@@ -16,6 +16,7 @@ import {
 import { useEffect, useState } from "react";
 import { CapabilityLookup, type Draft, DraftSchema, type RequestView, SummarySchema } from "./contract.ts";
 import { controls } from "./control-messages.ts";
+import { LocalNotice } from "./local-panel.tsx";
 import { Management } from "./management.tsx";
 import { labels } from "./messages.ts";
 
@@ -90,6 +91,7 @@ export function RequestDetails({ id, session, draft }: { id: string; session?: s
 	const prepared = assessment.steps.length > 0;
 	return (
 		<div className="capability-details" data-testid="capability-details">
+			<LocalNotice />
 			<strong>{t(prepared ? "preparing" : assessment.phase)}</strong>
 			<dl>
 				<dt>{t("objective")}</dt>
@@ -116,7 +118,7 @@ export function RequestDetails({ id, session, draft }: { id: string; session?: s
 			)}
 			{result.progress?.pending && <output>{t("pending")}</output>}
 			<time dateTime={new Date(createdAt).toISOString()}>{new Date(createdAt).toLocaleString()}</time>
-			<Management target={id} draft={draft} />
+			{result.progress && <Management target={id} draft={draft} />}
 		</div>
 	);
 }

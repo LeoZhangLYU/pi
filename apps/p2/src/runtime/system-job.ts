@@ -26,6 +26,14 @@ export const SnapshotSchema = obj({
 export const jobTools = { manager: [], operator: ["read"], developer: ["read", "write"], reviewer: ["read"] } as const;
 export type JobAnswer = Static<(typeof JobAnswers)[keyof typeof JobAnswers]>;
 export type Snapshot = Static<typeof SnapshotSchema>;
+export type RunKey = {
+	epoch: string;
+	requestId: string;
+	step: string;
+	generation: number;
+	attempt: number;
+	memberId: string;
+};
 export type SystemJob = {
 	projectId: string;
 	taskId: string;

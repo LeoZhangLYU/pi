@@ -1,6 +1,6 @@
 // Server host: HTTP + WebSocket accept, routes `session:` hosts to session workers, loads the server facets.
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,7 @@ import {
 	Authenticators,
 	findRoute,
 	OwnerConnection,
+	OwnerSocket,
 	PageCookies,
 	type RequestAccess,
 	type RequestOrigin,
@@ -52,6 +53,7 @@ import { devControl } from "./dev.ts";
 import { readDevCommand, sendDevCommand, serveDevChannel } from "./dev-channel.ts";
 import { LoadedModules, loadedModuleHashes, loadedPluginFiles } from "./dev-modules.ts";
 import { externalPlugins } from "./external-plugins.ts";
+import { openLocalAdmission } from "./local-admission.ts";
 import { createP2Plugins, listPlugins, PLUGINS_DIRECTORY, SERVER_PACKAGES, selectPlugins } from "./plugins.ts";
 import {
 	contentSecurityPolicy,
@@ -141,12 +143,12 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		: undefined;
 	const fake = options.fake ?? process.env.P2_FAKE === "1";
 	mkdirSync(join(dataDir, "sessions"), { recursive: true, mode: 0o700 });
-	// The local owner is whoever can read this directory's owner key, and not every file in it is 0600 (SQLite
-	// stores, mcp.json): a directory made before p2 (another umask) is made private too.
+	// 普通目录仍要收紧权限，但不能把本次启动前已经暴露过的控制数据视为可信。
+	const wasPrivate = (lstatSync(dataDir).mode & 0o7777) === 0o700;
 	chmodSync(dataDir, 0o700);
 	// One server per data directory: a lock another server holds refuses the start after a short wait (a restart's old
 	// server may still be exiting).
-	const unlock = await takeProcessLock(`p2:server:${dataDir}`, 5000).catch((error: unknown) => {
+	const unlock = await takeProcessLock(`p2:server:${realpathSync(dataDir)}`, 5000).catch((error: unknown) => {
 		throw new Error(`Another p2 server uses ${dataDir}`, { cause: error });
 	});
 	const allowedHosts = options.allowedHosts ?? parseAllowedHosts(process.env.P2_ALLOWED_HOSTS);
@@ -157,9 +159,17 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	// (`P2_TELEMETRY=off`: none, each host stays on NOOP). Opened before the host so its first span is recorded.
 	let telemetry: ServerTelemetry | undefined;
 	let store: Awaited<ReturnType<typeof openHostStore>>;
+	let local: Awaited<ReturnType<typeof openLocalAdmission>>;
 	try {
 		verifyProfile(dataDir, execution !== undefined);
 		assertMigrated(dataDir);
+		const unverified = process.env.P2_SYSTEM_TEAM === "local" && (dev || !(await external.verifiedSelection()));
+		local = await openLocalAdmission(
+			dataDir,
+			APP,
+			BACKGROUND_CONTEXT,
+			!wasPrivate ? "local-trust-lost" : unverified ? "local-plugins-unverified" : undefined,
+		);
 		if (telemetryEnabled()) telemetry = await openTelemetry(dataDir);
 		store = await openHostStore(serverDirectory(dataDir), { outbox: false }, BACKGROUND_CONTEXT);
 	} catch (error) {
@@ -245,6 +255,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			dataDir,
 			fake,
 			...(execution ? { isolation: execution.config } : {}),
+			business: local.business,
 			entry: fileURLToPath(new URL("./worker.ts", import.meta.url)),
 			execArgv: [
 				"--import",
@@ -364,6 +375,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 						facet: serverCore(host, info, {
 							resourceOptions: options.resources ?? {},
 							execution,
+							local,
 							workers,
 							root: (fn, context) => host.root(fn, context),
 						}),
@@ -379,6 +391,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		);
 		const removed = report.failed.map(({ plugin }) => plugin).filter((plugin) => external.facets.has(plugin));
 		if (removed.length) {
+			if (local.business) await local.invalidate("local-plugins-unverified");
 			for (const plugin of removed) {
 				external.failed.add(plugin);
 				external.facets.delete(plugin);
@@ -392,6 +405,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			if (result.stopped) throw result.stopped.error;
 		}
 	} catch (error) {
+		await local.close();
 		await execution?.close();
 		processLogs.notice("server", `Server startup failed: ${error instanceof Error ? error.message : String(error)}`);
 		await workers.close(BACKGROUND_CONTEXT).catch(() => {});
@@ -693,6 +707,55 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		}, BACKGROUND_CONTEXT);
 	};
 	const upgraded = new WeakMap<IncomingMessage, P2Principal>();
+	const cliRequests = new WeakSet<IncomingMessage>();
+	let closeOwnerChannel: (() => Promise<void>) | undefined;
+	if (local.business) {
+		// 目录描述符缩短 Unix 套接字路径，权限仍由原数据目录落实。此入口只接受本机 Owner 的 Chord 升级。
+		const fd = openSync(dataDir, "r");
+		const path = `/proc/self/fd/${fd}/system-owner.sock`;
+		const channel = createServer((_request, response) => {
+			response.writeHead(403);
+			response.end();
+		});
+		channel.on("upgrade", (request, socket, head) => {
+			void host
+				.root(async (ctx) => {
+					const principal = await authenticate(
+						request,
+						{ origin: `http://127.0.0.1:${actualPort}`, remote: false, port: actualPort },
+						ctx,
+					);
+					if (
+						request.url !== "/chord" ||
+						!isOwner(principal) ||
+						principal.access !== "local" ||
+						local.current().kind !== "local"
+					) {
+						socket.destroy();
+						return;
+					}
+					cliRequests.add(request);
+					upgraded.set(request, principal);
+					sockets.handleUpgrade(request, socket, head, (ws) => sockets.emit("connection", ws, request));
+				}, BACKGROUND_CONTEXT)
+				.catch(() => socket.destroy());
+		});
+		try {
+			if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
+			await new Promise<void>((resolve, reject) => {
+				channel.once("error", reject);
+				channel.listen(path, resolve);
+			});
+			closeOwnerChannel = async () => {
+				channel.closeAllConnections();
+				await new Promise<void>((resolve) => channel.close(() => resolve()));
+				closeSync(fd);
+			};
+		} catch {
+			closeSync(fd);
+			await local.invalidate("local-owner-unavailable");
+		}
+	}
 	// Mobile's limits: frames up to 1 MiB, 4 MiB unsent output (socket-limits.ts); Chord queues calls behind its window.
 	sockets.on("connection", (socket, request: IncomingMessage) => {
 		const principal = upgraded.get(request);
@@ -702,7 +765,11 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		host.accept(
 			webSocketLink(limitedSocket(socket)),
 			{ principal, limits: { part: MAX_CLIENT_FRAME } },
-			withContextValue(OwnerConnection, lifetime.signal, BACKGROUND_CONTEXT),
+			withContextValue(
+				OwnerConnection,
+				lifetime.signal,
+				withContextValue(OwnerSocket, cliRequests.has(request), BACKGROUND_CONTEXT),
+			),
 		);
 	});
 	if (dev) {
@@ -741,6 +808,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		reload,
 		close: () => {
 			closing ??= (async () => {
+				await local.close();
 				await execution?.close();
 				process.off("message", onDevMessage);
 				await closeDevChannel?.();
@@ -748,6 +816,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 				stopDevEvents?.();
 				for (const client of sockets.clients) client.terminate();
 				await new Promise<void>((resolve) => sockets.close(() => resolve()));
+				await closeOwnerChannel?.();
 				await workers.close(BACKGROUND_CONTEXT);
 				await host.close(BACKGROUND_CONTEXT);
 				await telemetry?.close();

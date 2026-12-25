@@ -31,6 +31,7 @@ export type SessionWorkersOptions = {
 	readonly dataDir: string;
 	readonly fake: boolean;
 	readonly isolation?: IsolationConfig;
+	readonly business?: WorkerInit["business"];
 	readonly entry: string;
 	readonly execArgv: readonly string[];
 	readonly env?: Readonly<Record<string, string>>;
@@ -138,6 +139,7 @@ export class SessionWorkers implements SessionWorkerControl {
 					const isolation = options.isolation && { ...options.isolation, home: this.#newHome(session) };
 					const init: WorkerInit = {
 						...(isolation ? { isolation } : {}),
+						...(options.business ? { business: options.business } : {}),
 						app: options.app,
 						dataDir: options.dataDir,
 						fake: options.fake,

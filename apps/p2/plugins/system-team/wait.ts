@@ -141,7 +141,11 @@ export class ResultCommits {
 		this.#active.set(eventId, { requestId, cancel, done: done.promise });
 		try {
 			const permission = await check(context);
-			return await target.commit((tx) => receive(tx, target, session, event, permission, context), context);
+			return await target.commit(async (tx) => {
+				// 排队期间可能已经失信，不能仅依靠异步送达的取消通知。
+				if (permission === "resume" && (await check(context)) !== "resume") return "retry";
+				return receive(tx, target, session, event, permission, context);
+			}, context);
 		} finally {
 			this.#active.delete(eventId);
 			done.resolve();

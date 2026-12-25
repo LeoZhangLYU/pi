@@ -3,6 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { forbidden } from "@p2/app/v1";
+import type { BusinessProfile } from "@p2/app/v1/node";
 import { WebSocket, WebSocketServer } from "ws";
 import {
 	attachTerminalHost,
@@ -35,6 +36,7 @@ export class TerminalView {
 	readonly #app: string;
 	/** The current attachment; a new one is made by the next `ready` after it ended. */
 	#attachment: TerminalAttachment | undefined;
+	readonly #business?: BusinessProfile;
 	readonly #version: string;
 	#socket?: WebSocket;
 	#queue: (TerminalEvent | Uint8Array)[] = [];
@@ -43,7 +45,8 @@ export class TerminalView {
 	#serial: Promise<unknown> = Promise.resolve();
 	#closed = false;
 
-	constructor(directory: string, app: string, session: string, version: string) {
+	constructor(directory: string, app: string, session: string, version: string, business?: BusinessProfile) {
+		this.#business = business;
 		this.session = session;
 		this.#directory = directory;
 		this.#app = app;
@@ -61,6 +64,8 @@ export class TerminalView {
 					this.#attachment = undefined;
 					this.#socket?.close(1011, "Terminal host disconnected");
 				},
+				this.#business,
+				this.#version,
 			);
 			this.#attachment = attachment;
 		}
@@ -196,6 +201,7 @@ export const OUTDATED_HOST =
 export class HostCalls {
 	readonly #directory: string;
 	readonly #app: string;
+	readonly #business?: BusinessProfile;
 	readonly #version: string;
 	#attachment: TerminalAttachment | undefined;
 	/** The attached host's version, from its hello. */
@@ -204,7 +210,8 @@ export class HostCalls {
 	readonly #pending = new Map<number, { resolve: (result: HostResult) => void; reject: (error: Error) => void }>();
 	#closed = false;
 
-	constructor(directory: string, app: string, version: string) {
+	constructor(directory: string, app: string, version: string, business?: BusinessProfile) {
+		this.#business = business;
 		this.#directory = directory;
 		this.#app = app;
 		this.#version = version;
@@ -247,6 +254,8 @@ export class HostCalls {
 				this.#attachment = undefined;
 				this.#fail(new Error("Terminal host disconnected"));
 			},
+			this.#business,
+			this.#version,
 		);
 		this.#attachment = attachment;
 		this.#hostVersion = undefined;
@@ -287,14 +296,18 @@ export class TerminalService {
 	readonly #tokens = new Map<string, { view: TerminalView; expires: number }>();
 	#calls: Promise<HostCalls> | undefined;
 
-	constructor(directory: string, app: string) {
+	readonly #business?: BusinessProfile;
+	constructor(directory: string, app: string, business?: BusinessProfile) {
+		this.#business = business;
 		this.directory = directory;
 		this.app = app;
 	}
 
 	/** One call to the terminal host (starting it when none runs); `signal` cancels it. */
 	async call(call: HostCall, signal?: AbortSignal): Promise<HostResult> {
-		this.#calls ??= terminalHostVersion(this.app).then((version) => new HostCalls(this.directory, this.app, version));
+		this.#calls ??= terminalHostVersion(this.app, this.#business).then(
+			(version) => new HostCalls(this.directory, this.app, version, this.#business),
+		);
 		return (await this.#calls).call(call, signal);
 	}
 
@@ -310,7 +323,7 @@ export class TerminalService {
 			const hello = await events.next(
 				(event): event is Extract<TerminalEvent, { type: "hello" }> => event.type === "hello",
 			);
-			if (hello.version !== (await terminalHostVersion(this.app)))
+			if (hello.version !== (await terminalHostVersion(this.app, this.#business)))
 				return await closeAsViewer(socket, events, sessionId);
 		} finally {
 			socket.destroy();
@@ -319,7 +332,13 @@ export class TerminalService {
 	}
 
 	async open(session: string): Promise<TerminalView> {
-		const view = new TerminalView(this.directory, this.app, session, await terminalHostVersion(this.app));
+		const view = new TerminalView(
+			this.directory,
+			this.app,
+			session,
+			await terminalHostVersion(this.app, this.#business),
+			this.#business,
+		);
 		this.#views.add(view);
 		try {
 			await view.ready();

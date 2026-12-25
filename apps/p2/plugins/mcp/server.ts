@@ -37,7 +37,7 @@ import {
 	type Watchable,
 	type WorkerPrincipal,
 } from "@p2/app/v1";
-import { Hosts, Server, type WorkerState } from "@p2/app/v1/server";
+import { Hosts, Server, ServerNatives, type WorkerState } from "@p2/app/v1/server";
 import type { EnvConfig } from "../envs/config.ts";
 import { EnvManagers, EnvService } from "../envs/contract.ts";
 import { Catalog, type Session, SessionLocks } from "../sessions/contract.ts";
@@ -130,6 +130,7 @@ const Memento = defineTypedState("p2.mcp.memento", {
 function managerFactory(connector: EnvConnector): Factory<typeof McpManager> {
 	return (_params, self) => {
 		const server = self.get(Server, {});
+		const natives = self.registry(ServerNatives);
 		const envs = self.get(EnvService, {});
 		const catalog = self.get(Catalog, {});
 		const store = self.get(ChildStore, {});
@@ -162,8 +163,13 @@ function managerFactory(connector: EnvConnector): Factory<typeof McpManager> {
 		const instances = self.open(
 			async () => {
 				const info = await clientInfo(server.info.value.app);
-				const opened = new Instances(info, RECONNECT, memento.value.instances, connect, (oauth) =>
-					signIns.value.authProvider(oauth),
+				const opened = new Instances(
+					info,
+					RECONNECT,
+					memento.value.instances,
+					connect,
+					(oauth) => signIns.value.authProvider(oauth),
+					natives.value?.local,
 				);
 				// What the leases use now starts at once (after a restart with the tools listed before), so the supervisor's
 				// first list already shows it; derives compute only after the natives opened, so placed from the sources.
